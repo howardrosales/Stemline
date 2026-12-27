@@ -428,20 +428,22 @@ export class HighwayPainter {
 
   /**
    * Triggers a subtle early/late timing cue just above the judgment line.
-   * Clean dead-center hits (within ±32ms) stay silent to avoid clutter.
+   * Only fires for active hits inside the symmetric early/late window;
+   * passive misses, out-of-window values, and clean center hits (±32ms) stay silent.
    */
   showTimingFeedback(deltaSec: number, isMiss: boolean): void {
-    if (!isMiss && Math.abs(deltaSec) < EARLY_LATE_THRESHOLD_SEC) {
+    const absDelta = Math.abs(deltaSec);
+    if (isMiss || absDelta < EARLY_LATE_THRESHOLD_SEC || absDelta > TIMING_WINDOW_REF_SEC) {
       return;
     }
     const cue = this.timingCue;
     cue.active = true;
-    cue.isMiss = isMiss;
-    cue.isLate = isMiss || deltaSec > 0;
-    const rawNorm = isMiss ? 1 : deltaSec / TIMING_WINDOW_REF_SEC;
+    cue.isMiss = false;
+    cue.isLate = deltaSec > 0;
+    const rawNorm = deltaSec / TIMING_WINDOW_REF_SEC;
     cue.normOffset = Math.max(-1, Math.min(1, rawNorm));
     cue.life = 0;
-    cue.maxLife = isMiss ? 0.50 : 0.40;
+    cue.maxLife = 0.40;
   }
 
   isIdle(phase: GamePhase = this.lastSnapshot.phase): boolean {

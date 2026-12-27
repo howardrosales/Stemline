@@ -223,9 +223,6 @@ export function HighwayGame() {
           }
           duckDirty = true;
         } else if (ev.type === 'miss' || ev.type === 'hold_fail') {
-          if (renderer && ev.type === 'miss') {
-            renderer.showTimingFeedback(ev.timingDelta ?? 0.12, true);
-          }
           audio?.setStemDucked(ev.stem, true);
           duckDirty = true;
         } else if (ev.type === 'switch') {

@@ -219,6 +219,20 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
     clockRate: 0,
   });
   assert.equal(painter.isIdle('paused'), true);
+
+  // Passive misses, center deadzone hits, and out-of-window values must stay silent
+  painter.showTimingFeedback(0.12, true);
+  assert.equal(painter.isIdle('paused'), true);
+  painter.showTimingFeedback(0.015, false);
+  assert.equal(painter.isIdle('paused'), true);
+  painter.showTimingFeedback(-0.015, false);
+  assert.equal(painter.isIdle('paused'), true);
+  painter.showTimingFeedback(0.15, false);
+  assert.equal(painter.isIdle('paused'), true);
+
+  // Active late hit inside the symmetric window triggers cue cleanly
+  painter.showTimingFeedback(0.075, false);
+  assert.equal(painter.isIdle('paused'), false);
 });
 
 
