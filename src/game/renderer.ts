@@ -1,4 +1,4 @@
-import { EngineState, LaneCount, SPATIAL_STEM_ORDER, StemId } from './types';
+import { EngineState, LaneCount, NoteStatusDelta, SPATIAL_STEM_ORDER, StemId } from './types';
 import {
   HighwayGeometry,
   computeGeometry,
@@ -64,6 +64,19 @@ export class HighwayRenderer {
   private lastFrameSignature = '';
   private needsWakeDraw = true;
   private mode: 'worker' | 'main';
+  private pendingDeltas: Record<StemId, number[]> = {
+    drums: [],
+    bass: [],
+    guitar: [],
+    piano: [],
+    other: [],
+  };
+  private cachedRectLeft = 0;
+  private cachedRectTop = 0;
+  private rectDirty = true;
+  private onRectInvalidate = () => {
+    this.rectDirty = true;
+  };
 
   constructor(host: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -111,12 +124,16 @@ export class HighwayRenderer {
     if (this.mode === 'main') {
       const ctx = this.canvas.getContext('2d', {
         alpha: false,
-        desynchronized: true,
-      } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
+      }) as CanvasRenderingContext2D | null;
       if (!ctx) {
         throw new Error('2D canvas context unavailable');
       }
       this.painter = new HighwayPainter(ctx, w, h, dpr);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this.onRectInvalidate, { passive: true });
+      window.addEventListener('scroll', this.onRectInvalidate, { passive: true });
     }
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -150,6 +167,7 @@ export class HighwayRenderer {
       return;
     }
     this.geom = computeGeometry(w, h, dpr);
+    this.rectDirty = true;
     this.needsWakeDraw = true;
     this.lastFrameSignature = '';
     if (this.worker) {
@@ -162,11 +180,21 @@ export class HighwayRenderer {
 
   /**
    * Whole-column input mapping: tap anywhere vertically inside a lane column.
-   * Returns -1 if completely outside highway bounds on wide desktop viewports.
+   * Uses cached bounding rect to avoid synchronous layout reflow on every touch tap.
    */
   screenToLane(clientX: number, clientY: number, laneCount: number): number {
-    const rect = this.canvas.getBoundingClientRect();
-    return mapScreenToLane(this.geom, clientX - rect.left, clientY - rect.top, laneCount);
+    if (this.rectDirty) {
+      const rect = this.canvas.getBoundingClientRect();
+      this.cachedRectLeft = rect.left;
+      this.cachedRectTop = rect.top;
+      this.rectDirty = false;
+    }
+    return mapScreenToLane(
+      this.geom,
+      clientX - this.cachedRectLeft,
+      clientY - this.cachedRectTop,
+      laneCount
+    );
   }
 
   spawnHitBurst(lane: number, laneCount: number, isChord: boolean): void {
@@ -177,6 +205,46 @@ export class HighwayRenderer {
     } else {
       this.painter?.spawnHitBurst(lane, laneCount, isChord);
     }
+  }
+
+  showTimingFeedback(deltaSec: number, isMiss: boolean): void {
+    this.needsWakeDraw = true;
+    if (this.worker) {
+      const msg: WorkerInMessage = { type: 'timing', deltaSec, isMiss };
+      this.worker.postMessage(msg);
+    } else {
+      this.painter?.showTimingFeedback(deltaSec, isMiss);
+    }
+  }
+
+  /**
+   * Applies exact O(1) note-status deltas emitted by the engine so buildSnapshot
+   * never has to scan the entire song on hit/miss frames.
+   */
+  applyNoteDeltas(
+    stem: StemId,
+    changedNotes: readonly NoteStatusDelta[],
+    nextStatusRef: Record<string, string>
+  ): void {
+    if (!this.songIndex || changedNotes.length === 0) return;
+    if (this.lastStatusRefs[stem] === null) {
+      // Wait for initial fullStatus sync
+      return;
+    }
+    const stemIdx = this.songIndex.stems[stem];
+    const mirror = this.statusMirrors[stem];
+    const queue = this.pendingDeltas[stem];
+    for (let i = 0; i < changedNotes.length; i++) {
+      const delta = changedNotes[i];
+      const idx = stemIdx.idToIndex.get(delta.id);
+      if (idx === undefined) continue;
+      const code = statusStringToCode(delta.status);
+      if (mirror[idx] !== code) {
+        mirror[idx] = code;
+        queue.push(idx, code);
+      }
+    }
+    this.lastStatusRefs[stem] = nextStatusRef;
   }
 
   private ensureSongSynced(state: EngineState): void {
@@ -190,6 +258,7 @@ export class HighwayRenderer {
     for (const stem of SPATIAL_STEM_ORDER) {
       this.lastStatusRefs[stem] = null;
       this.statusMirrors[stem] = new Uint8Array(index.stems[stem].count);
+      this.pendingDeltas[stem].length = 0;
     }
 
     if (this.worker) {
@@ -203,7 +272,7 @@ export class HighwayRenderer {
     }
   }
 
-  private buildSnapshot(state: EngineState): RenderFrameSnapshot {
+  private buildSnapshot(state: EngineState, clockRate = 0): RenderFrameSnapshot {
     const stem = state.activeStem;
     const runtime = state.stems[stem];
     let pressedMask = 0;
@@ -220,43 +289,66 @@ export class HighwayRenderer {
       songTime: state.songTime,
       ducked: runtime.ducked,
       pressedMask,
+      clockRate,
     };
 
-    // O(1) reference check on steady frames — only scan note statuses when engine mutated the map!
-    if (state.phase !== 'title' && this.songIndex && this.lastStatusRefs[stem] !== runtime.noteStatus) {
-      const prevNull = this.lastStatusRefs[stem] === null;
-      this.lastStatusRefs[stem] = runtime.noteStatus;
-      const stemIdx = this.songIndex.stems[stem];
-      const mirror = this.statusMirrors[stem];
-      const notes = state.song.stems[stem];
-      const deltas: number[] = [];
+    if (state.phase !== 'title' && this.songIndex) {
+      const queue = this.pendingDeltas[stem];
+      if (queue.length > 0 && this.lastStatusRefs[stem] === runtime.noteStatus) {
+        snapshot.statusDeltas = queue.splice(0, queue.length);
+      } else if (this.lastStatusRefs[stem] !== runtime.noteStatus) {
+        // Fallback full diff only on reset / restart / first sync / stem switch
+        const prevNull = this.lastStatusRefs[stem] === null;
+        this.lastStatusRefs[stem] = runtime.noteStatus;
+        queue.length = 0;
+        const stemIdx = this.songIndex.stems[stem];
+        const mirror = this.statusMirrors[stem];
+        const notes = state.song.stems[stem];
+        const deltas: number[] = [];
 
-      for (let i = 0; i < notes.length; i++) {
-        const note = notes[i];
-        const idx = stemIdx.idToIndex.get(note.id);
-        if (idx === undefined) continue;
-        const code = statusStringToCode(runtime.noteStatus[note.id]);
-        if (mirror[idx] !== code) {
-          mirror[idx] = code;
-          if (!prevNull) {
-            deltas.push(idx, code);
+        for (let i = 0; i < notes.length; i++) {
+          const note = notes[i];
+          const idx = stemIdx.idToIndex.get(note.id);
+          if (idx === undefined) continue;
+          const code = statusStringToCode(runtime.noteStatus[note.id]);
+          if (mirror[idx] !== code) {
+            mirror[idx] = code;
+            if (!prevNull) {
+              deltas.push(idx, code);
+            }
           }
         }
-      }
 
-      if (prevNull) {
-        snapshot.fullStatus = mirror.slice();
-      } else if (deltas.length > 0) {
-        snapshot.statusDeltas = deltas;
+        if (prevNull) {
+          snapshot.fullStatus = mirror.slice();
+        } else if (deltas.length > 0) {
+          snapshot.statusDeltas = deltas;
+        }
       }
     }
 
     return snapshot;
   }
 
-  render(state: EngineState, dt: number): void {
+  /**
+   * Immediately forwards the latest state snapshot (note removals + pressed lanes)
+   * on input events so hit bursts and note disappearance land on the exact same frame.
+   */
+  flushSnapshot(state: EngineState, clockRate = 1): void {
     this.ensureSongSynced(state);
-    const snapshot = this.buildSnapshot(state);
+    const snapshot = this.buildSnapshot(state, clockRate);
+    this.needsWakeDraw = false;
+    if (this.worker) {
+      const msg: WorkerInMessage = { type: 'frame', snapshot };
+      this.worker.postMessage(msg);
+      return;
+    }
+    this.painter?.applySnapshot(snapshot);
+  }
+
+  render(state: EngineState, dt: number, clockRate = 0): void {
+    this.ensureSongSynced(state);
+    const snapshot = this.buildSnapshot(state, clockRate);
 
     const isStaticPhase = state.phase === 'paused' || state.phase === 'ended';
 
@@ -307,6 +399,10 @@ export class HighwayRenderer {
   }
 
   dispose(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.onRectInvalidate);
+      window.removeEventListener('scroll', this.onRectInvalidate);
+    }
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;

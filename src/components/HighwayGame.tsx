@@ -16,9 +16,13 @@ import {
 import { ImportProgress, importStemlineBatch } from '../audio/bundleImport';
 import { PlayableSongBundle, RealStemSongBundle, StemAudioEngine } from '../audio/stemSynth';
 import {
+  BestMissesResult,
+  deleteBestMisses,
   deleteStoredTrack,
+  loadBestMissesMap,
   loadStoredTracks,
   loadUserPrefs,
+  saveBestMisses,
   saveStoredTracks,
   saveUserPrefs,
 } from '../audio/trackLibraryStorage';
@@ -111,9 +115,18 @@ export function HighwayGame() {
   const [previewPaused, setPreviewPaused] = useState<boolean>(false);
   const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null);
   const [songSummary, setSongSummary] = useState<SongSummary | null>(null);
+  const [summaryBest, setSummaryBest] = useState<BestMissesResult | null>(null);
+  const [bestMissesMap, setBestMissesMap] = useState<Record<string, number>>(() =>
+    loadBestMissesMap()
+  );
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [showBackendFiles, setShowBackendFiles] = useState<boolean>(false);
 
+  const lastUiSyncRef = useRef<{
+    activeStem: StemId | null;
+    availKey: string;
+    duckMask: number;
+  }>({ activeStem: null, availKey: '', duckMask: -1 });
   const previewPausedRef = useRef<boolean>(false);
   previewPausedRef.current = previewPaused;
   const settingsOpenRef = useRef<boolean>(false);
@@ -138,31 +151,69 @@ export function HighwayGame() {
 
   const syncStemUi = useCallback(() => {
     const s = stateRef.current;
-    setActiveStem(s.activeStem);
-    setAvailableStems(s.availableStems);
-    setDuckedMap({
-      drums: s.stems.drums.ducked,
-      bass: s.stems.bass.ducked,
-      guitar: s.stems.guitar.ducked,
-      piano: s.stems.piano.ducked,
-      other: s.stems.other.ducked,
-    });
-    document.body.dataset.stem = s.activeStem;
-    document.body.dataset.ducked = String(s.stems[s.activeStem].ducked);
+    const prev = lastUiSyncRef.current;
+    const availKey = s.availableStems.join(',');
+    let duckMask = 0;
+    for (let i = 0; i < SPATIAL_STEM_ORDER.length; i++) {
+      if (s.stems[SPATIAL_STEM_ORDER[i]].ducked) duckMask |= 1 << i;
+    }
+
+    // Skip React re-renders completely during gameplay when nothing in the HUD changed.
+    if (prev.activeStem !== s.activeStem) {
+      prev.activeStem = s.activeStem;
+      setActiveStem(s.activeStem);
+      document.body.dataset.stem = s.activeStem;
+    }
+    if (prev.availKey !== availKey) {
+      prev.availKey = availKey;
+      setAvailableStems(s.availableStems);
+    }
+    if (prev.duckMask !== duckMask) {
+      prev.duckMask = duckMask;
+      setDuckedMap({
+        drums: s.stems.drums.ducked,
+        bass: s.stems.bass.ducked,
+        guitar: s.stems.guitar.ducked,
+        piano: s.stems.piano.ducked,
+        other: s.stems.other.ducked,
+      });
+      document.body.dataset.ducked = String(s.stems[s.activeStem].ducked);
+    } else if (document.body.dataset.ducked !== String(s.stems[s.activeStem].ducked)) {
+      document.body.dataset.ducked = String(s.stems[s.activeStem].ducked);
+    }
   }, []);
 
   const applyFeedbackEffects = useCallback(
-    (events: EngineFeedbackEvent[]) => {
+    (events: EngineFeedbackEvent[], flushNow = false) => {
       const audio = audioRef.current;
       const renderer = rendererRef.current;
       const s = stateRef.current;
       let duckDirty = false;
+      let hasDelta = false;
 
-      for (const ev of events) {
+      if (renderer) {
+        for (let i = 0; i < events.length; i++) {
+          const ev = events[i];
+          if (ev.changedNotes && ev.changedNotes.length > 0) {
+            renderer.applyNoteDeltas(ev.stem, ev.changedNotes, s.stems[ev.stem].noteStatus);
+            hasDelta = true;
+          }
+        }
+        if (flushNow || hasDelta) {
+          const rate = s.phase === 'playing' && resumeCountdownRef.current <= 0 ? 1 : 0;
+          renderer.flushSnapshot(s, rate);
+        }
+      }
+
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
         if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
           if (renderer) {
             for (const lane of ev.lanes) {
               renderer.spawnHitBurst(lane, s.laneCount, ev.chord);
+            }
+            if ((ev.type === 'hit' || ev.type === 'hold_start') && ev.timingDelta !== undefined) {
+              renderer.showTimingFeedback(ev.timingDelta, false);
             }
           }
           if (ev.type === 'hit' || ev.type === 'hold_start') {
@@ -172,9 +223,13 @@ export function HighwayGame() {
           }
           duckDirty = true;
         } else if (ev.type === 'miss' || ev.type === 'hold_fail') {
+          if (renderer && ev.type === 'miss') {
+            renderer.showTimingFeedback(ev.timingDelta ?? 0.12, true);
+          }
           audio?.setStemDucked(ev.stem, true);
           duckDirty = true;
         } else if (ev.type === 'switch') {
+          audio?.setActiveStem(ev.stem);
           duckDirty = true;
         }
       }
@@ -262,12 +317,15 @@ export function HighwayGame() {
     stateRef.current = next;
     setSettingsOpen(false);
     setSongSummary(null);
+    setSummaryBest(null);
     resumeAfterSettingsRef.current = false;
     setPhase('playing');
     setCountdownDisplay(useCountdown ? COUNTDOWN_SECONDS : null);
     if (useCountdown) {
       audioRef.current?.ensureContext();
+      audioRef.current?.setFocusMix(true, next.activeStem);
     } else {
+      audioRef.current?.setFocusMix(true, next.activeStem);
       audioRef.current?.start(0);
     }
     syncStemUi();
@@ -297,6 +355,7 @@ export function HighwayGame() {
       next.phase = 'title';
       stateRef.current = next;
       setSongSummary(null);
+      setSummaryBest(null);
       setCountdownDisplay(null);
       syncStemUi();
       syncBodyState('title');
@@ -307,6 +366,7 @@ export function HighwayGame() {
 
       audio.pause();
       audio.load(bundle);
+      audio.setFocusMix(false, next.activeStem);
       if (fromGesture) {
         audio.unlockFromGesture();
       }
@@ -400,6 +460,7 @@ export function HighwayGame() {
     stateRef.current = next;
     setSettingsOpen(false);
     setSongSummary(null);
+    setSummaryBest(null);
     resumeAfterSettingsRef.current = false;
     setDecodingId(null);
     setDecodingTitle(null);
@@ -414,6 +475,7 @@ export function HighwayGame() {
     if (audio) {
       audio.pause();
       audio.restart();
+      audio.setFocusMix(false, next.activeStem);
       audio.start(0);
     }
   }, [syncBodyState, syncStemUi]);
@@ -495,12 +557,15 @@ export function HighwayGame() {
       previewPausedRef.current = false;
       setPreviewPaused(false);
       setSongSummary(null);
+      setSummaryBest(null);
       stateRef.current = { ...base, phase: 'playing', songTime: startTime };
       setPhase('playing');
       setCountdownDisplay(useCountdown ? COUNTDOWN_SECONDS : null);
       if (useCountdown) {
         audioRef.current?.ensureContext();
+        audioRef.current?.setFocusMix(true, base.activeStem);
       } else {
+        audioRef.current?.setFocusMix(true, base.activeStem);
         audioRef.current?.start(0);
       }
       syncStemUi();
@@ -629,6 +694,13 @@ export function HighwayGame() {
       } catch {
         // Non-fatal if browser storage refused deletion
       }
+      deleteBestMisses(targetId);
+      setBestMissesMap((prev) => {
+        if (!Object.prototype.hasOwnProperty.call(prev, targetId)) return prev;
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
 
       if (bundleRef.current.song.id === targetId) {
         const fallback = remainingImported[0] ?? DEMO_SONGS[0];
@@ -731,6 +803,7 @@ export function HighwayGame() {
         songTime: useCountdown ? -COUNTDOWN_SECONDS : 0,
       };
       setPhase('playing');
+      audio.setFocusMix(true, initS.activeStem);
       if (useCountdown) {
         setCountdownDisplay(COUNTDOWN_SECONDS);
       } else {
@@ -739,7 +812,8 @@ export function HighwayGame() {
       }
       syncBodyState('playing');
     } else {
-      // Queue default song background preview on the Song Menu
+      // Queue default song background preview on the Song Menu at full balanced mix
+      audio.setFocusMix(false, stateRef.current.activeStem);
       audio.start(0);
     }
 
@@ -770,7 +844,7 @@ export function HighwayGame() {
 
     const frame = (now: number) => {
       if (disposed) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const dt = Math.min(0.033, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
       const s = stateRef.current;
@@ -831,9 +905,14 @@ export function HighwayGame() {
             activePointersRef.current.clear();
             const ended = finalizeSongEnd(s);
             const summary = computeSongSummary(ended);
+            const bestResult = saveBestMisses(ended.song.id, summary.totalMissed);
             stateRef.current = ended;
             setCountdownDisplay(null);
             setSongSummary(summary);
+            setSummaryBest(bestResult);
+            if (bestResult.isNewBest) {
+              setBestMissesMap((prev) => ({ ...prev, [ended.song.id]: bestResult.best }));
+            }
             setPhase('ended');
             syncStemUi();
             syncBodyState('ended');
@@ -859,7 +938,10 @@ export function HighwayGame() {
         }
       }
 
-      renderer.render(stateRef.current, dt);
+      const renderState = stateRef.current;
+      const clockRate =
+        renderState.phase === 'playing' && resumeCountdownRef.current <= 0 ? 1 : 0;
+      renderer.render(renderState, dt, clockRate);
 
       if (renderer.isIdle(stateRef.current)) {
         loopActive = false;
@@ -1015,7 +1097,7 @@ export function HighwayGame() {
         e.preventDefault();
         const { state: next, events } = handleLanePress(s, lane, s.songTime);
         stateRef.current = next;
-        applyFeedbackEffects(events);
+        applyFeedbackEffects(events, true);
       }
     };
 
@@ -1026,7 +1108,7 @@ export function HighwayGame() {
       if (lane !== undefined && lane < s.laneCount) {
         const { state: next, events } = handleLaneRelease(s, lane, s.songTime);
         stateRef.current = next;
-        applyFeedbackEffects(events);
+        applyFeedbackEffects(events, true);
       }
     };
 
@@ -1060,12 +1142,16 @@ export function HighwayGame() {
       const lane = renderer.screenToLane(e.clientX, e.clientY, s.laneCount);
       if (lane === -1) return;
 
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore NotFoundError on cancelled/synthetic pointers so hits are never dropped
+      }
       activePointersRef.current.set(e.pointerId, lane);
 
       const { state: next, events } = handleLanePress(s, lane, s.songTime);
       stateRef.current = next;
-      applyFeedbackEffects(events);
+      applyFeedbackEffects(events, true);
     },
     [applyFeedbackEffects]
   );
@@ -1083,7 +1169,7 @@ export function HighwayGame() {
       const s = stateRef.current;
       const { state: next, events } = handleLaneRelease(s, lane, s.songTime);
       stateRef.current = next;
-      applyFeedbackEffects(events);
+      applyFeedbackEffects(events, true);
     },
     [applyFeedbackEffects]
   );
@@ -1324,9 +1410,14 @@ export function HighwayGame() {
                                 <div className="truncate font-mono text-[11px] tabular-nums text-[#F4F2ED]/50">
                                   {isDecodingThis
                                     ? 'Loading audio…'
-                                    : isCurrent
-                                      ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`
-                                      : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`}
+                                    : (() => {
+                                        const best = bestMissesMap[b.song.id];
+                                        const bestSuffix =
+                                          best !== undefined ? ` · Best ${best} missed` : '';
+                                        return isCurrent
+                                          ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`
+                                          : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`;
+                                      })()}
                                 </div>
                               </div>
                             </button>
@@ -1424,9 +1515,14 @@ export function HighwayGame() {
                                 {b.song.title}
                               </div>
                               <div className="truncate font-mono text-[11px] tabular-nums text-[#F4F2ED]/50">
-                                {isCurrent
-                                  ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`
-                                  : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`}
+                                {(() => {
+                                  const best = bestMissesMap[b.song.id];
+                                  const bestSuffix =
+                                    best !== undefined ? ` · Best ${best} missed` : '';
+                                  return isCurrent
+                                    ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`
+                                    : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`;
+                                })()}
                               </div>
                             </div>
                           </button>
@@ -1658,7 +1754,7 @@ export function HighwayGame() {
           data-testid="start-countdown"
           className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center pb-16"
         >
-          <div className="flex flex-col items-center gap-1 rounded-2xl bg-[#0B0D10]/72 px-7 py-4 ring-1 ring-[#F4F2ED]/12 backdrop-blur-[2px]">
+          <div className="flex flex-col items-center gap-1 rounded-2xl bg-[#0B0D10]/88 px-7 py-4 ring-1 ring-[#F4F2ED]/12">
             <span className="font-mono text-[10px] font-medium uppercase tracking-[0.22em] text-[#E5A93C]">
               Get ready
             </span>
@@ -1712,8 +1808,29 @@ export function HighwayGame() {
               </h2>
             </div>
 
-            <div className="mb-5 flex items-baseline justify-between rounded-xl bg-[#0B0D10]/80 px-4 py-3.5 ring-1 ring-[#F4F2ED]/6">
-              <span className="text-xs font-medium text-[#F4F2ED]/65">Total missed</span>
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl bg-[#0B0D10]/80 px-4 py-3.5 ring-1 ring-[#F4F2ED]/6">
+              <div>
+                <div className="text-xs font-medium text-[#F4F2ED]/65">Total missed</div>
+                {summaryBest && (
+                  <div
+                    data-testid="summary-best"
+                    className="mt-1 font-mono text-[11px] tabular-nums"
+                  >
+                    {summaryBest.isNewBest ? (
+                      <span className="text-[#E5A93C]">
+                        New best
+                        {summaryBest.previousBest !== null
+                          ? ` · prev ${summaryBest.previousBest}`
+                          : ''}
+                      </span>
+                    ) : (
+                      <span className="text-[#F4F2ED]/48">
+                        Best {summaryBest.best} missed
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
               <span
                 data-testid="summary-total-missed"
                 className={`font-display text-3xl font-bold leading-none tabular-nums ${

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  deleteBestMisses,
   deleteStoredTrack,
+  loadBestMissesMap,
   loadStoredTracks,
   loadUserPrefs,
+  saveBestMisses,
   saveStoredTracks,
   saveUserPrefs,
 } from './trackLibraryStorage';
@@ -172,3 +175,35 @@ test('loadUserPrefs and saveUserPrefs clamp scrollSpeed and sanitize laneCount',
     (globalThis as { window?: unknown }).window = prevWindow;
   }
 });
+
+test('saveBestMisses tracks lowest missed count per song and deleteBestMisses removes it', () => {
+  const storage = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storage.set(k, v);
+      },
+    },
+  };
+
+  try {
+    const r1 = saveBestMisses('song-a', 5);
+    assert.deepEqual(r1, { best: 5, previousBest: null, isNewBest: true });
+
+    const r2 = saveBestMisses('song-a', 8);
+    assert.deepEqual(r2, { best: 5, previousBest: 5, isNewBest: false });
+
+    const r3 = saveBestMisses('song-a', 2);
+    assert.deepEqual(r3, { best: 2, previousBest: 5, isNewBest: true });
+
+    assert.deepEqual(loadBestMissesMap(), { 'song-a': 2 });
+
+    deleteBestMisses('song-a');
+    assert.deepEqual(loadBestMissesMap(), {});
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
+});
+

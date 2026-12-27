@@ -39,6 +39,8 @@ export interface RenderFrameSnapshot {
   songTime: number;
   ducked: boolean;
   pressedMask: number; // bit i = lane i pressed
+  /** 1 when songTime is actively advancing, 0 when frozen (pause, countdown hold, ended, title). */
+  clockRate?: number;
   /** Compact delta pairs [noteIdx, statusCode, ...] for activeStem only (empty on steady frames). */
   statusDeltas?: number[];
   /** Optional full status snapshot sent on stem switch / reset / restart. */
@@ -57,4 +59,5 @@ export type WorkerInMessage =
   | { type: 'setSong'; song: SerializableSongPayload }
   | { type: 'frame'; snapshot: RenderFrameSnapshot }
   | { type: 'burst'; lane: number; laneCount: number; isChord: boolean }
+  | { type: 'timing'; deltaSec: number; isMiss: boolean }
   | { type: 'dispose' };

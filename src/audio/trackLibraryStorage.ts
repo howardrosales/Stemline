@@ -6,6 +6,7 @@ const DB_NAME = 'stemline-library-v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'tracks';
 const PREFS_STORAGE_KEY = 'stemline-prefs-v1';
+const BEST_MISSES_STORAGE_KEY = 'stemline-best-misses-v1';
 
 export interface StoredTrackRecord {
   id: string;
@@ -63,6 +64,65 @@ export function saveUserPrefs(patch: Partial<UserPrefs>): void {
     window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage unavailability (private mode / quota)
+  }
+}
+
+export interface BestMissesResult {
+  best: number;
+  previousBest: number | null;
+  isNewBest: boolean;
+}
+
+export function loadBestMissesMap(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(BEST_MISSES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        out[k] = Math.floor(v);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Persists a completed track's missed-hit count if it beats (or sets) the personal best.
+ */
+export function saveBestMisses(songId: string, missed: number): BestMissesResult {
+  const cleanMissed = Math.max(0, Math.floor(Number.isFinite(missed) ? missed : 0));
+  const map = loadBestMissesMap();
+  const prev = Object.prototype.hasOwnProperty.call(map, songId) ? map[songId] : null;
+  const isNewBest = prev === null || cleanMissed < prev;
+  const best = isNewBest ? cleanMissed : prev;
+
+  if (typeof window !== 'undefined' && isNewBest) {
+    try {
+      map[songId] = best;
+      window.localStorage.setItem(BEST_MISSES_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore storage unavailability (private mode / quota)
+    }
+  }
+
+  return { best, previousBest: prev, isNewBest };
+}
+
+export function deleteBestMisses(songId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = loadBestMissesMap();
+    if (!Object.prototype.hasOwnProperty.call(map, songId)) return;
+    delete map[songId];
+    window.localStorage.setItem(BEST_MISSES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage unavailability
   }
 }
 

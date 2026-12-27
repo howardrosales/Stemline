@@ -413,3 +413,24 @@ test('finalizeSongEnd completes active holds and computeSongSummary reports miss
   assert.equal(summary.totalMissed, 1);
 });
 
+test('events emit signed timingDelta and exact changedNotes deltas for O(1) renderer sync', () => {
+  const song = makeFixtureSong();
+  let state: EngineState = { ...createInitialState(song, 4, 1.0), phase: 'playing' };
+  state = switchStem(state, 'drums').state;
+
+  // Early hit on d1 (spotTime 1.0, pressed at 0.94 -> delta ~ -0.06)
+  const hitRes = handleLanePress(state, 0, 0.94);
+  assert.equal(hitRes.events.length, 1);
+  assert.equal(hitRes.events[0].type, 'hit');
+  assert.ok(Math.abs((hitRes.events[0].timingDelta ?? 0) - -0.06) < 0.001);
+  assert.deepEqual(hitRes.events[0].changedNotes, [{ id: 'd1', status: 'hit' }]);
+
+  // Late miss on d2 (spotTime 2.0, advance past late window)
+  const missRes = advancePlayback(hitRes.state, 2.2);
+  const missEv = missRes.events.find((e) => e.type === 'miss');
+  assert.ok(missEv);
+  assert.ok((missEv!.timingDelta ?? 0) > 0.1);
+  assert.ok(missEv!.changedNotes && missEv!.changedNotes.length > 0);
+});
+
+

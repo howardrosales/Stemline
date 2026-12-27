@@ -20,9 +20,14 @@ function isDemoBundle(bundle: PlayableSongBundle): bundle is DemoSongBundle {
 }
 
 const DUCKED_GAIN = 0.0;
-const NORMAL_GAIN = 1.0;
+const ACTIVE_STEM_GAIN = 1.0; // 0 dB: foreground active highway stem
+// Modern broadband music psychoacoustics (Zwicker & Fastl / ISO 532):
+// -6 dB (~0.50 linear gain) pulls non-active stems & backing clearly behind the
+// active instrument while keeping the full mix musical and cohesive.
+const BACKGROUND_STEM_GAIN = 0.50;
 const DUCK_RAMP_SEC = 0.015;
-const RESTORE_RAMP_SEC = 0.012;
+const RESTORE_RAMP_SEC = 0.018;
+const FOCUS_RAMP_SEC = 0.065;
 const LOOKAHEAD_SEC = 0.14;
 
 /**
@@ -56,6 +61,33 @@ export class StemAudioEngine {
   private nextEventIdx = 0;
   private sortedEvents: SynthEvent[] = [];
   private loopCount = 0;
+  private focusMode = false;
+  private activeStem: StemId = 'drums';
+  private duckedState: Record<StemId, boolean> = {
+    drums: false,
+    bass: false,
+    guitar: false,
+    piano: false,
+    other: false,
+  };
+
+  private getTargetStemGain(stem: StemId): number {
+    if (this.duckedState[stem]) return DUCKED_GAIN;
+    if (!this.focusMode) return ACTIVE_STEM_GAIN;
+    return stem === this.activeStem ? ACTIVE_STEM_GAIN : BACKGROUND_STEM_GAIN;
+  }
+
+  private getTargetBackingGain(): number {
+    return this.focusMode ? BACKGROUND_STEM_GAIN : ACTIVE_STEM_GAIN;
+  }
+
+  private rampNode(node: GainNode | null, target: number, rampSec: number): void {
+    if (!this.ctx || !node) return;
+    const now = this.ctx.currentTime;
+    node.gain.cancelScheduledValues(now);
+    node.gain.setValueAtTime(node.gain.value, now);
+    node.gain.linearRampToValueAtTime(target, now + rampSec);
+  }
 
   ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -78,13 +110,13 @@ export class StemAudioEngine {
 
       for (const stem of SPATIAL_STEM_ORDER) {
         const g = this.ctx.createGain();
-        g.gain.value = NORMAL_GAIN;
+        g.gain.value = this.getTargetStemGain(stem);
         g.connect(this.masterGain);
         this.stemGains[stem] = g;
       }
 
       const bg = this.ctx.createGain();
-      bg.gain.value = NORMAL_GAIN;
+      bg.gain.value = this.getTargetBackingGain();
       bg.connect(this.masterGain);
       this.backingGain = bg;
 
@@ -273,28 +305,44 @@ export class StemAudioEngine {
     }
   }
 
-  setStemDucked(stem: StemId, ducked: boolean): void {
+  setFocusMix(enabled: boolean, activeStem?: StemId): void {
+    if (activeStem !== undefined) {
+      this.activeStem = activeStem;
+    }
+    this.focusMode = enabled;
     if (!this.ctx) return;
-    const node = this.stemGains[stem];
-    if (!node) return;
-    const now = this.ctx.currentTime;
-    const target = ducked ? DUCKED_GAIN : NORMAL_GAIN;
+    for (const stem of SPATIAL_STEM_ORDER) {
+      this.rampNode(this.stemGains[stem], this.getTargetStemGain(stem), FOCUS_RAMP_SEC);
+    }
+    this.rampNode(this.backingGain, this.getTargetBackingGain(), FOCUS_RAMP_SEC);
+  }
+
+  setActiveStem(stem: StemId): void {
+    if (this.activeStem === stem) return;
+    this.activeStem = stem;
+    if (!this.ctx || !this.focusMode) return;
+    for (const s of SPATIAL_STEM_ORDER) {
+      this.rampNode(this.stemGains[s], this.getTargetStemGain(s), FOCUS_RAMP_SEC);
+    }
+  }
+
+  setStemDucked(stem: StemId, ducked: boolean): void {
+    this.duckedState[stem] = ducked;
+    if (!this.ctx) return;
+    const target = ducked ? DUCKED_GAIN : this.getTargetStemGain(stem);
     const ramp = ducked ? DUCK_RAMP_SEC : RESTORE_RAMP_SEC;
-    node.gain.cancelScheduledValues(now);
-    node.gain.setValueAtTime(node.gain.value, now);
-    node.gain.linearRampToValueAtTime(target, now + ramp);
+    this.rampNode(this.stemGains[stem], target, ramp);
   }
 
   resetStemGains(): void {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
     for (const stem of SPATIAL_STEM_ORDER) {
-      const node = this.stemGains[stem];
-      if (!node) continue;
-      node.gain.cancelScheduledValues(now);
-      node.gain.setValueAtTime(node.gain.value, now);
-      node.gain.linearRampToValueAtTime(NORMAL_GAIN, now + RESTORE_RAMP_SEC);
+      this.duckedState[stem] = false;
     }
+    if (!this.ctx) return;
+    for (const stem of SPATIAL_STEM_ORDER) {
+      this.rampNode(this.stemGains[stem], this.getTargetStemGain(stem), RESTORE_RAMP_SEC);
+    }
+    this.rampNode(this.backingGain, this.getTargetBackingGain(), RESTORE_RAMP_SEC);
   }
 
   /**

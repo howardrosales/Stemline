@@ -9,8 +9,11 @@ import {
   computeGeometry,
   computeLaneLayout,
   mapScreenToLane,
+  PC_HIGHWAY_ASPECT,
+  PC_PERSPECTIVE_RATIO,
 } from './geometry';
 import { laneRgba, whiteRgba, LANE_PALETTE } from './palette';
+import { HighwayPainter } from './painter';
 import { HighwaySong } from '../types';
 
 function makeSong(): HighwaySong {
@@ -84,7 +87,8 @@ test('buildSongRenderIndex sorts beats, flags downbeats, indexes chords, and com
 test('computeGeometry and mapScreenToLane behave accurately on compact and desktop viewports', () => {
   const mobile = computeGeometry(390, 844, 2);
   assert.equal(mobile.isCompact, true);
-  assert.equal(mapScreenToLane(mobile, 10, mobile.topY - 20, 4), -1);
+  assert.equal(mapScreenToLane(mobile, 10, 60, 4), -1);
+  assert.equal(mapScreenToLane(mobile, 10, mobile.topY - 20, 4), 0);
   assert.equal(mapScreenToLane(mobile, 10, mobile.judgeY, 4), 0);
   assert.equal(mapScreenToLane(mobile, 380, mobile.judgeY, 4), 3);
 
@@ -107,21 +111,114 @@ test('palette RGBA LUT caches strings and matches expected RGB channels', () => 
   assert.equal(whiteRgba(1), 'rgba(244,242,237,1.000)');
 });
 
-test('lookaheadScale preserves reference judgment-line pixel velocity after horizon push', () => {
-  const baseLookahead = 1.9 / 0.8;
-  for (const [w, h] of [
-    [1280, 720],
-    [390, 844],
-  ] as const) {
-    const g = computeGeometry(w, h, 2);
-    const refTopY = g.isCompact ? Math.max(112, h * 0.145) : Math.max(100, h * 0.145);
-    const refSpan = g.judgeY - refTopY;
-    const oldVelocity = (3.2 * refSpan) / baseLookahead;
-    const newVelocity = (g.perspectiveRatio * g.depthSpan) / (baseLookahead * g.lookaheadScale);
+test('highway proportions, perspective, and lookahead scale match the PC look across desktop and mobile', () => {
+  const desktop = computeGeometry(1280, 720, 1);
+  const mobile = computeGeometry(390, 844, 2);
+  const shortLandscape = computeGeometry(900, 380, 2);
+
+  for (const g of [desktop, mobile, shortLandscape]) {
+    const aspect = g.depthSpan / g.judgeHalfW;
     assert.ok(
-      Math.abs(newVelocity - oldVelocity) < 0.01,
-      `expected velocity ${oldVelocity.toFixed(2)}, got ${newVelocity.toFixed(2)} for ${w}x${h}`
+      Math.abs(aspect - PC_HIGHWAY_ASPECT) < 0.001,
+      `expected aspect ${PC_HIGHWAY_ASPECT.toFixed(4)}, got ${aspect.toFixed(4)} for ${g.w}x${g.h}`
     );
+    assert.ok(
+      Math.abs(g.perspectiveRatio - PC_PERSPECTIVE_RATIO) < 0.001,
+      `expected perspective ${PC_PERSPECTIVE_RATIO.toFixed(4)}, got ${g.perspectiveRatio.toFixed(4)} for ${g.w}x${g.h}`
+    );
+    assert.equal(g.lookaheadScale, desktop.lookaheadScale);
   }
+
+  assert.equal(desktop.unitScale, 1);
+  assert.ok(mobile.unitScale < 0.6 && mobile.unitScale > 0.5);
+
+  // Desktop keeps the exact reference judgment-line pixel velocity
+  const baseLookahead = 1.9 / 0.8;
+  const refTopY = Math.max(100, desktop.h * 0.145);
+  const refSpan = desktop.judgeY - refTopY;
+  const oldVelocity = (3.2 * refSpan) / baseLookahead;
+  const newVelocity =
+    (desktop.perspectiveRatio * desktop.depthSpan) / (baseLookahead * desktop.lookaheadScale);
+  assert.ok(Math.abs(newVelocity - oldVelocity) < 0.01);
 });
+
+test('HighwayPainter renders notes with zero per-note setTransform calls and settles timing cues cleanly', () => {
+  let setTransformCalls = 0;
+  const noop = () => {};
+  const fakeGrad = { addColorStop: noop };
+  const makeCtx = () => {
+    const canvas: Record<string, unknown> = { width: 390, height: 844 };
+    const ctx: Record<string, unknown> = {
+      canvas,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      lineCap: 'butt',
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      createLinearGradient: () => fakeGrad,
+      createRadialGradient: () => fakeGrad,
+      setTransform: () => {
+        setTransformCalls += 1;
+      },
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      fill: noop,
+      stroke: noop,
+      fillRect: noop,
+      fillText: noop,
+      drawImage: noop,
+    };
+    canvas.getContext = () => ctx;
+    return ctx as unknown as CanvasRenderingContext2D;
+  };
+
+  const painter = new HighwayPainter(makeCtx(), 390, 844, 2, () => makeCtx().canvas);
+  painter.setSongIndex(buildSongRenderIndex(makeSong()));
+
+  // Warm static + glow layers once
+  painter.render(1 / 60, {
+    phase: 'playing',
+    activeStem: 'drums',
+    laneCount: 4,
+    scrollSpeed: 1,
+    songTime: 0.5,
+    ducked: false,
+    pressedMask: 0,
+    clockRate: 1,
+  });
+
+  setTransformCalls = 0;
+  painter.showTimingFeedback(-0.075, false);
+  assert.equal(painter.isIdle('paused'), false);
+  painter.render(1 / 60, {
+    phase: 'playing',
+    activeStem: 'drums',
+    laneCount: 4,
+    scrollSpeed: 1,
+    songTime: 0.6,
+    ducked: false,
+    pressedMask: 1,
+    clockRate: 1,
+  });
+  assert.equal(setTransformCalls, 0);
+
+  // Advance past cue maxLife so paused state becomes idle again
+  painter.render(0.6, {
+    phase: 'paused',
+    activeStem: 'drums',
+    laneCount: 4,
+    scrollSpeed: 1,
+    songTime: 0.6,
+    ducked: false,
+    pressedMask: 0,
+    clockRate: 0,
+  });
+  assert.equal(painter.isIdle('paused'), true);
+});
+
 

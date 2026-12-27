@@ -30,7 +30,7 @@ function tick(now: number): void {
     stopLoop();
     return;
   }
-  const dt = lastTime > 0 ? Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000)) : 1 / 60;
+  const dt = lastTime > 0 ? Math.min(0.033, Math.max(0.001, (now - lastTime) / 1000)) : 1 / 60;
   lastTime = now;
 
   painter.render(dt);
@@ -71,8 +71,7 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
     case 'init': {
       const ctx = msg.canvas.getContext('2d', {
         alpha: false,
-        desynchronized: true,
-      } as CanvasRenderingContext2DSettings) as OffscreenCanvasRenderingContext2D | null;
+      }) as OffscreenCanvasRenderingContext2D | null;
       if (!ctx) return;
       painter = new HighwayPainter(
         ctx,
@@ -115,6 +114,12 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
     case 'burst': {
       if (!painter) return;
       painter.spawnHitBurst(msg.lane, msg.laneCount, msg.isChord);
+      ensureLoop();
+      break;
+    }
+    case 'timing': {
+      if (!painter) return;
+      painter.showTimingFeedback(msg.deltaSec, msg.isMiss);
       ensureLoop();
       break;
     }

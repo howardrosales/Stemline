@@ -62,9 +62,20 @@ interface LaneGlowLayer {
   h: number;
 }
 
+interface TimingCue {
+  active: boolean;
+  isLate: boolean;
+  isMiss: boolean;
+  normOffset: number; // -1..1 clamped ratio of hit window
+  life: number;
+  maxLife: number;
+}
+
 const MAX_PARTICLES = 96;
 const MAX_RIPPLES = 16;
 const MAX_VISIBLE_NOTES = 256;
+const EARLY_LATE_THRESHOLD_SEC = 0.032;
+const TIMING_WINDOW_REF_SEC = 0.101;
 
 const DEFAULT_EMPTY_STATUS = new Uint8Array(0);
 
@@ -118,27 +129,37 @@ export class HighwayPainter {
   private laneGlowLayers: LaneGlowLayer[] = [];
   private glowDirty = true;
 
-  // Normalized 0..1 vertical cap gradients (zero createLinearGradient per frame!)
-  private laneCapGradients: CanvasGradient[] = [];
-  private holdingCapGradient: CanvasGradient | null = null;
-  private missedCapGradient: CanvasGradient | null = null;
-
-  // Cached horizon fade & outer rail gradients rebuilt only on resize
-  private horizonMistGrad: CanvasGradient | null = null;
+  // Cached outer rail & hold horizon-fade gradients rebuilt only on resize
   private railGradNormal: CanvasGradient | null = null;
   private railGradDucked: CanvasGradient | null = null;
-  private horizonMistBotY = 0;
+  private holdDarkGrad: CanvasGradient | null = null;
+  private holdCoreGrad: CanvasGradient | null = null;
+  private holdMissedGrad: CanvasGradient | null = null;
+  private holdLaneGrads: CanvasGradient[] = [];
 
   // Pre-allocated simulation & visibility pools
   private laneGlow = new Float32Array(5);
+  private receptorPop = new Float32Array(5);
   private duckVisual = 0;
   private ambientOffset = 0;
+  private timeSinceSnap = 0;
+  private visualSongTime = 0;
+  private hasVisualClock = false;
+  private pipelineWarmed = false;
   private particles: Particle[] = [];
   private ripples: HitRipple[] = [];
   private particleCursor = 0;
   private rippleCursor = 0;
   private activeParticleCount = 0;
   private activeRippleCount = 0;
+  private timingCue: TimingCue = {
+    active: false,
+    isLate: false,
+    isMiss: false,
+    normOffset: 0,
+    life: 0,
+    maxLife: 0.42,
+  };
 
   private visiblePool: VisibleNoteSlot[] = [];
   private visibleCount = 0;
@@ -161,6 +182,7 @@ export class HighwayPainter {
     songTime: 0,
     ducked: false,
     pressedMask: 0,
+    clockRate: 0,
   };
 
   constructor(
@@ -177,8 +199,6 @@ export class HighwayPainter {
       4: computeLaneLayout(this.geom, 4),
       5: computeLaneLayout(this.geom, 5),
     };
-
-    this.initUnitGradients();
 
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.particles.push({
@@ -216,29 +236,6 @@ export class HighwayPainter {
     this.applyCanvasSize();
   }
 
-  private initUnitGradients(): void {
-    const ctx = this.ctx;
-    this.laneCapGradients = LANE_PALETTE.map((pal) => {
-      const grad = ctx.createLinearGradient(0, 0, 0, 1);
-      grad.addColorStop(0, pal.topHighlight);
-      grad.addColorStop(0.55, pal.base);
-      grad.addColorStop(1, pal.capBottom);
-      return grad;
-    });
-
-    const holdGrad = ctx.createLinearGradient(0, 0, 0, 1);
-    holdGrad.addColorStop(0, '#FFFFFF');
-    holdGrad.addColorStop(0.55, '#F4F2ED');
-    holdGrad.addColorStop(1, '#CFCBC2');
-    this.holdingCapGradient = holdGrad;
-
-    const missGrad = ctx.createLinearGradient(0, 0, 0, 1);
-    missGrad.addColorStop(0, MISSED_PALETTE.topHighlight);
-    missGrad.addColorStop(0.55, MISSED_PALETTE.base);
-    missGrad.addColorStop(1, MISSED_PALETTE.capBottom);
-    this.missedCapGradient = missGrad;
-  }
-
   private applyCanvasSize(): void {
     const g = this.geom;
     const canvas = this.ctx.canvas;
@@ -248,14 +245,29 @@ export class HighwayPainter {
 
     const ctx = this.ctx;
     const fadeEndY = g.topY + g.depthSpan * 0.28;
-    this.horizonMistBotY = fadeEndY;
 
-    const mist = ctx.createLinearGradient(0, Math.max(0, g.topY - 6), 0, fadeEndY);
-    mist.addColorStop(0, '#0B0D10');
-    mist.addColorStop(0.28, 'rgba(11, 13, 16, 0.88)');
-    mist.addColorStop(0.65, 'rgba(11, 13, 16, 0.35)');
-    mist.addColorStop(1, 'rgba(11, 13, 16, 0)');
-    this.horizonMistGrad = mist;
+    const holdDark = ctx.createLinearGradient(0, g.topY, 0, fadeEndY);
+    holdDark.addColorStop(0, 'rgba(7, 9, 12, 0)');
+    holdDark.addColorStop(1, 'rgba(7, 9, 12, 0.72)');
+    this.holdDarkGrad = holdDark;
+
+    const holdCore = ctx.createLinearGradient(0, g.topY, 0, fadeEndY);
+    holdCore.addColorStop(0, 'rgba(244, 242, 237, 0)');
+    holdCore.addColorStop(1, 'rgba(244, 242, 237, 1)');
+    this.holdCoreGrad = holdCore;
+
+    const holdMissed = ctx.createLinearGradient(0, g.topY, 0, fadeEndY);
+    holdMissed.addColorStop(0, 'rgba(82, 88, 102, 0)');
+    holdMissed.addColorStop(1, 'rgba(82, 88, 102, 1)');
+    this.holdMissedGrad = holdMissed;
+
+    this.holdLaneGrads = LANE_PALETTE.map((pal) => {
+      const grad = ctx.createLinearGradient(0, g.topY, 0, fadeEndY);
+      const [r, gr, b] = pal.rgb;
+      grad.addColorStop(0, `rgba(${r},${gr},${b},0)`);
+      grad.addColorStop(1, `rgba(${r},${gr},${b},1)`);
+      return grad;
+    });
 
     const railNormal = ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
     railNormal.addColorStop(0, 'rgba(244, 242, 237, 0)');
@@ -296,6 +308,7 @@ export class HighwayPainter {
 
   setSongIndex(index: SongRenderIndex): void {
     this.songIndex = index;
+    this.hasVisualClock = false;
     this.stemStatuses = {
       drums: new Uint8Array(index.stems.drums.count),
       bass: new Uint8Array(index.stems.bass.count),
@@ -303,10 +316,65 @@ export class HighwayPainter {
       piano: new Uint8Array(index.stems.piano.count),
       other: new Uint8Array(index.stems.other.count),
     };
+    this.warmPipeline();
+  }
+
+  /**
+   * Pre-warms font shaping (EARLY/LATE timing cue + key labels) and GPU draw paths
+   * before the first note arrives so the very first hit/miss never stalls mid-song.
+   */
+  private warmPipeline(): void {
+    if (this.pipelineWarmed) return;
+    this.pipelineWarmed = true;
+    const ctx = this.ctx;
+    const prevAlpha = ctx.globalAlpha;
+    try {
+      ctx.globalAlpha = 0.01;
+      // Warm IBM Plex Mono font rasterization & glyph atlas in worker
+      ctx.font = '600 10px "IBM Plex Mono", ui-monospace, monospace';
+      ctx.fillStyle = '#E87A6A';
+      ctx.fillText('LATE', -64, -64);
+      ctx.fillStyle = '#7BA7FF';
+      ctx.fillText('EARLY', -64, -64);
+      ctx.font = '600 12px "IBM Plex Mono", ui-monospace, monospace';
+      ctx.fillText('DFJKS', -64, -64);
+
+      // Warm ducked rail gradient & stroke path
+      if (this.railGradDucked) {
+        ctx.beginPath();
+        ctx.moveTo(-10, -10);
+        ctx.lineTo(-2, -2);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = this.railGradDucked;
+        ctx.stroke();
+      }
+      // Warm stage dim fill & particle rect blend state
+      ctx.fillStyle = stageDimRgba(0.05);
+      ctx.fillRect(-10, -10, 2, 2);
+      ctx.fillStyle = laneRgba(0, 0.5);
+      ctx.fillRect(-10, -10, 2, 2);
+    } finally {
+      ctx.globalAlpha = prevAlpha;
+    }
   }
 
   applySnapshot(snapshot: RenderFrameSnapshot): void {
+    const prevPhase = this.lastSnapshot.phase;
+    const prevRate = this.lastSnapshot.clockRate ?? 0;
+    const jumped = Math.abs(snapshot.songTime - this.lastSnapshot.songTime) > 0.12;
     this.lastSnapshot = snapshot;
+    this.timeSinceSnap = 0;
+
+    if (
+      !this.hasVisualClock ||
+      snapshot.phase !== prevPhase ||
+      (snapshot.clockRate ?? 0) !== prevRate ||
+      jumped
+    ) {
+      this.visualSongTime = snapshot.songTime;
+      this.hasVisualClock = true;
+    }
+
     const statusArr = this.stemStatuses[snapshot.activeStem];
     if (snapshot.fullStatus && statusArr.length === snapshot.fullStatus.length) {
       statusArr.set(snapshot.fullStatus);
@@ -328,6 +396,7 @@ export class HighwayPainter {
     const cy = g.judgeY;
 
     this.laneGlow[lane] = 1.0;
+    this.receptorPop[lane] = isChord ? 1.0 : 0.82;
 
     const ripple = this.ripples[this.rippleCursor];
     this.rippleCursor = (this.rippleCursor + 1) % MAX_RIPPLES;
@@ -335,35 +404,55 @@ export class HighwayPainter {
     ripple.active = true;
     ripple.lane = lane;
     ripple.life = 0;
-    ripple.maxLife = isChord ? 0.34 : 0.24;
+    ripple.maxLife = isChord ? 0.34 : 0.26;
 
-    const count = isChord ? 12 : 7;
+    const count = isChord ? 10 : 6;
     for (let i = 0; i < count; i++) {
       const p = this.particles[this.particleCursor];
       this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
       if (!p.active) this.activeParticleCount++;
-      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
-      const speed = 75 + Math.random() * (isChord ? 190 : 135);
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.5;
+      const speed = 80 + Math.random() * (isChord ? 185 : 130);
       p.active = true;
-      p.x = cx + (Math.random() - 0.5) * 28;
+      p.x = cx + (Math.random() - 0.5) * 26;
       p.y = cy;
       p.vx = Math.cos(angle) * speed;
-      p.vy = Math.sin(angle) * speed - 35;
+      p.vy = Math.sin(angle) * speed - 30;
       p.life = 0;
-      p.maxLife = 0.26 + Math.random() * 0.22;
-      p.size = 2.5 + Math.random() * (isChord ? 3.5 : 2.5);
+      p.maxLife = 0.24 + Math.random() * 0.20;
+      p.size = 2.4 + Math.random() * (isChord ? 3.2 : 2.2);
       p.lane = lane;
       p.isWhite = i % 3 === 0;
     }
   }
 
+  /**
+   * Triggers a subtle early/late timing cue just above the judgment line.
+   * Clean dead-center hits (within ±32ms) stay silent to avoid clutter.
+   */
+  showTimingFeedback(deltaSec: number, isMiss: boolean): void {
+    if (!isMiss && Math.abs(deltaSec) < EARLY_LATE_THRESHOLD_SEC) {
+      return;
+    }
+    const cue = this.timingCue;
+    cue.active = true;
+    cue.isMiss = isMiss;
+    cue.isLate = isMiss || deltaSec > 0;
+    const rawNorm = isMiss ? 1 : deltaSec / TIMING_WINDOW_REF_SEC;
+    cue.normOffset = Math.max(-1, Math.min(1, rawNorm));
+    cue.life = 0;
+    cue.maxLife = isMiss ? 0.50 : 0.40;
+  }
+
   isIdle(phase: GamePhase = this.lastSnapshot.phase): boolean {
     if (phase !== 'paused' && phase !== 'ended') return false;
-    if (this.activeParticleCount > 0 || this.activeRippleCount > 0) return false;
+    if (this.activeParticleCount > 0 || this.activeRippleCount > 0 || this.timingCue.active) {
+      return false;
+    }
     const targetDuck = 0;
     if (Math.abs(this.duckVisual - targetDuck) > 0.005) return false;
     for (let i = 0; i < 5; i++) {
-      if (this.laneGlow[i] > 0.005) return false;
+      if (this.laneGlow[i] > 0.005 || this.receptorPop[i] > 0.005) return false;
     }
     return true;
   }
@@ -483,10 +572,11 @@ export class HighwayPainter {
       const maxX = Math.ceil(Math.max(topR, botR));
       const boxW = Math.max(1, maxX - minX);
 
-      const surf = this.createSurface(Math.ceil(boxW * g.dpr), Math.ceil(boxH * g.dpr));
+      // Smooth vertical gradients look identical at 1x logical pixels and cut mobile GPU fill 4x on DPR>=2.
+      const surf = this.createSurface(boxW, boxH);
       const lctx = get2dCtx(surf, true);
       if (lctx) {
-        lctx.setTransform(g.dpr, 0, 0, g.dpr, -minX * g.dpr, -glowTopY * g.dpr);
+        lctx.setTransform(1, 0, 0, 1, -minX, -glowTopY);
         trapezoidQuadPath(lctx, topL, topR, g.topY, botL, botR, g.bottomY);
         const colGrad = lctx.createLinearGradient(0, glowTopY, 0, glowBotY);
         colGrad.addColorStop(0, 'rgba(0,0,0,0)');
@@ -510,6 +600,7 @@ export class HighwayPainter {
     const snap = snapshotOverride ?? this.lastSnapshot;
     if (snapshotOverride) {
       this.lastSnapshot = snapshotOverride;
+      this.timeSinceSnap = 0;
     }
 
     const song = this.songIndex;
@@ -520,20 +611,27 @@ export class HighwayPainter {
     const isTitle = snap.phase === 'title';
     const isDucked = snap.phase === 'playing' && snap.ducked;
 
-    // Smooth diegetic ducking interpolation & hit glow decay
+    // Framerate-independent exponential decay for silky 60/90/120Hz motion
     const targetDuck = isDucked ? 1 : 0;
-    this.duckVisual += (targetDuck - this.duckVisual) * Math.min(1, dt * 10);
-    if (Math.abs(targetDuck - this.duckVisual) < 0.001) {
+    const duckFactor = 1 - Math.exp(-dt * 11);
+    this.duckVisual += (targetDuck - this.duckVisual) * duckFactor;
+    if (Math.abs(targetDuck - this.duckVisual) < 0.002) {
       this.duckVisual = targetDuck;
     }
 
     if (isTitle) {
       this.ambientOffset += dt * 0.65;
+    } else if (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0) {
+      this.timeSinceSnap += dt;
     }
 
+    const glowDecay = Math.exp(-dt * 9.5);
+    const popDecay = Math.exp(-dt * 15);
     for (let i = 0; i < 5; i++) {
-      const v = this.laneGlow[i] - dt * 4.5;
-      this.laneGlow[i] = v > 0 ? v : 0;
+      const gv = this.laneGlow[i] * glowDecay;
+      this.laneGlow[i] = gv > 0.008 ? gv : 0;
+      const pv = this.receptorPop[i] * popDecay;
+      this.receptorPop[i] = pv > 0.008 ? pv : 0;
     }
 
     // 1. Blit cached static backdrop + fretboard + lane dividers (1 drawImage, 0 gradients!)
@@ -544,14 +642,14 @@ export class HighwayPainter {
       ctx.drawImage(this.staticCanvas, 0, 0, g.w, g.h);
     }
 
-    // 2. Pre-baked lane press / hit glow overlays (0 gradients!)
+    // 2. Pre-baked lane press / hit glow overlays (0 gradients, 1x soft texture!)
     for (let i = 0; i < laneCount; i++) {
       const pressed = (snap.pressedMask & (1 << i)) !== 0;
       const glow = this.laneGlow[i];
-      if (pressed || glow > 0.02) {
+      if (pressed || glow > 0.015) {
         const layer = this.laneGlowLayers[i];
         if (layer) {
-          ctx.globalAlpha = pressed ? 0.19 : glow * 0.24;
+          ctx.globalAlpha = pressed ? Math.max(0.19, glow * 0.27) : glow * 0.24;
           ctx.drawImage(layer.canvas, layer.x, layer.y, layer.w, layer.h);
         }
       }
@@ -564,7 +662,7 @@ export class HighwayPainter {
     ctx.lineTo(g.centerX - g.bottomHalfW, g.bottomY);
     ctx.moveTo(g.centerX + g.topHalfW, g.topY);
     ctx.lineTo(g.centerX + g.bottomHalfW, g.bottomY);
-    ctx.lineWidth = 2;
+    ctx.lineWidth = Math.max(1.2, 2 * g.unitScale);
     if (this.duckVisual > 0.15 && this.railGradDucked) {
       ctx.globalAlpha = 0.72 + this.duckVisual * 0.28;
       ctx.strokeStyle = this.railGradDucked;
@@ -593,9 +691,40 @@ export class HighwayPainter {
     if (!song) return;
 
     const lookahead = getLookaheadSec(snap.scrollSpeed) * g.lookaheadScale;
-    const displaySongTime = isTitle ? this.ambientOffset % Math.max(0.5, song.duration) : snap.songTime;
+    const clockRate = snap.phase === 'playing' ? (snap.clockRate ?? 0) : 0;
 
-    // 3. Beat / downbeat grid lines (binary search window!)
+    let displaySongTime: number;
+    if (isTitle) {
+      displaySongTime = this.ambientOffset % Math.max(0.5, song.duration);
+    } else if (clockRate > 0) {
+      // Phase-locked monotonic visual clock: advances cleanly by display VSync dt
+      // and gently pulls toward authoritative audio time to remove AudioContext
+      // quantum staircase jitter and backward worker-phase snaps.
+      if (!this.hasVisualClock) {
+        this.visualSongTime = snap.songTime;
+        this.hasVisualClock = true;
+      } else {
+        const target = snap.songTime + Math.min(0.032, this.timeSinceSnap * clockRate);
+        const step = dt * clockRate;
+        const predicted = this.visualSongTime + step;
+        const err = target - predicted;
+        if (Math.abs(err) > 0.065) {
+          this.visualSongTime = snap.songTime;
+        } else {
+          const corrected = predicted + err * Math.min(1, dt * 10);
+          // Clamp out tiny backward steps caused by asynchronous message arrival jitter
+          this.visualSongTime =
+            corrected < this.visualSongTime && err > -0.015 ? this.visualSongTime : corrected;
+        }
+      }
+      displaySongTime = this.visualSongTime;
+    } else {
+      this.visualSongTime = snap.songTime;
+      this.hasVisualClock = true;
+      displaySongTime = snap.songTime;
+    }
+
+    // 3. Beat / downbeat grid lines (binary search + batched full-opacity paths!)
     this.drawGridLines(ctx, g, song, displaySongTime, lookahead);
 
     // 4. Judgment line + perspective receptors
@@ -620,16 +749,6 @@ export class HighwayPainter {
       isTitle
     );
 
-    // Soft top atmospheric mist veil so approaching beats/notes emerge smoothly from distance
-    if (this.horizonMistGrad) {
-      const mistStartY = Math.max(0, g.topY - 6);
-      const mistH = this.horizonMistBotY - mistStartY;
-      if (mistH > 1) {
-        ctx.fillStyle = this.horizonMistGrad;
-        ctx.fillRect(0, mistStartY, g.w, mistH);
-      }
-    }
-
     // 6. Pooled hit ripples & spark particles
     this.drawEffects(ctx, g, layout, dt);
 
@@ -647,31 +766,77 @@ export class HighwayPainter {
     lookahead: number
   ): void {
     if (song.beatCount === 0) return;
+    const u = g.unitScale;
     const q = g.perspectiveRatio;
     const minSearchTime = songTime - lookahead * 1.1;
     const maxSearchTime = songTime + lookahead * 1.05;
-    let i = lowerBound(song.beats, minSearchTime, song.beatCount);
+    const startIdx = lowerBound(song.beats, minSearchTime, song.beatCount);
 
-    for (; i < song.beatCount; i++) {
+    // First draw fading far-horizon lines individually, batching all full-opacity lines into 2 strokes.
+    let hasFullBeats = false;
+    let hasFullDownbeats = false;
+
+    for (let i = startIdx; i < song.beatCount; i++) {
       const beatTime = song.beats[i];
       if (beatTime > maxSearchTime) break;
 
       const depth = projectTimeToDepth(beatTime, songTime, lookahead, q);
-      if (depth <= 0.01) continue;
-      if (depth > g.bottomDepth) continue;
+      if (depth <= 0.01 || depth > g.bottomDepth) continue;
+
+      const isDownbeat = song.beatIsDownbeat[i] === 1;
+      if (depth >= 0.45) {
+        if (isDownbeat) hasFullDownbeats = true;
+        else hasFullBeats = true;
+        continue;
+      }
 
       const y = depthToY(g, depth);
       const halfW = halfWidthAtDepth(g, depth);
       const scale = halfW * g.invJudgeHalfW;
-      const isDownbeat = song.beatIsDownbeat[i] === 1;
-      const t = depth < 0.45 ? depth / 0.45 : 1;
+      const t = depth / 0.45;
       const fade = t * t;
 
       ctx.beginPath();
       ctx.moveTo(g.centerX - halfW, y);
       ctx.lineTo(g.centerX + halfW, y);
       ctx.strokeStyle = isDownbeat ? whiteRgba(0.30 * fade) : whiteRgba(0.10 * fade);
-      ctx.lineWidth = isDownbeat ? Math.max(1.2, 2.4 * scale) : Math.max(0.8, 1.2 * scale);
+      ctx.lineWidth = isDownbeat ? Math.max(0.9, 2.4 * scale * u) : Math.max(0.65, 1.2 * scale * u);
+      ctx.stroke();
+    }
+
+    if (hasFullBeats) {
+      ctx.beginPath();
+      for (let i = startIdx; i < song.beatCount; i++) {
+        const beatTime = song.beats[i];
+        if (beatTime > maxSearchTime) break;
+        if (song.beatIsDownbeat[i] === 1) continue;
+        const depth = projectTimeToDepth(beatTime, songTime, lookahead, q);
+        if (depth < 0.45 || depth > g.bottomDepth) continue;
+        const y = depthToY(g, depth);
+        const halfW = halfWidthAtDepth(g, depth);
+        ctx.moveTo(g.centerX - halfW, y);
+        ctx.lineTo(g.centerX + halfW, y);
+      }
+      ctx.strokeStyle = whiteRgba(0.10);
+      ctx.lineWidth = Math.max(0.75, 1.2 * u);
+      ctx.stroke();
+    }
+
+    if (hasFullDownbeats) {
+      ctx.beginPath();
+      for (let i = startIdx; i < song.beatCount; i++) {
+        const beatTime = song.beats[i];
+        if (beatTime > maxSearchTime) break;
+        if (song.beatIsDownbeat[i] !== 1) continue;
+        const depth = projectTimeToDepth(beatTime, songTime, lookahead, q);
+        if (depth < 0.45 || depth > g.bottomDepth) continue;
+        const y = depthToY(g, depth);
+        const halfW = halfWidthAtDepth(g, depth);
+        ctx.moveTo(g.centerX - halfW, y);
+        ctx.lineTo(g.centerX + halfW, y);
+      }
+      ctx.strokeStyle = whiteRgba(0.30);
+      ctx.lineWidth = Math.max(1.0, 2.2 * u);
       ctx.stroke();
     }
   }
@@ -684,13 +849,14 @@ export class HighwayPainter {
     pressedMask: number,
     duckVisual: number
   ): void {
+    const u = g.unitScale;
     // Bone-white horizontal judgment line across all lanes
     const lineAlpha = 0.88 - duckVisual * 0.45;
     ctx.beginPath();
     ctx.moveTo(g.centerX - g.judgeHalfW, g.judgeY);
     ctx.lineTo(g.centerX + g.judgeHalfW, g.judgeY);
     ctx.strokeStyle = whiteRgba(lineAlpha);
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = Math.max(1.5, 2.5 * u);
     ctx.stroke();
 
     const backY = g.receptorBackY;
@@ -699,23 +865,28 @@ export class HighwayPainter {
     const frontHalfW = layout.receptorFrontHalfW;
     const midHalf = layout.receptorMidHalf;
     const receptorStrokeBase = 0.78 * (1 - duckVisual * 0.5);
+    const rimBackPad = 2.5 * u;
+    const rimFrontPad = 3 * u;
+    const rimYPad = 2 * u;
 
     for (let i = 0; i < laneCount; i++) {
       const backCx = layout.receptorBackCx[i];
       const frontCx = layout.receptorFrontCx[i];
       const pressed = (pressedMask & (1 << i)) !== 0;
       const glow = this.laneGlow[i];
-      const pressDrop = pressed ? 2.5 : 0;
+      const pop = this.receptorPop[i];
+      const popExpand = pop * 2.8 * u;
+      const pressDrop = (pressed ? 2.2 : -pop * 1.6) * u;
 
       // Outer recessed rim
       trapezoidQuadPath(
         ctx,
-        backCx - backHalfW - 2.5,
-        backCx + backHalfW + 2.5,
-        backY - 2 + pressDrop,
-        frontCx - frontHalfW - 3,
-        frontCx + frontHalfW + 3,
-        frontY + 2 + pressDrop
+        backCx - backHalfW - rimBackPad - popExpand,
+        backCx + backHalfW + rimBackPad + popExpand,
+        backY - rimYPad + pressDrop,
+        frontCx - frontHalfW - rimFrontPad - popExpand,
+        frontCx + frontHalfW + rimFrontPad + popExpand,
+        frontY + rimYPad + pressDrop
       );
       ctx.fillStyle = '#07090C';
       ctx.fill();
@@ -723,22 +894,22 @@ export class HighwayPainter {
       // Inner receptor housing
       trapezoidQuadPath(
         ctx,
-        backCx - backHalfW,
-        backCx + backHalfW,
+        backCx - backHalfW - popExpand * 0.7,
+        backCx + backHalfW + popExpand * 0.7,
         backY + pressDrop,
-        frontCx - frontHalfW,
-        frontCx + frontHalfW,
+        frontCx - frontHalfW - popExpand * 0.7,
+        frontCx + frontHalfW + popExpand * 0.7,
         frontY + pressDrop
       );
-      if (pressed || glow > 0.1) {
-        ctx.fillStyle = laneRgba(i, pressed ? 0.90 : Math.max(0.26, glow * 0.68));
+      if (pressed || glow > 0.08) {
+        ctx.fillStyle = laneRgba(i, pressed ? 0.90 : Math.max(0.20, glow * 0.72));
       } else {
         ctx.fillStyle = '#191E27';
       }
       ctx.fill();
 
       ctx.strokeStyle = pressed ? '#F4F2ED' : laneRgba(i, receptorStrokeBase);
-      ctx.lineWidth = pressed ? 2.2 : 1.7;
+      ctx.lineWidth = Math.max(1.1, (pressed ? 2.2 : 1.7) * u);
       ctx.stroke();
 
       // Center strike bar
@@ -748,7 +919,7 @@ export class HighwayPainter {
       ctx.moveTo(midCx - midHalf, midY);
       ctx.lineTo(midCx + midHalf, midY);
       ctx.strokeStyle = pressed ? 'rgba(11,13,16,0.58)' : 'rgba(244,242,237,0.22)';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = Math.max(1.0, 1.6 * u);
       ctx.stroke();
     }
   }
@@ -768,6 +939,7 @@ export class HighwayPainter {
   ): void {
     if (stemIdx.count === 0) return;
 
+    const u = g.unitScale;
     const dimFactor = 1 - duckVisual * 0.42;
     const q = g.perspectiveRatio;
     const exitCullDepth = g.exitCullDepth;
@@ -814,19 +986,28 @@ export class HighwayPainter {
         const isHolding = status === NOTE_HOLDING;
         const isMissed = status === NOTE_MISSED;
         const alpha = stageAlpha * (isHolding ? 0.94 : isMissed ? 0.45 : 0.80 * dimFactor);
+        const crossesHorizon = clampedTail < 0.28;
 
         // Dark outer casing
+        const holdPad = 1.5 * u;
         trapezoidQuadPath(
           ctx,
-          tailX - tailHalfW - 1.5,
-          tailX + tailHalfW + 1.5,
+          tailX - tailHalfW - holdPad,
+          tailX + tailHalfW + holdPad,
           tailY,
-          headX - headHalfW - 1.5,
-          headX + headHalfW + 1.5,
+          headX - headHalfW - holdPad,
+          headX + headHalfW + holdPad,
           headY
         );
-        ctx.fillStyle = darkRgba(alpha * 0.72);
-        ctx.fill();
+        if (crossesHorizon && this.holdDarkGrad) {
+          ctx.fillStyle = this.holdDarkGrad;
+          ctx.globalAlpha = alpha;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillStyle = darkRgba(alpha * 0.72);
+          ctx.fill();
+        }
 
         // Saturated perspective ribbon
         trapezoidQuadPath(
@@ -838,7 +1019,8 @@ export class HighwayPainter {
           headX + headHalfW,
           headY
         );
-        ctx.fillStyle = isMissed ? HOLD_RIBBON_MISSED : LANE_PALETTE[effLane].base;
+        const laneGrad = crossesHorizon ? (isMissed ? this.holdMissedGrad : this.holdLaneGrads[effLane]) : null;
+        ctx.fillStyle = laneGrad ?? (isMissed ? HOLD_RIBBON_MISSED : LANE_PALETTE[effLane].base);
         ctx.globalAlpha = alpha;
         ctx.fill();
         ctx.globalAlpha = 1;
@@ -853,17 +1035,26 @@ export class HighwayPainter {
           headX + headHalfW * 0.40,
           headY
         );
-        ctx.fillStyle = isHolding
-          ? whiteRgba(0.78 * stageAlpha)
+        const coreAlpha = isHolding
+          ? 0.78 * stageAlpha
           : isMissed
-            ? whiteRgba(0.08 * stageAlpha)
-            : whiteRgba(0.38 * dimFactor * stageAlpha);
-        ctx.fill();
+            ? 0.08 * stageAlpha
+            : 0.38 * dimFactor * stageAlpha;
+        if (crossesHorizon && this.holdCoreGrad) {
+          ctx.fillStyle = this.holdCoreGrad;
+          ctx.globalAlpha = coreAlpha;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillStyle = whiteRgba(coreAlpha);
+          ctx.fill();
+        }
 
         // Crisp 3D tail cap
         if (tailDepth >= 0.01 && tailDepth <= exitCullDepth) {
           const tailScale = tailHalfSpanW * g.invJudgeHalfW;
-          const capH = Math.max(1.5, 4.5 * tailScale);
+          const capFade = tailDepth < 0.28 ? tailDepth / 0.28 : 1;
+          const capH = Math.max(1.2, 4.5 * tailScale * u);
           trapezoidQuadPath(
             ctx,
             tailX - tailHalfW * 1.15,
@@ -873,7 +1064,7 @@ export class HighwayPainter {
             tailX + tailHalfW * 1.25,
             tailY + capH * 0.35
           );
-          ctx.globalAlpha = stageAlpha;
+          ctx.globalAlpha = stageAlpha * capFade;
           ctx.fillStyle = isMissed ? MISSED_PALETTE.tailCap : LANE_PALETTE[effLane].tailCap;
           ctx.fill();
           ctx.globalAlpha = 1;
@@ -920,18 +1111,18 @@ export class HighwayPainter {
 
         const halfW = halfWidthAtDepth(g, depth);
         const scale = halfW * g.invJudgeHalfW;
-        const elev = 6.2 * scale;
+        const elev = 6.2 * scale * u;
         const y = depthToY(g, depth) - elev;
         const x1 = g.centerX - halfW + ((minLane + 0.5) / laneCount) * halfW * 2;
         const x2 = g.centerX - halfW + ((maxLane + 0.5) / laneCount) * halfW * 2;
-        const barH = Math.max(2.2, 8.2 * scale);
+        const barH = Math.max(1.8, 8.2 * scale * u);
         const fade = depth < 0.69 ? depth * 1.45 : 1;
 
         ctx.beginPath();
         ctx.moveTo(x1, y);
         ctx.lineTo(x2, y);
         ctx.strokeStyle = darkRgba(0.80 * fade * stageAlpha);
-        ctx.lineWidth = barH + Math.max(1.5, 3 * scale);
+        ctx.lineWidth = barH + Math.max(1.0, 3 * scale * u);
         ctx.stroke();
 
         ctx.beginPath();
@@ -997,7 +1188,6 @@ export class HighwayPainter {
       pool[b + 1] = cur;
     }
 
-    const dpr = g.dpr;
     for (let k = 0; k < count; k++) {
       const item = pool[k];
       const frontDepth = item.frontDepth;
@@ -1026,9 +1216,9 @@ export class HighwayPainter {
 
       const frontHalfW = frontLaneW * 0.35;
       const backHalfW = backLaneW * 0.335;
-      const frontElev = 10.5 * frontScale;
-      const backElev = 9.2 * backScale;
-      const outlineW = Math.max(1.0, 1.8 * frontScale);
+      const frontElev = 10.5 * frontScale * u;
+      const backElev = 9.2 * backScale * u;
+      const outlineW = Math.max(0.9, 1.8 * frontScale * u);
 
       const noteAlpha = stageAlpha * (isMissed ? 0.44 * fade : isHolding ? 1 : fade * (0.66 + 0.34 * dimFactor));
       ctx.globalAlpha = noteAlpha;
@@ -1041,7 +1231,7 @@ export class HighwayPainter {
         backY,
         frontCx - frontHalfW * 1.09,
         frontCx + frontHalfW * 1.09,
-        frontY + 2.5 * frontScale
+        frontY + 2.5 * frontScale * u
       );
       ctx.fillStyle = 'rgba(5, 6, 9, 0.72)';
       ctx.fill();
@@ -1062,63 +1252,44 @@ export class HighwayPainter {
       ctx.lineWidth = outlineW;
       ctx.stroke();
 
-      // 3) Top cap face using pre-baked 0..1 vertical gradient via Y-transform (ZERO gradient allocs, 100% pixel-identical!)
+      // 3) Top cap face — ZERO setTransform matrix flushes per note for rock-solid mobile FPS!
       const capTopY = backY - backElev;
       const capBotY = frontY - frontElev;
       const capH = capBotY - capTopY;
 
-      if (capH > 0.25) {
-        const capGrad = isHolding
-          ? this.holdingCapGradient
-          : isMissed
-            ? this.missedCapGradient
-            : this.laneCapGradients[effLane];
-        ctx.setTransform(dpr, 0, 0, dpr * capH, 0, dpr * capTopY);
-        trapezoidQuadPath(
-          ctx,
-          backCx - backHalfW,
-          backCx + backHalfW,
-          0,
-          frontCx - frontHalfW,
-          frontCx + frontHalfW,
-          1
-        );
-        ctx.fillStyle = capGrad ?? pal.base;
-        ctx.fill();
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      } else {
-        trapezoidQuadPath(
-          ctx,
-          backCx - backHalfW,
-          backCx + backHalfW,
-          capTopY,
-          frontCx - frontHalfW,
-          frontCx + frontHalfW,
-          capBotY
-        );
-        ctx.fillStyle = pal.base;
-        ctx.fill();
-      }
+      trapezoidQuadPath(
+        ctx,
+        backCx - backHalfW,
+        backCx + backHalfW,
+        capTopY,
+        frontCx - frontHalfW,
+        frontCx + frontHalfW,
+        capBotY
+      );
+      ctx.fillStyle = isHolding ? '#F4F2ED' : pal.base;
+      ctx.fill();
       ctx.strokeStyle = '#07090C';
       ctx.lineWidth = outlineW;
       ctx.stroke();
 
       // 4) Crisp upper specular crest inside top cap
-      const midBackY = capTopY + capH * 0.16;
-      const midFrontY = capTopY + capH * 0.44;
-      const midBackCx = backCx + (frontCx - backCx) * 0.16;
-      const midFrontCx = backCx + (frontCx - backCx) * 0.44;
-      trapezoidQuadPath(
-        ctx,
-        midBackCx - backHalfW * 0.72,
-        midBackCx + backHalfW * 0.72,
-        midBackY,
-        midFrontCx - frontHalfW * 0.74,
-        midFrontCx + frontHalfW * 0.74,
-        midFrontY
-      );
-      ctx.fillStyle = isHolding ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.34)';
-      ctx.fill();
+      if (capH > 1.2) {
+        const midBackY = capTopY + capH * 0.14;
+        const midFrontY = capTopY + capH * 0.44;
+        const midBackCx = backCx + (frontCx - backCx) * 0.14;
+        const midFrontCx = backCx + (frontCx - backCx) * 0.44;
+        trapezoidQuadPath(
+          ctx,
+          midBackCx - backHalfW * 0.74,
+          midBackCx + backHalfW * 0.74,
+          midBackY,
+          midFrontCx - frontHalfW * 0.76,
+          midFrontCx + frontHalfW * 0.76,
+          midFrontY
+        );
+        ctx.fillStyle = isHolding ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.34)';
+        ctx.fill();
+      }
 
       // 5) Non-hue-only affordance: crisp perspective notch mark on chord members
       if (stemIdx.chordIdx[item.noteIdx] !== -1) {
@@ -1128,9 +1299,9 @@ export class HighwayPainter {
         ctx.fillStyle = 'rgba(11, 13, 16, 0.65)';
         ctx.fillRect(
           notchCx - notchHalf,
-          notchY - Math.max(1, 1.3 * frontScale),
+          notchY - Math.max(0.8, 1.3 * frontScale * u),
           notchHalf * 2,
-          Math.max(1.5, 2.6 * frontScale)
+          Math.max(1.2, 2.6 * frontScale * u)
         );
       }
     }
@@ -1143,7 +1314,7 @@ export class HighwayPainter {
     layout: LaneLayoutCache,
     dt: number
   ): void {
-    // Hit ripples expanding outward in 3D perspective from each receptor trapezoid (zero save/restore!)
+    // Hit ripples expanding outward with cubic ease-out pop from each receptor trapezoid (zero save/restore!)
     if (this.activeRippleCount > 0) {
       const baseBackY = g.receptorBackY;
       const baseFrontY = g.receptorFrontY;
@@ -1161,16 +1332,19 @@ export class HighwayPainter {
           continue;
         }
         const p = r.life / r.maxLife;
+        const inv = 1 - p;
+        const eased = 1 - inv * inv * inv; // cubic ease-out pop
         const backCx = layout.receptorBackCx[r.lane] ?? g.centerX;
         const frontCx = layout.receptorFrontCx[r.lane] ?? g.centerX;
         const laneSlope = (frontCx - backCx) / receptorDy;
 
-        const backY = baseBackY - p * 5.0;
-        const frontY = baseFrontY + p * 6.5;
+        const u = g.unitScale;
+        const backY = baseBackY - eased * 6.5 * u;
+        const frontY = baseFrontY + eased * 8.0 * u;
         const rBackCx = backCx + laneSlope * (backY - baseBackY);
         const rFrontCx = frontCx + laneSlope * (frontY - baseFrontY);
-        const rBackHalfW = backHalfW * (1 + p * 0.42);
-        const rFrontHalfW = frontHalfW * (1 + p * 0.46);
+        const rBackHalfW = backHalfW * (1 + eased * 0.48);
+        const rFrontHalfW = frontHalfW * (1 + eased * 0.52);
 
         trapezoidQuadPath(
           ctx,
@@ -1181,13 +1355,13 @@ export class HighwayPainter {
           rFrontCx + rFrontHalfW,
           frontY
         );
-        ctx.strokeStyle = laneRgba(r.lane, (1 - p) * 0.85);
-        ctx.lineWidth = Math.max(1.2, 3.2 * (1 - p));
+        ctx.strokeStyle = laneRgba(r.lane, inv * inv * 0.85);
+        ctx.lineWidth = Math.max(1.0, 3.0 * inv * u);
         ctx.stroke();
       }
     }
 
-    // Pooled spark particles
+    // Pooled spark particles with smooth ease-out fade
     if (this.activeParticleCount > 0) {
       for (let i = 0; i < MAX_PARTICLES; i++) {
         const p = this.particles[i];
@@ -1201,10 +1375,47 @@ export class HighwayPainter {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.vy += 320 * dt;
-        const alpha = 1 - p.life / p.maxLife;
+        const inv = 1 - p.life / p.maxLife;
+        const alpha = inv * inv;
         ctx.fillStyle = p.isWhite ? whiteRgba(alpha) : laneRgba(p.lane, alpha);
-        const half = p.size * 0.5;
-        ctx.fillRect(p.x - half, p.y - half, p.size, p.size);
+        const size = p.size * (0.55 + 0.45 * inv);
+        const half = size * 0.5;
+        ctx.fillRect(p.x - half, p.y - half, size, size);
+      }
+    }
+
+    // Subtle Early / Late timing nudge just above the judgment line (zero DOM/React overhead)
+    const cue = this.timingCue;
+    if (cue.active) {
+      cue.life += dt;
+      if (cue.life >= cue.maxLife) {
+        cue.active = false;
+      } else {
+        const p = cue.life / cue.maxLife;
+        const inv = 1 - p;
+        const eased = 1 - inv * inv * inv;
+        const fade = p < 0.12 ? p / 0.12 : inv * inv;
+        const baseY = g.receptorBackY - 26 - eased * 10;
+        const trackHalfW = Math.min(48, g.judgeHalfW * 0.24);
+        const tickX = g.centerX + cue.normOffset * trackHalfW;
+        const label = cue.isLate ? 'LATE' : 'EARLY';
+
+        ctx.globalAlpha = fade * 0.88;
+
+        // Hairline offset bar + tiny notch indicating early (left) vs late (right)
+        ctx.fillStyle = 'rgba(244, 242, 237, 0.22)';
+        ctx.fillRect(g.centerX - trackHalfW, baseY + 8, trackHalfW * 2, 1.5);
+        ctx.fillStyle = 'rgba(244, 242, 237, 0.55)';
+        ctx.fillRect(g.centerX - 0.75, baseY + 5, 1.5, 7);
+
+        ctx.fillStyle = cue.isLate ? '#E87A6A' : '#7BA7FF';
+        ctx.fillRect(tickX - 2, baseY + 4, 4, 9);
+
+        ctx.font = '600 10px "IBM Plex Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(label, g.centerX + cue.normOffset * 14, baseY + 2);
+        ctx.globalAlpha = 1;
       }
     }
   }

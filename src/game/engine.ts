@@ -9,6 +9,7 @@ import {
   HighwaySong,
   LaneCount,
   NoteStatus,
+  NoteStatusDelta,
   SPATIAL_STEM_ORDER,
   StemId,
   StemRuntimeState,
@@ -400,6 +401,7 @@ export function advancePlayback(
           lanes: [hold.triggerLane],
           songTime,
           chord: Boolean(hold.chordId),
+          changedNotes: [{ id: hold.noteId, status: 'hit' }],
         });
       } else {
         remaining.push(hold);
@@ -425,10 +427,12 @@ export function advancePlayback(
         missedChords.add(note.chordId);
         const members = getChordMembers(stemNotes, note);
         const lanes: number[] = [];
+        const changedNotes: NoteStatusDelta[] = [];
         for (const m of members) {
           if (nextNoteStatus[m.id] === 'pending') {
             nextNoteStatus[m.id] = 'missed';
             lanes.push(getEffectiveLane(m.lane, state.laneCount, state.song.nativeLaneCount));
+            changedNotes.push({ id: m.id, status: 'missed' });
           }
         }
         nextDucked = true;
@@ -439,6 +443,8 @@ export function advancePlayback(
           lanes: Array.from(new Set(lanes)),
           songTime,
           chord: true,
+          timingDelta: songTime - note.spotTime,
+          changedNotes,
         });
       } else {
         nextNoteStatus[note.id] = 'missed';
@@ -450,6 +456,8 @@ export function advancePlayback(
           lanes: [getEffectiveLane(note.lane, state.laneCount, state.song.nativeLaneCount)],
           songTime,
           chord: false,
+          timingDelta: songTime - note.spotTime,
+          changedNotes: [{ id: note.id, status: 'missed' }],
         });
       }
     }
@@ -543,6 +551,7 @@ export function handleLanePress(
   const nextNoteStatus = { ...stemRuntime.noteStatus };
   const nextActiveHolds = stemRuntime.activeHolds.slice();
   const hitLanes: number[] = [];
+  const changedNotes: NoteStatusDelta[] = [];
   let startedHold = false;
 
   for (const m of members) {
@@ -558,9 +567,11 @@ export function handleLanePress(
         endTime: m.spotTime + m.length,
         triggerLane: lane,
       });
+      changedNotes.push({ id: m.id, status: 'holding' });
       startedHold = true;
     } else {
       nextNoteStatus[m.id] = 'hit';
+      changedNotes.push({ id: m.id, status: 'hit' });
     }
   }
 
@@ -594,6 +605,8 @@ export function handleLanePress(
         lanes: Array.from(new Set(hitLanes)),
         songTime,
         chord: members.length > 1,
+        timingDelta: songTime - bestNote.spotTime,
+        changedNotes,
       },
     ],
   };
@@ -635,6 +648,9 @@ export function handleLaneRelease(
   let nextDucked = stemRuntime.ducked;
   const events: EngineFeedbackEvent[] = [];
 
+  const completedNotes: NoteStatusDelta[] = [];
+  const failedNotes: NoteStatusDelta[] = [];
+
   for (const hold of stemRuntime.activeHolds) {
     if (hold.triggerLane !== lane) {
       remaining.push(hold);
@@ -643,10 +659,12 @@ export function handleLaneRelease(
     if (songTime >= hold.endTime - HOLD_TAIL_GRACE) {
       nextNoteStatus[hold.noteId] = 'hit';
       completedAny = true;
+      completedNotes.push({ id: hold.noteId, status: 'hit' });
       if (hold.chordId) completedChord = true;
     } else {
       nextNoteStatus[hold.noteId] = 'missed';
       failedAny = true;
+      failedNotes.push({ id: hold.noteId, status: 'missed' });
       if (hold.chordId) failedChord = true;
       nextDucked = true;
     }
@@ -663,6 +681,7 @@ export function handleLaneRelease(
       lanes: [lane],
       songTime,
       chord: completedChord,
+      changedNotes: completedNotes,
     });
   }
   if (failedAny) {
@@ -672,6 +691,7 @@ export function handleLaneRelease(
       lanes: [lane],
       songTime,
       chord: failedChord,
+      changedNotes: failedNotes,
     });
   }
 
@@ -716,9 +736,11 @@ export function switchStem(
   if (prevRuntime.activeHolds.length > 0) {
     const nextNoteStatus = { ...prevRuntime.noteStatus };
     const abandonedLanes: number[] = [];
+    const failedNotes: NoteStatusDelta[] = [];
     for (const hold of prevRuntime.activeHolds) {
       nextNoteStatus[hold.noteId] = 'missed';
       abandonedLanes.push(hold.triggerLane);
+      failedNotes.push({ id: hold.noteId, status: 'missed' });
     }
     nextStems = {
       ...state.stems,
@@ -734,6 +756,7 @@ export function switchStem(
       lanes: Array.from(new Set(abandonedLanes)),
       songTime: state.songTime,
       chord: false,
+      changedNotes: failedNotes,
     });
   }
 

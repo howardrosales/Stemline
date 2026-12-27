@@ -78,12 +78,21 @@ export interface StemRuntimeState {
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'ended';
 
+export interface NoteStatusDelta {
+  id: string;
+  status: NoteStatus;
+}
+
 export interface EngineFeedbackEvent {
   type: 'hit' | 'hold_start' | 'hold_complete' | 'miss' | 'hold_fail' | 'empty_tap' | 'switch';
   stem: StemId;
   lanes: number[];
   songTime: number;
   chord: boolean;
+  /** Signed offset in seconds (songTime - spotTime): negative = early, positive = late. */
+  timingDelta?: number;
+  /** Exact notes whose status changed on this event for O(1) renderer delta sync. */
+  changedNotes?: NoteStatusDelta[];
 }
 
 export interface EngineState {
