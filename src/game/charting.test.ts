@@ -457,3 +457,102 @@ test('same-lane same-beat collisions drop the weaker impact note instead of nudg
   assert.equal(guitarAt0.length, 1, 'weaker same-lane pitched hit must be dropped');
   assert.equal(guitarAt0[0].lane, 0, 'surviving guitar hit stays in lane 0');
 });
+
+test('staggered overlapping holds and taps never exceed 2 active thumb groups and prefer trimming over dropping', () => {
+  const beats = Array.from({ length: 13 }, (_, i) => i * 0.5);
+  const downbeats = [0, 2.0, 4.0];
+  const song = buildChartFromAnalysis(
+    {
+      duration: 6.5,
+      bpm: 120,
+      beats,
+      downbeats,
+      events: {
+        piano: [
+          // 3 staggered holds on distinct lanes 0, 1, 2: 0..2.0 (strong downbeat), 0.5..2.0 (weaker beat), 1.0..2.0 (bar midpoint)
+          { onset: 0.0, offset: 2.0, pitch: 40 },
+          { onset: 0.5, offset: 2.0, pitch: 55 },
+          { onset: 1.0, offset: 2.0, pitch: 68 },
+          // A tap on lane 3 at 1.5s while holds at 0.0 and 1.0 would still be running
+          { onset: 1.5, offset: 1.55, pitch: 82 },
+        ],
+      },
+    },
+    { config: { maxEventsPerBeat: 4, maxEventsPerGroup: 12, collisionGapMs: 150, holdMinMs: 240 } }
+  );
+
+  const piano = song.stems.piano;
+  assert.equal(piano.length, 4, 'all 4 musical onsets should survive via trimming instead of dropping');
+
+  // Verify the weaker 0.5s hold was trimmed cleanly onto grid (<= 1.0 - 0.15 = 0.85 -> 0.75s)
+  const h05 = piano.find((n) => n.spotTime === 0.5)!;
+  assert.equal(h05.type, 'hold');
+  assert.ok(h05.spotTime + h05.length <= 0.851, `expected 0.5s hold trimmed <= 0.85s, got ${h05.spotTime + h05.length}`);
+
+  // At every onset instant, active holds + incoming touch groups <= 2
+  const gapSec = 0.15;
+  for (const n of piano) {
+    const activeHolds = piano.filter(
+      (m) => m.spotTime < n.spotTime - 0.005 && m.type === 'hold' && m.spotTime + m.length > n.spotTime - gapSec + 1e-6
+    );
+    const activeHoldGroups = new Set(activeHolds.map((m) => m.chordId ?? m.id)).size;
+    const incomingGroups = countIndependentGroupsAtTime(piano, n.spotTime);
+    assert.ok(
+      activeHoldGroups + incomingGroups <= 2,
+      `at t=${n.spotTime}s activeHolds=${activeHoldGroups} + incoming=${incomingGroups} exceeds 2 thumbs`
+    );
+  }
+});
+
+test('fresh active holds (< holdMinMs elapsed) convert to taps instead of dropping when a 3rd touch arrives', () => {
+  const beats = [0, 0.5, 1.0, 1.5, 2.0];
+  const downbeats = [0, 2.0];
+  const song = buildChartFromAnalysis(
+    {
+      duration: 4.0,
+      bpm: 120,
+      beats,
+      downbeats,
+      events: {
+        guitar: [
+          { onset: 0.0, offset: 1.5, pitch: 40 },
+          { onset: 0.125, offset: 1.5, pitch: 55 },
+          { onset: 0.25, offset: 1.5, pitch: 76 },
+        ],
+      },
+    },
+    { config: { maxEventsPerBeat: 4, maxEventsPerGroup: 12, collisionGapMs: 150, holdMinMs: 240 } }
+  );
+
+  const notes = song.stems.guitar;
+  assert.equal(notes.length, 3, 'all 3 attacks must survive without dropping');
+  const converted = notes.filter((n) => n.type === 'tap');
+  assert.ok(converted.length >= 1, 'at least one fresh hold should convert to a tap to free a thumb');
+});
+
+test('dedupeRawEvents keeps the stronger velocity duplicate within dedupeMs', () => {
+  const song = buildChartFromAnalysis(
+    {
+      duration: 4.0,
+      bpm: 120,
+      beats: [0, 0.5, 1.0, 1.5, 2.0],
+      downbeats: [0, 2.0],
+      events: {
+        drums: [
+          // First duplicate is weak crash (49, vel 50), second is strong crash (49, vel 120).
+          // A simultaneous hat (42, vel 90) also maps to lane 3 -> strong crash MUST win!
+          { onset: 0.0, class: 49, velocity: 50 },
+          { onset: 0.01, class: 49, velocity: 120 },
+          { onset: 0.0, class: 42, velocity: 90 },
+        ],
+      },
+    },
+    { config: { dedupeMs: 35, maxEventsPerBeat: 4, maxEventsPerGroup: 12 } }
+  );
+  const at0 = song.stems.drums.filter((n) => n.spotTime === 0);
+  assert.equal(at0.length, 1);
+  assert.equal(at0[0].lane, 3);
+  // Weak first duplicate should have been replaced by stronger vel=120 before lane collision
+  assert.equal(at0[0].id, 'drums_1');
+});
+

@@ -697,26 +697,49 @@ export function mapDrumClassToLane(drumClass: number, laneCount: LaneCount): num
 
 /**
  * Duplicate collapse (charting-rules.md §2.8):
- * same pitch/class + onset within dedupeMs -> drop one, keeping first in list order.
+ * same pitch/class + onset within dedupeMs -> keep the stronger event
+ * (higher velocity, then longer duration for pitched stems) instead of blindly keeping the first.
  */
-function dedupeRawEvents<T extends { onset: number }>(
+function dedupeRawEvents<T extends { onset: number; velocity?: number; offset?: number }>(
   events: readonly T[],
   keyFn: (e: T) => number,
   dedupeMs: number
 ): T[] {
   const dedupeSec = dedupeMs / 1000;
   const kept: T[] = [];
-  const lastOnsetByKey = new Map<number, number[]>();
+  const keptIndicesByKey = new Map<number, number[]>();
+
+  const isStronger = (candidate: T, existing: T): boolean => {
+    const cv = candidate.velocity ?? 0;
+    const ev = existing.velocity ?? 0;
+    if (cv !== ev) return cv > ev;
+    const cd = candidate.offset !== undefined ? candidate.offset - candidate.onset : 0;
+    const ed = existing.offset !== undefined ? existing.offset - existing.onset : 0;
+    return cd > ed + 1e-4;
+  };
 
   for (const ev of events) {
     const key = keyFn(ev);
-    const seen = lastOnsetByKey.get(key);
-    if (seen && seen.some((t) => Math.abs(t - ev.onset) <= dedupeSec)) {
-      continue;
+    const seen = keptIndicesByKey.get(key);
+    if (seen) {
+      let dupIdx = -1;
+      for (const ki of seen) {
+        if (Math.abs(kept[ki].onset - ev.onset) <= dedupeSec) {
+          dupIdx = ki;
+          break;
+        }
+      }
+      if (dupIdx !== -1) {
+        if (isStronger(ev, kept[dupIdx])) {
+          kept[dupIdx] = ev;
+        }
+        continue;
+      }
+      seen.push(kept.length);
+    } else {
+      keptIndicesByKey.set(key, [kept.length]);
     }
     kept.push(ev);
-    if (seen) seen.push(ev.onset);
-    else lastOnsetByKey.set(key, [ev.onset]);
   }
 
   return kept;
@@ -739,20 +762,47 @@ function intervalsConflict(a: CandidateNote, b: CandidateNote, gapSec: number): 
 }
 
 /**
+ * Snaps a trimmed hold release tail backward to the latest valid grid spot within
+ * `[startTime + minHoldSec, maxAllowedEnd]`. Returns null if trimming cannot keep a valid hold.
+ */
+function snapHoldTailBackward(
+  spots: readonly SnapSpot[],
+  startTime: number,
+  maxAllowedEnd: number,
+  minHoldSec: number
+): number | null {
+  const minEnd = startTime + minHoldSec;
+  if (maxAllowedEnd + 1e-4 < minEnd) return null;
+  for (let i = spots.length - 1; i >= 0; i--) {
+    const t = spots[i].time;
+    if (t <= maxAllowedEnd + 1e-4 && t >= minEnd - 1e-4) {
+      return Number((t - startTime).toFixed(4));
+    }
+  }
+  return Number((maxAllowedEnd - startTime).toFixed(4));
+}
+
+/**
  * Priority-first, interval-aware, order-preserving lane collision resolver (charting-rules.md §3.5 & §3.6):
  * - Strongest candidates claim their exact mapped lanes first (normal flow = exact bands).
  * - Equal-strength simultaneous notes spread left-to-right preserving ascending pitch order.
  * - Whenever a weaker note overlaps an existing note or hold tail within `collisionGapMs` on the
- *   same lane (tap+tap, hold+tap, tap+hold, or overlapping hold+hold), nudge order-preserving
- *   (lower pitch left, higher pitch right) into the nearest completely free adjacent lane;
- *   if no free order-preserving lane exists, drop the weaker candidate.
+ *   same lane (tap+tap, hold+tap, tap+hold, or overlapping hold+hold):
+ *   1) For exact same-lane + same-beat collisions, drop the weaker note immediately to preserve band mapping.
+ *   2) Otherwise try nudging order-preserving into the nearest free adjacent lane.
+ *   3) If no free lane exists and the colliding note is a hold whose *tail* only hits later notes on its own lane,
+ *      trim the hold tail back onto the grid (or convert it to a tap if shorter than `holdMinMs`).
+ *   4) Drop only as the final resort.
  */
 function resolveLaneCollisions(
   candidates: CandidateNote[],
   laneCount: LaneCount,
-  collisionGapMs: number
+  collisionGapMs: number,
+  spots: readonly SnapSpot[] = [],
+  holdMinMs = DEFAULT_CHART_CONFIG.holdMinMs
 ): CandidateNote[] {
   const gapSec = collisionGapMs / 1000;
+  const minHoldSec = holdMinMs / 1000;
   const placedByLane: CandidateNote[][] = Array.from({ length: laneCount }, () => []);
   const allPlaced: CandidateNote[] = [];
 
@@ -871,11 +921,228 @@ function resolveLaneCollisions(
       const nudged = { ...c, lane: chosen };
       placedByLane[chosen].push(nudged);
       allPlaced.push(nudged);
+      continue;
     }
-    // Otherwise no free order-preserving lane -> drop the weaker candidate!
+
+    // Fallback before dropping: if this is a hold whose onset itself is clear on its mapped lane
+    // and only its tail runs into a later note, trim the tail back onto the grid (or convert to a tap).
+    if (c.type === 'hold' && c.length > 0 && directConflicts.length > 0) {
+      let earliestLaterStart = Infinity;
+      let onsetClear = true;
+      for (const occ of directConflicts) {
+        if (occ.spotTime < c.spotTime + gapSec - 1e-6) {
+          onsetClear = false;
+          break;
+        }
+        if (occ.spotTime < earliestLaterStart) {
+          earliestLaterStart = occ.spotTime;
+        }
+      }
+      if (onsetClear && Number.isFinite(earliestLaterStart)) {
+        const maxEnd = earliestLaterStart - gapSec;
+        const trimmedLen = snapHoldTailBackward(spots, c.spotTime, maxEnd, minHoldSec);
+        const adjusted: CandidateNote =
+          trimmedLen !== null && trimmedLen >= minHoldSec - 1e-4
+            ? { ...c, type: 'hold', length: trimmedLen }
+            : { ...c, type: 'tap', length: 0 };
+        if (
+          getConflictingInLane(adjusted.lane, adjusted).length === 0 &&
+          isLaneOrderValid(adjusted.lane, adjusted)
+        ) {
+          placedByLane[adjusted.lane].push(adjusted);
+          allPlaced.push(adjusted);
+          continue;
+        }
+      }
+    }
+    // Otherwise no free order-preserving lane and onset cannot be salvaged -> drop the weaker candidate!
   }
 
   return allPlaced;
+}
+
+interface TouchGroup {
+  startTime: number;
+  endTime: number;
+  notes: ChartNote[];
+  representative: CandidateNote;
+  isHold: boolean;
+}
+
+/**
+ * Enforces the mobile two-thumb budget across *all instants in time* (not just identical onsets):
+ * covers staggered holds across different lanes, taps arriving while 2 holds are active,
+ * and chords arriving during 1+ active holds.
+ *
+ * Layered resolution (drop is strictly the final resort):
+ * 1) Trim an active hold group's tail backward onto the beat/offbeat grid (preferring a hold
+ *    that stays >= holdMinMs, weakest strength first, then oldest start time first).
+ * 2) If no active hold can stay >= holdMinMs after trimming, convert the weakest active hold
+ *    group into a tap so both musical attacks remain playable.
+ * 3) Drop an incoming weaker group only if freeing thumbs is impossible.
+ */
+function enforceActiveTouchBudget(
+  notes: ChartNote[],
+  candidateById: ReadonlyMap<string, CandidateNote>,
+  spots: readonly SnapSpot[],
+  maxTouchGroups: number,
+  collisionGapMs: number,
+  holdMinMs: number
+): ChartNote[] {
+  if (notes.length === 0 || maxTouchGroups < 1) return notes;
+  const gapSec = collisionGapMs / 1000;
+  const minHoldSec = holdMinMs / 1000;
+  const byId = new Map<string, ChartNote>();
+  const working = notes.map((n) => {
+    const copy = { ...n };
+    byId.set(copy.id, copy);
+    return copy;
+  });
+
+  // Partition into chronological onset clusters (within 5ms).
+  working.sort((a, b) => a.spotTime - b.spotTime || a.lane - b.lane);
+  const onsetClusters: ChartNote[][] = [];
+  for (const n of working) {
+    const prev = onsetClusters[onsetClusters.length - 1];
+    if (prev && Math.abs(prev[0].spotTime - n.spotTime) <= 0.005) {
+      prev.push(n);
+    } else {
+      onsetClusters.push([n]);
+    }
+  }
+
+  const droppedIds = new Set<string>();
+  const activeHoldGroups: TouchGroup[] = [];
+
+  const groupEndTime = (members: readonly ChartNote[]): number => {
+    let maxEnd = members[0].spotTime;
+    for (const m of members) {
+      const end = m.spotTime + (m.type === 'hold' ? m.length : 0);
+      if (end > maxEnd) maxEnd = end;
+    }
+    return maxEnd;
+  };
+
+  const pickBestVictimIndex = (onsetTime: number): { idx: number; canStayHold: boolean } => {
+    const trimmable: number[] = [];
+    for (let i = 0; i < activeHoldGroups.length; i++) {
+      const g = activeHoldGroups[i];
+      const maxEnd = onsetTime - gapSec;
+      const trimmedLen = snapHoldTailBackward(spots, g.startTime, maxEnd, minHoldSec);
+      if (trimmedLen !== null && trimmedLen >= minHoldSec - 1e-4) {
+        trimmable.push(i);
+      }
+    }
+
+    const pool = trimmable.length > 0 ? trimmable : activeHoldGroups.map((_, i) => i);
+    // Pick weakest musical strength first; on ties, release the oldest/earliest-started hold first.
+    let bestIdx = pool[0];
+    for (let k = 1; k < pool.length; k++) {
+      const i = pool[k];
+      const cur = activeHoldGroups[i];
+      const best = activeHoldGroups[bestIdx];
+      const strengthCmp = compareStrengthOnly(best.representative, cur.representative);
+      if (strengthCmp < 0) {
+        // cur is weaker than best -> prefer cur as victim
+        bestIdx = i;
+      } else if (strengthCmp === 0 && cur.startTime < best.startTime) {
+        bestIdx = i;
+      }
+    }
+    return { idx: bestIdx, canStayHold: trimmable.length > 0 };
+  };
+
+  const releaseHoldGroup = (idx: number, onsetTime: number, canStayHold: boolean): void => {
+    const victim = activeHoldGroups[idx];
+    const maxEnd = onsetTime - gapSec;
+    if (canStayHold) {
+      for (const m of victim.notes) {
+        if (m.type !== 'hold' || m.length <= 0) continue;
+        const mEnd = m.spotTime + m.length;
+        if (mEnd > maxEnd + 1e-6) {
+          const trimmedLen = snapHoldTailBackward(spots, m.spotTime, maxEnd, minHoldSec);
+          if (trimmedLen !== null && trimmedLen >= minHoldSec - 1e-4) {
+            m.length = trimmedLen;
+          } else {
+            m.type = 'tap';
+            m.length = 0;
+          }
+        }
+      }
+    } else {
+      for (const m of victim.notes) {
+        if (m.type === 'hold') {
+          m.type = 'tap';
+          m.length = 0;
+        }
+      }
+    }
+    victim.endTime = groupEndTime(victim.notes);
+    victim.isHold = victim.notes.some((m) => m.type === 'hold' && m.length > 0);
+    activeHoldGroups.splice(idx, 1);
+  };
+
+  for (const cluster of onsetClusters) {
+    const onsetTime = cluster[0].spotTime;
+
+    // Retire holds whose thumb is already freed with >= gapSec breathing room.
+    for (let i = activeHoldGroups.length - 1; i >= 0; i--) {
+      if (activeHoldGroups[i].endTime <= onsetTime - gapSec + 1e-6) {
+        activeHoldGroups.splice(i, 1);
+      }
+    }
+
+    // Build independent touch groups for this onset (chord bar members share 1 thumb).
+    const groupMap = new Map<string, ChartNote[]>();
+    for (const n of cluster) {
+      const key = n.chordId ?? `__single_${n.id}`;
+      const arr = groupMap.get(key);
+      if (arr) arr.push(n);
+      else groupMap.set(key, [n]);
+    }
+    const incomingGroups: TouchGroup[] = [];
+    for (const members of groupMap.values()) {
+      let rep = candidateById.get(members[0].id)!;
+      for (let i = 1; i < members.length; i++) {
+        const c = candidateById.get(members[i].id)!;
+        if (comparePriorityDesc(c, rep) < 0) rep = c;
+      }
+      incomingGroups.push({
+        startTime: onsetTime,
+        endTime: groupEndTime(members),
+        notes: members,
+        representative: rep,
+        isHold: members.some((m) => m.type === 'hold' && m.length > 0),
+      });
+    }
+
+    // Guarantee incoming independent count never exceeds maxTouchGroups (safety guard).
+    while (incomingGroups.length > maxTouchGroups) {
+      let weakestIdx = 0;
+      for (let i = 1; i < incomingGroups.length; i++) {
+        if (comparePriorityDesc(incomingGroups[weakestIdx].representative, incomingGroups[i].representative) < 0) {
+          weakestIdx = i;
+        }
+      }
+      const dropped = incomingGroups.splice(weakestIdx, 1)[0];
+      for (const m of dropped.notes) droppedIds.add(m.id);
+    }
+
+    // Free active hold thumbs until `activeHoldGroups.length + incomingGroups.length <= maxTouchGroups`.
+    while (activeHoldGroups.length + incomingGroups.length > maxTouchGroups && activeHoldGroups.length > 0) {
+      const { idx, canStayHold } = pickBestVictimIndex(onsetTime);
+      releaseHoldGroup(idx, onsetTime, canStayHold);
+    }
+
+    // Register any new hold touch groups as active.
+    for (const g of incomingGroups) {
+      if (g.isHold) {
+        activeHoldGroups.push(g);
+      }
+    }
+  }
+
+  return droppedIds.size > 0 ? working.filter((n) => !droppedIds.has(n.id)) : working;
 }
 
 function chartSingleStem(
@@ -1094,22 +1361,43 @@ function chartSingleStem(
   }
 
   // Resolve lane collisions (tap+tap, hold+tap, tap+hold, hold+hold) preserving priority & pitch order
-  const resolved = resolveLaneCollisions(afterGroupNotes, config.laneCount, config.collisionGapMs);
+  const resolved = resolveLaneCollisions(
+    afterGroupNotes,
+    config.laneCount,
+    config.collisionGapMs,
+    spots,
+    config.holdMinMs
+  );
 
   resolved.sort((a, b) => a.spotTime - b.spotTime || a.lane - b.lane || a.rawOrder - b.rawOrder);
-  const chartNotes: ChartNote[] = resolved.map((c) => ({
-    id: c.id,
-    stem: c.stem,
-    spotTime: c.spotTime,
-    lane: c.lane,
-    type: c.type,
-    length: c.type === 'hold' ? c.length : 0,
-  }));
+  const candidateById = new Map<string, CandidateNote>();
+  const chartNotes: ChartNote[] = resolved.map((c) => {
+    candidateById.set(c.id, c);
+    return {
+      id: c.id,
+      stem: c.stem,
+      spotTime: c.spotTime,
+      lane: c.lane,
+      type: c.type,
+      length: c.type === 'hold' ? c.length : 0,
+    };
+  });
 
   if (chartNotes.length < config.minStemEvents) return [];
 
   // Enforce mobile two-thumb group rule (1–2 ungrouped; 3+ on the same beat line merge closest adjacent pair into a chord bar)
-  return enforceMobileGroupLimit(chartNotes, config.maxTouchGroups);
+  const grouped = enforceMobileGroupLimit(chartNotes, config.maxTouchGroups);
+
+  // Enforce mobile two-thumb active-hold budget across all instants (staggered holds & taps during active holds):
+  // trim older/weaker hold tail -> convert to tap -> drop only as last resort.
+  return enforceActiveTouchBudget(
+    grouped,
+    candidateById,
+    spots,
+    config.maxTouchGroups,
+    config.collisionGapMs,
+    config.holdMinMs
+  );
 }
 
 /**
