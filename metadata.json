@@ -1,0 +1,6 @@
+{
+  "name": "Stemline",
+  "description": "Mobile-first multi-stem rhythm highway prototype with diegetic stem ducking, chord bars, holds, and instant stem switching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

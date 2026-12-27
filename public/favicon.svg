@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Stemline app icon">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="22%" r="62%">
+      <stop offset="0%" stop-color="#E5A93C" stop-opacity="0.28" />
+      <stop offset="48%" stop-color="#38B2AC" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0B0D10" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="deckGrad" x1="0" y1="54" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#13171F" stop-opacity="0" />
+      <stop offset="26%" stop-color="#141922" stop-opacity="1" />
+      <stop offset="100%" stop-color="#0F1218" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="railGrad" x1="0" y1="54" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4F2ED" stop-opacity="0" />
+      <stop offset="28%" stop-color="#F4F2ED" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#F4F2ED" stop-opacity="0.34" />
+    </linearGradient>
+    <linearGradient id="divGrad" x1="0" y1="54" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4F2ED" stop-opacity="0" />
+      <stop offset="28%" stop-color="#F4F2ED" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#F4F2ED" stop-opacity="0.12" />
+    </linearGradient>
+    <linearGradient id="noteRed" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F38472" />
+      <stop offset="55%" stop-color="#E05A47" />
+      <stop offset="100%" stop-color="#BC4231" />
+    </linearGradient>
+    <linearGradient id="noteAmber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F6CA6E" />
+      <stop offset="55%" stop-color="#E5A93C" />
+      <stop offset="100%" stop-color="#BE8421" />
+    </linearGradient>
+    <linearGradient id="noteTeal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#68D2CC" />
+      <stop offset="55%" stop-color="#38B2AC" />
+      <stop offset="100%" stop-color="#228580" />
+    </linearGradient>
+    <linearGradient id="holdAmber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E5A93C" stop-opacity="0" />
+      <stop offset="35%" stop-color="#E5A93C" stop-opacity="0.52" />
+      <stop offset="100%" stop-color="#E5A93C" stop-opacity="0.82" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed obsidian studio canvas -->
+  <rect width="512" height="512" fill="#0B0D10" />
+  <rect width="512" height="512" fill="url(#bgGlow)" />
+
+  <!-- Perspective 4-lane highway trapezoid -->
+  <polygon points="200,54 312,54 504,512 8,512" fill="url(#deckGrad)" />
+  <polygon points="228,54 256,54 256,512 132,512" fill="#FFFFFF" fill-opacity="0.025" />
+  <polygon points="284,54 312,54 504,512 380,512" fill="#FFFFFF" fill-opacity="0.025" />
+
+  <!-- Lane dividers & outer rails -->
+  <g stroke="url(#divGrad)" stroke-width="2">
+    <line x1="228" y1="54" x2="132" y2="512" />
+    <line x1="256" y1="54" x2="256" y2="512" />
+    <line x1="284" y1="54" x2="380" y2="512" />
+  </g>
+  <g stroke="url(#railGrad)" stroke-width="3">
+    <line x1="200" y1="54" x2="8" y2="512" />
+    <line x1="312" y1="54" x2="504" y2="512" />
+  </g>
+
+  <!-- Beat grid line spanning exact highway width at y=296 -->
+  <line x1="98.5" y1="296" x2="413.5" y2="296" stroke="#F4F2ED" stroke-opacity="0.22" stroke-width="2.5" />
+
+  <!-- Amber hold ribbon centered in lane 1 behind hold head -->
+  <polygon points="225,112 248,112 241,200 212,200" fill="url(#holdAmber)" />
+
+  <!-- Judgment line spanning exact highway width at y=418 -->
+  <line x1="47.4" y1="418" x2="464.6" y2="418" stroke="#F4F2ED" stroke-opacity="0.9" stroke-width="7" stroke-linecap="round" />
+
+  <!-- 4 perspective outline receptors -->
+  <g fill="#0E1117" stroke-width="7" stroke-linejoin="round">
+    <polygon points="75,396 155,396 142,440 52,440" stroke="#E05A47" />
+    <polygon points="172,396 248,396 243,440 162,440" stroke="#E5A93C" />
+    <polygon points="264,396 340,396 350,440 269,440" stroke="#38B2AC" />
+    <polygon points="357,396 437,396 460,440 370,440" stroke="#5B8DEF" />
+  </g>
+
+  <!-- Solid 3D extruded note slabs aligned strictly inside each lane -->
+  <!-- Far teal note (lane 2) -->
+  <g>
+    <polygon points="261.1,162 301.5,162 301.5,174 261.1,174" fill="#175B58" />
+    <polygon points="260.7,146 298.6,146 301.5,162 261.1,162" fill="url(#noteTeal)" stroke="#9AE9E4" stroke-opacity="0.5" stroke-width="1.5" stroke-linejoin="round" />
+    <line x1="266" y1="152" x2="294" y2="152" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="2" stroke-linecap="round" />
+  </g>
+
+  <!-- Mid amber hold head (lane 1) -->
+  <g>
+    <polygon points="200.3,216 249.8,216 249.8,231 200.3,231" fill="#7D5410" />
+    <polygon points="204.0,196 250.2,196 249.8,216 200.3,216" fill="url(#noteAmber)" stroke="#FFE5A6" stroke-opacity="0.55" stroke-width="1.5" stroke-linejoin="round" />
+    <line x1="210" y1="203" x2="244" y2="203" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="2.2" stroke-linecap="round" />
+  </g>
+
+  <!-- Near vermilion tap note (lane 0) -->
+  <g>
+    <polygon points="103.2,304 167.6,304 167.6,322 103.2,322" fill="#7A261B" />
+    <polygon points="113.6,278 173.6,278 167.6,304 103.2,304" fill="url(#noteRed)" stroke="#FFB3A7" stroke-opacity="0.6" stroke-width="2" stroke-linejoin="round" />
+    <line x1="120" y1="287" x2="166" y2="287" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="2.8" stroke-linecap="round" />
+  </g>
+</svg>

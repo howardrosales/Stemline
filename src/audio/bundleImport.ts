@@ -1,0 +1,251 @@
+import { buildChartFromAnalysis } from '../game/charting';
+import { LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
+import { RealStemSongBundle } from './stemSynth';
+import {
+  AudioSourceData,
+  extractStemlineBatchZip,
+  validateAnalysisJson,
+} from './zipLoader';
+
+const SUPPORTED_EXTS = ['.mp3', '.flac', '.m4a', '.ogg', '.wav'] as const;
+
+export interface ImportProgress {
+  phase: 'reading' | 'charting' | 'done';
+  current: number;
+  total: number;
+  currentTitle: string;
+}
+
+export interface BatchImportResult {
+  bundles: RealStemSongBundle[];
+  failed: Array<{ title: string; error: string }>;
+  duplicates: string[];
+}
+
+export interface BatchImportOptions {
+  /** Titles of already-uploaded tracks to ignore when duplicated in a new upload. */
+  existingTitles?: Iterable<string>;
+}
+
+/**
+ * Normalizes a track title for duplicate comparison (trim, collapse whitespace, lowercase).
+ */
+export function normalizeTrackTitle(title: string): string {
+  return title.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+let importIdSeq = 0;
+
+function nextImportId(slug?: string): string {
+  importIdSeq += 1;
+  const clean = (slug || 'track')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 32);
+  return `imported-${Date.now()}-${importIdSeq}-${clean || 'track'}`;
+}
+
+function cleanTrackTitle(fileName: string): string {
+  const base = fileName
+    .replace(/\.(zip|json|mp3|flac|m4a|ogg|wav)$/i, '')
+    .replace(/^stemline[_-]?(bundle|batch)$/i, 'Imported Track')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  return base || 'Imported Track';
+}
+
+function matchesStemFile(fileName: string, stemName: string): boolean {
+  const lower = fileName.toLowerCase();
+  return SUPPORTED_EXTS.some(
+    (ext) => lower === `${stemName}${ext}` || lower.endsWith(`/${stemName}${ext}`)
+  );
+}
+
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Loads one or many Stemline song bundles without freezing the UI or loading giant ZIPs into RAM:
+ * - Single-song `stemline_bundle.zip`
+ * - Batch `stemline_batch.zip` (multiple `<slug>/analysis.json` folders + optional `manifest.json`,
+ *   or nested `*.zip` song bundles)
+ * - Multiple selected `.zip` files at once
+ * - Multi-selected unzipped files (`analysis.json` + `{drums,bass,guitar,piano,other,vocals}.*`)
+ *
+ * Uses zero-copy `Blob.slice()` pointers for stored stem audio and yields cooperatively
+ * between charting each track so mobile browsers remain smooth during large imports.
+ * Any track whose normalized title matches `options.existingTitles` or an earlier entry
+ * in the same upload is silently skipped and listed in `duplicates`.
+ */
+export async function importStemlineBatch(
+  fileList: FileList | File[],
+  laneCount: LaneCount = 4,
+  onProgress?: (progress: ImportProgress) => void,
+  options: BatchImportOptions = {}
+): Promise<BatchImportResult> {
+  const files = Array.from(fileList);
+  if (files.length === 0) {
+    throw new Error('No file selected.');
+  }
+
+  const seenTitles = new Set<string>();
+  if (options.existingTitles) {
+    for (const t of options.existingTitles) {
+      const key = normalizeTrackTitle(t);
+      if (key) seenTitles.add(key);
+    }
+  }
+
+  const zipFiles = files.filter((f) => f.name.toLowerCase().endsWith('.zip'));
+  if (zipFiles.length > 0) {
+    const bundles: RealStemSongBundle[] = [];
+    const failed: Array<{ title: string; error: string }> = [];
+    const duplicates: string[] = [];
+
+    for (let zIdx = 0; zIdx < zipFiles.length; zIdx++) {
+      const zipFile = zipFiles[zIdx];
+      onProgress?.({
+        phase: 'reading',
+        current: zIdx + 1,
+        total: zipFiles.length,
+        currentTitle: zipFile.name,
+      });
+
+      try {
+        const extracted = await extractStemlineBatchZip(zipFile, {
+          fallbackTitle: zipFile.name,
+          onSongDiscovered: (idx, total, title) => {
+            onProgress?.({
+              phase: 'reading',
+              current: idx,
+              total,
+              currentTitle: title,
+            });
+          },
+        });
+        failed.push(...extracted.failed);
+
+        const totalSongs = extracted.songs.length;
+        for (let sIdx = 0; sIdx < totalSongs; sIdx++) {
+          const entry = extracted.songs[sIdx];
+          const titleKey = normalizeTrackTitle(entry.title);
+          if (titleKey && seenTitles.has(titleKey)) {
+            duplicates.push(entry.title);
+            continue;
+          }
+
+          onProgress?.({
+            phase: 'charting',
+            current: sIdx + 1,
+            total: totalSongs,
+            currentTitle: entry.title,
+          });
+          await yieldToMain();
+
+          try {
+            const song = buildChartFromAnalysis(entry.analysis, {
+              id: nextImportId(entry.slug),
+              title: entry.title,
+              config: { laneCount },
+            });
+            if (titleKey) seenTitles.add(titleKey);
+            bundles.push({
+              song,
+              audioBuffers: entry.stemAudio,
+              backingAudio: entry.backingAudio,
+            });
+          } catch (err) {
+            failed.push({
+              title: entry.title,
+              error: err instanceof Error ? err.message : 'Failed to build chart.',
+            });
+          }
+        }
+      } catch (err) {
+        failed.push({
+          title: cleanTrackTitle(zipFile.name),
+          error: err instanceof Error ? err.message : 'Could not read ZIP file.',
+        });
+      }
+    }
+
+    if (bundles.length === 0 && duplicates.length === 0) {
+      throw new Error(failed[0]?.error || 'No valid song bundles found.');
+    }
+    if (bundles.length > 0) {
+      onProgress?.({
+        phase: 'done',
+        current: bundles.length,
+        total: bundles.length,
+        currentTitle: bundles[0].song.title,
+      });
+    }
+    return { bundles, failed, duplicates };
+  }
+
+  // Fallback: multi-selected unzipped files (analysis.json + stem audio files)
+  const analysisFile = files.find((f) => f.name.toLowerCase().endsWith('.json'));
+  if (!analysisFile) {
+    throw new Error('Select a Stemline .zip (single or batch) or include analysis.json.');
+  }
+
+  onProgress?.({
+    phase: 'reading',
+    current: 1,
+    total: 1,
+    currentTitle: analysisFile.name,
+  });
+
+  const rawText = await analysisFile.text();
+  const analysis = validateAnalysisJson(JSON.parse(rawText));
+  const title =
+    analysis.title ||
+    cleanTrackTitle(analysisFile.name === 'analysis.json' ? 'Imported Track' : analysisFile.name);
+  const titleKey = normalizeTrackTitle(title);
+  if (titleKey && seenTitles.has(titleKey)) {
+    return { bundles: [], failed: [], duplicates: [title] };
+  }
+
+  const stemAudio: Partial<Record<StemId, AudioSourceData>> = {};
+  let backingAudio: AudioSourceData | undefined;
+
+  for (const file of files) {
+    if (matchesStemFile(file.name, 'vocals')) {
+      backingAudio = file;
+      continue;
+    }
+    for (const stem of SPATIAL_STEM_ORDER) {
+      if (matchesStemFile(file.name, stem)) {
+        stemAudio[stem] = file;
+      }
+    }
+  }
+
+  onProgress?.({ phase: 'charting', current: 1, total: 1, currentTitle: title });
+  await yieldToMain();
+
+  const song = buildChartFromAnalysis(analysis, {
+    id: nextImportId(title),
+    title,
+    config: { laneCount },
+  });
+  onProgress?.({ phase: 'done', current: 1, total: 1, currentTitle: title });
+  return {
+    bundles: [{ song, audioBuffers: stemAudio, backingAudio }],
+    failed: [],
+    duplicates: [],
+  };
+}
+
+/**
+ * Legacy single-bundle helper kept for compatibility.
+ */
+export async function importStemlineFiles(
+  fileList: FileList | File[],
+  laneCount: LaneCount = 4
+): Promise<RealStemSongBundle> {
+  const { bundles } = await importStemlineBatch(fileList, laneCount);
+  return bundles[0];
+}

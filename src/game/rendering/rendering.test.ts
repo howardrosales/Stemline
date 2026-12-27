@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildSongRenderIndex,
+  lowerBound,
+  serializeSongForWorker,
+} from './sceneBuilder';
+import {
+  computeGeometry,
+  computeLaneLayout,
+  mapScreenToLane,
+} from './geometry';
+import { laneRgba, whiteRgba, LANE_PALETTE } from './palette';
+import { HighwaySong } from '../types';
+
+function makeSong(): HighwaySong {
+  return {
+    id: 'test-render-song',
+    title: 'Render Test',
+    bpm: 120,
+    duration: 20,
+    nativeLaneCount: 5,
+    sections: [],
+    beats: [3.0, 1.0, 2.0, 0.5, 4.0],
+    downbeats: [1.0, 3.0],
+    stems: {
+      drums: [
+        { id: 'd1', stem: 'drums', spotTime: 1.0, lane: 0, type: 'tap', length: 0, chordId: 'ch1' },
+        { id: 'd2', stem: 'drums', spotTime: 1.0, lane: 2, type: 'tap', length: 0, chordId: 'ch1' },
+        { id: 'd3', stem: 'drums', spotTime: 1.0, lane: 4, type: 'tap', length: 0, chordId: 'ch1' },
+        { id: 'd4', stem: 'drums', spotTime: 2.0, lane: 1, type: 'tap', length: 0 },
+      ],
+      bass: [
+        // Long overlapping hold followed by short hold -> holdMaxTailPrefix must stay monotonic!
+        { id: 'b1', stem: 'bass', spotTime: 1.0, lane: 1, type: 'hold', length: 8.0 },
+        { id: 'b2', stem: 'bass', spotTime: 2.0, lane: 3, type: 'hold', length: 1.0 },
+        { id: 'b3', stem: 'bass', spotTime: 5.0, lane: 0, type: 'hold', length: 2.0 },
+        { id: 'b4', stem: 'bass', spotTime: 12.0, lane: 2, type: 'hold', length: 1.5 },
+      ],
+      guitar: [],
+      piano: [],
+      other: [],
+    },
+  };
+}
+
+test('lowerBound finds exact first index >= target', () => {
+  const arr = new Float64Array([1.0, 2.0, 2.0, 5.0, 9.0]);
+  assert.equal(lowerBound(arr, 0.5), 0);
+  assert.equal(lowerBound(arr, 1.0), 0);
+  assert.equal(lowerBound(arr, 2.0), 1);
+  assert.equal(lowerBound(arr, 2.5), 3);
+  assert.equal(lowerBound(arr, 9.0), 4);
+  assert.equal(lowerBound(arr, 9.1), 5);
+});
+
+test('buildSongRenderIndex sorts beats, flags downbeats, indexes chords, and computes holdMaxTailPrefix', () => {
+  const song = makeSong();
+  const payload = serializeSongForWorker(song);
+  const idx = buildSongRenderIndex(payload);
+
+  assert.deepEqual(Array.from(idx.beats), [0.5, 1.0, 2.0, 3.0, 4.0]);
+  assert.deepEqual(Array.from(idx.beatIsDownbeat), [0, 1, 0, 1, 0]);
+
+  // Chords
+  assert.equal(idx.stems.drums.chordCount, 1);
+  assert.equal(idx.stems.drums.chordMemberCounts[0], 3);
+  assert.equal(idx.stems.drums.chordIdx[0], 0);
+  assert.equal(idx.stems.drums.chordIdx[1], 0);
+  assert.equal(idx.stems.drums.chordIdx[2], 0);
+  assert.equal(idx.stems.drums.chordIdx[3], -1);
+
+  // Overlapping long hold b1 (tail 9.0) followed by shorter holds b2 (tail 3.0) and b3 (tail 7.0)
+  const bass = idx.stems.bass;
+  assert.equal(bass.holdCount, 4);
+  assert.deepEqual(Array.from(bass.holdTailTimes), [9.0, 3.0, 7.0, 13.5]);
+  assert.deepEqual(Array.from(bass.holdMaxTailPrefix), [9.0, 9.0, 9.0, 13.5]);
+
+  // Binary searching holdMaxTailPrefix for songTime - 1.2 = 6.8 MUST still include b1 (index 0)!
+  const firstCandidate = lowerBound(bass.holdMaxTailPrefix, 6.8, bass.holdCount);
+  assert.equal(firstCandidate, 0);
+});
+
+test('computeGeometry and mapScreenToLane behave accurately on compact and desktop viewports', () => {
+  const mobile = computeGeometry(390, 844, 2);
+  assert.equal(mobile.isCompact, true);
+  assert.equal(mapScreenToLane(mobile, 10, mobile.topY - 20, 4), -1);
+  assert.equal(mapScreenToLane(mobile, 10, mobile.judgeY, 4), 0);
+  assert.equal(mapScreenToLane(mobile, 380, mobile.judgeY, 4), 3);
+
+  const desktop = computeGeometry(1280, 720, 1);
+  assert.equal(desktop.isCompact, false);
+  assert.equal(mapScreenToLane(desktop, 10, desktop.judgeY, 5), -1);
+  assert.equal(mapScreenToLane(desktop, desktop.centerX, desktop.judgeY, 5), 2);
+  const layout5 = computeLaneLayout(desktop, 5);
+  assert.equal(layout5.judgeCenters.length, 5);
+  assert.ok(layout5.topEdges[0] < layout5.topEdges[5]);
+});
+
+test('palette RGBA LUT caches strings and matches expected RGB channels', () => {
+  const c1 = laneRgba(0, 0.5);
+  const c2 = laneRgba(0, 0.5);
+  assert.equal(c1, c2);
+  const [r, g, b] = LANE_PALETTE[0].rgb;
+  assert.ok(c1.startsWith(`rgba(${r},${g},${b},`));
+  assert.equal(whiteRgba(0), 'rgba(244,242,237,0.000)');
+  assert.equal(whiteRgba(1), 'rgba(244,242,237,1.000)');
+});
+
+test('lookaheadScale preserves reference judgment-line pixel velocity after horizon push', () => {
+  const baseLookahead = 1.9 / 0.8;
+  for (const [w, h] of [
+    [1280, 720],
+    [390, 844],
+  ] as const) {
+    const g = computeGeometry(w, h, 2);
+    const refTopY = g.isCompact ? Math.max(112, h * 0.145) : Math.max(100, h * 0.145);
+    const refSpan = g.judgeY - refTopY;
+    const oldVelocity = (3.2 * refSpan) / baseLookahead;
+    const newVelocity = (g.perspectiveRatio * g.depthSpan) / (baseLookahead * g.lookaheadScale);
+    assert.ok(
+      Math.abs(newVelocity - oldVelocity) < 0.01,
+      `expected velocity ${oldVelocity.toFixed(2)}, got ${newVelocity.toFixed(2)} for ${w}x${h}`
+    );
+  }
+});
+

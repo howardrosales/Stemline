@@ -1,0 +1,845 @@
+import {
+  BASE_LOOKAHEAD_SEC,
+  ChartNote,
+  EngineFeedbackEvent,
+  EngineState,
+  HIT_WINDOW_EARLY,
+  HIT_WINDOW_LATE,
+  HOLD_TAIL_GRACE,
+  HighwaySong,
+  LaneCount,
+  NoteStatus,
+  SPATIAL_STEM_ORDER,
+  StemId,
+  StemRuntimeState,
+} from './types';
+
+export function getAvailableStems(song: HighwaySong): StemId[] {
+  return SPATIAL_STEM_ORDER.filter((stem) => song.stems[stem].length > 0);
+}
+
+/**
+ * Rule from charting-rules.md:
+ * Spawn = busiest stem within the first section that has events.
+ */
+export function getSpawnStem(song: HighwaySong): StemId {
+  const available = getAvailableStems(song);
+  if (available.length === 0) return 'drums';
+
+  for (const section of song.sections) {
+    let bestStem: StemId | null = null;
+    let bestCount = 0;
+    for (const stem of available) {
+      const count = song.stems[stem].filter(
+        (n) => n.spotTime >= section.start && n.spotTime < section.end
+      ).length;
+      if (count > bestCount) {
+        bestCount = count;
+        bestStem = stem;
+      }
+    }
+    if (bestStem) return bestStem;
+  }
+
+  return available[0];
+}
+
+export function getEffectiveLane(
+  rawLane: number,
+  laneCount: LaneCount,
+  nativeLaneCount: LaneCount = 5
+): number {
+  const clamped = Math.max(0, Math.min(nativeLaneCount - 1, rawLane));
+  if (nativeLaneCount === laneCount) {
+    return clamped;
+  }
+  if (nativeLaneCount === 4 && laneCount === 5) {
+    // Symmetrical 4 -> 5 expansion preserving left-to-right order
+    return clamped >= 2 ? clamped + 1 : clamped;
+  }
+  // Clean 5 -> 4 remap preserving left-to-right spatial order
+  if (clamped <= 1) return clamped;
+  if (clamped === 2) return 1;
+  return clamped - 1;
+}
+
+/**
+ * Groups simultaneous notes by chordId, returning effective lanes for each member.
+ */
+export function getChordMembers(
+  notes: readonly ChartNote[],
+  target: ChartNote
+): ChartNote[] {
+  if (!target.chordId) return [target];
+  return notes.filter((n) => n.chordId === target.chordId);
+}
+
+/**
+ * Counts how many independent touch targets exist at a given spotTime
+ * (notes sharing a chordId count as 1 target since pressing any member triggers all).
+ */
+export function countIndependentGroupsAtTime(
+  notes: readonly ChartNote[],
+  spotTime: number,
+  toleranceSec = 0.005
+): number {
+  const seenChords = new Set<string>();
+  let singles = 0;
+  for (const n of notes) {
+    if (Math.abs(n.spotTime - spotTime) > toleranceSec) continue;
+    if (n.chordId) seenChords.add(n.chordId);
+    else singles += 1;
+  }
+  return seenChords.size + singles;
+}
+
+/**
+ * Ensures no onset ever requires more than `maxGroups` simultaneous independent
+ * touches (default 2 for two-thumb mobile play):
+ * - 1 or 2 simultaneous notes stay ungrouped (no connecting bar) since mobile
+ *   handles them directly with two thumbs.
+ * - 3+ simultaneous notes merge the closest adjacent pair into a chord bar group
+ *   until the independent group count fits within `maxGroups`.
+ */
+export function enforceMobileGroupLimit(
+  notes: readonly ChartNote[],
+  maxGroups = 2,
+  toleranceSec = 0.005
+): ChartNote[] {
+  const result = notes.map((n) => ({ ...n }));
+  const clusters: number[][] = [];
+
+  for (let i = 0; i < result.length; i++) {
+    let matched: number[] | null = null;
+    for (const c of clusters) {
+      if (Math.abs(result[c[0]].spotTime - result[i].spotTime) <= toleranceSec) {
+        matched = c;
+        break;
+      }
+    }
+    if (matched) matched.push(i);
+    else clusters.push([i]);
+  }
+
+  let autoSeq = 0;
+  for (const indices of clusters) {
+    if (indices.length <= maxGroups) {
+      for (const idx of indices) {
+        delete result[idx].chordId;
+      }
+      continue;
+    }
+
+    // Start fresh for 3+ simultaneous notes and only group adjacent pairs as needed.
+    for (const idx of indices) {
+      delete result[idx].chordId;
+    }
+
+    // Sort indices left-to-right by lane so adjacent notes merge naturally.
+    indices.sort((a, b) => result[a].lane - result[b].lane);
+
+    const getGroups = () => {
+      const groupKeys: string[] = [];
+      const keySet = new Set<string>();
+      for (const idx of indices) {
+        const key = result[idx].chordId ?? `__single_${idx}`;
+        if (!keySet.has(key)) {
+          keySet.add(key);
+          groupKeys.push(key);
+        }
+      }
+      return groupKeys;
+    };
+
+    let groups = getGroups();
+    while (groups.length > maxGroups) {
+      // Find the two adjacent notes belonging to different groups with the smallest lane gap.
+      let bestPair: [number, number] | null = null;
+      let bestGap = Infinity;
+      for (let i = 0; i < indices.length - 1; i++) {
+        const idxA = indices[i];
+        const idxB = indices[i + 1];
+        const keyA = result[idxA].chordId ?? `__single_${idxA}`;
+        const keyB = result[idxB].chordId ?? `__single_${idxB}`;
+        if (keyA === keyB) continue;
+        const gap = Math.abs(result[idxB].lane - result[idxA].lane);
+        if (gap < bestGap) {
+          bestGap = gap;
+          bestPair = [idxA, idxB];
+        }
+      }
+      if (!bestPair) break;
+
+      const [idxA, idxB] = bestPair;
+      const mergedId =
+        result[idxA].chordId ??
+        result[idxB].chordId ??
+        `grp_${result[idxA].stem}_${++autoSeq}`;
+      const oldA = result[idxA].chordId;
+      const oldB = result[idxB].chordId;
+      for (const idx of indices) {
+        if (
+          idx === idxA ||
+          idx === idxB ||
+          (oldA && result[idx].chordId === oldA) ||
+          (oldB && result[idx].chordId === oldB)
+        ) {
+          result[idx].chordId = mergedId;
+        }
+      }
+      groups = getGroups();
+    }
+  }
+
+  return result;
+}
+
+export function getLookaheadSec(scrollSpeed: number): number {
+  const clamped = Math.max(0.5, Math.min(2.5, scrollSpeed));
+  return BASE_LOOKAHEAD_SEC / clamped;
+}
+
+/**
+ * True 3D pinhole perspective projection ratio d:
+ * 0 = far horizon, 1 = judgment line, >1 = past judgment line toward player.
+ * Maps constant-speed world travel along the tilted highway plane using exact 1/Z
+ * division matching the fretboard trapezoid ratio (q = judgeHalfW / topHalfW),
+ * eliminating aspect-ratio squishing and judgment-line velocity kinks.
+ */
+export function projectTimeToDepth(
+  noteTime: number,
+  songTime: number,
+  lookaheadSec: number,
+  perspectiveRatio = 3.2
+): number {
+  const safeLookahead = Math.max(0.05, lookaheadSec);
+  const q = Math.max(1.2, perspectiveRatio);
+  const rem = (noteTime - songTime) / safeLookahead;
+  const minZ = 0.15;
+  const z = 1 + (q - 1) * rem;
+
+  if (z <= minZ) {
+    // Passed behind the near camera plane: continue monotonically past cull depth
+    const remAtMin = (minZ - 1) / (q - 1);
+    const depthAtMin = (1 - remAtMin) / minZ;
+    return depthAtMin + (minZ - z) * 4;
+  }
+
+  return (1 - rem) / z;
+}
+
+export const COUNTDOWN_SECONDS = 3;
+
+/**
+ * Returns true when at least one unjudged (pending or holding) note on `activeStem`
+ * is currently visible on the highway at `songTime`. Used for both start and resume
+ * 3-second countdowns so empty gaps launch immediately without unnecessary waiting.
+ */
+export function hasVisibleNotesForCountdown(
+  song: HighwaySong,
+  activeStem: StemId,
+  songTime: number,
+  scrollSpeed: number,
+  noteStatus?: Record<string, NoteStatus>,
+  perspectiveRatio = 3.2,
+  lookaheadScale = 1
+): boolean {
+  const notes = song.stems[activeStem];
+  if (!notes || notes.length === 0) return false;
+  const lookahead = getLookaheadSec(scrollSpeed) * Math.max(0.5, lookaheadScale);
+  for (let i = 0; i < notes.length; i++) {
+    const note = notes[i];
+    if (noteStatus) {
+      const status = noteStatus[note.id];
+      if (status === 'hit' || status === 'missed') continue;
+    }
+    const depth = projectTimeToDepth(note.spotTime, songTime, lookahead, perspectiveRatio);
+    if (depth > 0.005 && depth <= 1.25) {
+      return true;
+    }
+    if (note.type === 'hold' && note.length > 0) {
+      const tailTime = note.spotTime + note.length;
+      const tailDepth = projectTimeToDepth(tailTime, songTime, lookahead, perspectiveRatio);
+      if (tailDepth > 0.005 && tailTime >= songTime && note.spotTime <= songTime + lookahead) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true when at least one note on the active starting stem is already visible
+ * on the highway horizon at songTime = 0, meaning the player needs a 3s lead-in countdown.
+ */
+export function shouldStartWithCountdown(
+  song: HighwaySong,
+  activeStem: StemId,
+  scrollSpeed: number,
+  perspectiveRatio = 3.2,
+  lookaheadScale = 1
+): boolean {
+  return hasVisibleNotesForCountdown(
+    song,
+    activeStem,
+    0,
+    scrollSpeed,
+    undefined,
+    perspectiveRatio,
+    lookaheadScale
+  );
+}
+
+function createEmptyStemRuntime(notes: readonly ChartNote[]): StemRuntimeState {
+  const noteStatus: Record<string, StemRuntimeState['noteStatus'][string]> = {};
+  for (const n of notes) {
+    noteStatus[n.id] = 'pending';
+  }
+  return {
+    ducked: false,
+    noteStatus,
+    activeHolds: [],
+  };
+}
+
+export function createInitialState(
+  song: HighwaySong,
+  laneCount: LaneCount = 4,
+  scrollSpeed: number = 0.8
+): EngineState {
+  const availableStems = getAvailableStems(song);
+  const activeStem = getSpawnStem(song);
+  const stems: Record<StemId, StemRuntimeState> = {
+    drums: createEmptyStemRuntime(song.stems.drums),
+    bass: createEmptyStemRuntime(song.stems.bass),
+    guitar: createEmptyStemRuntime(song.stems.guitar),
+    piano: createEmptyStemRuntime(song.stems.piano),
+    other: createEmptyStemRuntime(song.stems.other),
+  };
+
+  return {
+    song,
+    laneCount,
+    scrollSpeed,
+    phase: 'title',
+    activeStem,
+    availableStems,
+    pressedLanes: Array(laneCount).fill(false),
+    stems,
+    songTime: 0,
+    muted: false,
+    loopCount: 0,
+  };
+}
+
+export function resetSongRuntime(state: EngineState): EngineState {
+  const stems: Record<StemId, StemRuntimeState> = {
+    drums: createEmptyStemRuntime(state.song.stems.drums),
+    bass: createEmptyStemRuntime(state.song.stems.bass),
+    guitar: createEmptyStemRuntime(state.song.stems.guitar),
+    piano: createEmptyStemRuntime(state.song.stems.piano),
+    other: createEmptyStemRuntime(state.song.stems.other),
+  };
+
+  return {
+    ...state,
+    stems,
+    pressedLanes: Array(state.laneCount).fill(false),
+    songTime: 0,
+  };
+}
+
+export function setLaneCount(state: EngineState, laneCount: LaneCount): EngineState {
+  if (state.laneCount === laneCount) return state;
+  return {
+    ...state,
+    laneCount,
+    pressedLanes: Array(laneCount).fill(false),
+  };
+}
+
+export function setScrollSpeed(state: EngineState, scrollSpeed: number): EngineState {
+  const clamped = Math.max(0.6, Math.min(2.2, Number(scrollSpeed.toFixed(2))));
+  return {
+    ...state,
+    scrollSpeed: clamped,
+  };
+}
+
+/**
+ * Advances simulation clock against live songTime (aligned to Web Audio clock).
+ * Handles missed pending notes and completed holds.
+ */
+export function advancePlayback(
+  state: EngineState,
+  songTime: number
+): { state: EngineState; events: EngineFeedbackEvent[] } {
+  const events: EngineFeedbackEvent[] = [];
+  const activeId = state.activeStem;
+  const stemNotes = state.song.stems[activeId];
+  const stemRuntime = state.stems[activeId];
+
+  let nextNoteStatus = stemRuntime.noteStatus;
+  let nextActiveHolds = stemRuntime.activeHolds;
+  let nextDucked = stemRuntime.ducked;
+  let changed = false;
+
+  // 1. Complete active holds whose tail has passed the judgment line.
+  if (nextActiveHolds.length > 0) {
+    const remaining: typeof nextActiveHolds = [];
+    for (const hold of nextActiveHolds) {
+      if (songTime >= hold.endTime) {
+        if (nextNoteStatus === stemRuntime.noteStatus) {
+          nextNoteStatus = { ...stemRuntime.noteStatus };
+        }
+        nextNoteStatus[hold.noteId] = 'hit';
+        changed = true;
+        events.push({
+          type: 'hold_complete',
+          stem: activeId,
+          lanes: [hold.triggerLane],
+          songTime,
+          chord: Boolean(hold.chordId),
+        });
+      } else {
+        remaining.push(hold);
+      }
+    }
+    if (remaining.length !== nextActiveHolds.length) {
+      nextActiveHolds = remaining;
+      changed = true;
+    }
+  }
+
+  // 2. Miss any pending notes that passed late window on the ACTIVE stem.
+  let missedChords: Set<string> | null = null;
+  for (const note of stemNotes) {
+    if (nextNoteStatus[note.id] !== 'pending') continue;
+    if (songTime > note.spotTime + HIT_WINDOW_LATE) {
+      if (nextNoteStatus === stemRuntime.noteStatus) {
+        nextNoteStatus = { ...stemRuntime.noteStatus };
+      }
+      if (note.chordId) {
+        if (!missedChords) missedChords = new Set<string>();
+        if (missedChords.has(note.chordId)) continue;
+        missedChords.add(note.chordId);
+        const members = getChordMembers(stemNotes, note);
+        const lanes: number[] = [];
+        for (const m of members) {
+          if (nextNoteStatus[m.id] === 'pending') {
+            nextNoteStatus[m.id] = 'missed';
+            lanes.push(getEffectiveLane(m.lane, state.laneCount, state.song.nativeLaneCount));
+          }
+        }
+        nextDucked = true;
+        changed = true;
+        events.push({
+          type: 'miss',
+          stem: activeId,
+          lanes: Array.from(new Set(lanes)),
+          songTime,
+          chord: true,
+        });
+      } else {
+        nextNoteStatus[note.id] = 'missed';
+        nextDucked = true;
+        changed = true;
+        events.push({
+          type: 'miss',
+          stem: activeId,
+          lanes: [getEffectiveLane(note.lane, state.laneCount, state.song.nativeLaneCount)],
+          songTime,
+          chord: false,
+        });
+      }
+    }
+  }
+
+  if (!changed && songTime === state.songTime) {
+    return { state, events };
+  }
+
+  const nextStemRuntime: StemRuntimeState = changed
+    ? {
+        ducked: nextDucked,
+        noteStatus: nextNoteStatus,
+        activeHolds: nextActiveHolds,
+      }
+    : stemRuntime;
+
+  return {
+    state: {
+      ...state,
+      songTime,
+      stems: changed ? { ...state.stems, [activeId]: nextStemRuntime } : state.stems,
+    },
+    events,
+  };
+}
+
+/**
+ * Whole-column press handler (game-rules.md):
+ * - Press anywhere in lane; timing decides.
+ * - Chords: pressing ANY member triggers the entire chord at this press's timing.
+ * - Empty taps are harmless silence (never duck).
+ * - Hitting restores a ducked stem.
+ */
+export function handleLanePress(
+  state: EngineState,
+  lane: number,
+  songTime: number
+): { state: EngineState; events: EngineFeedbackEvent[] } {
+  if (lane < 0 || lane >= state.laneCount) {
+    return { state, events: [] };
+  }
+
+  const pressedLanes = state.pressedLanes.slice();
+  pressedLanes[lane] = true;
+
+  if (state.phase !== 'playing') {
+    return { state: { ...state, pressedLanes }, events: [] };
+  }
+
+  const activeId = state.activeStem;
+  const stemNotes = state.song.stems[activeId];
+  const stemRuntime = state.stems[activeId];
+
+  // Find closest pending note whose effective lane matches OR belongs to a chord with a member in this lane.
+  let bestNote: ChartNote | null = null;
+  let bestDist = Infinity;
+
+  for (const note of stemNotes) {
+    if (stemRuntime.noteStatus[note.id] !== 'pending') continue;
+    const effLane = getEffectiveLane(note.lane, state.laneCount, state.song.nativeLaneCount);
+    if (effLane !== lane) continue;
+
+    const delta = songTime - note.spotTime;
+    if (delta < -HIT_WINDOW_EARLY || delta > HIT_WINDOW_LATE) continue;
+    const absDelta = Math.abs(delta);
+    if (absDelta < bestDist) {
+      bestDist = absDelta;
+      bestNote = note;
+    }
+  }
+
+  if (!bestNote) {
+    // Rule 4: Empty taps are harmless silence.
+    return {
+      state: { ...state, pressedLanes },
+      events: [
+        {
+          type: 'empty_tap',
+          stem: activeId,
+          lanes: [lane],
+          songTime,
+          chord: false,
+        },
+      ],
+    };
+  }
+
+  // Trigger full chord group if chordId is present (Rule 3).
+  const members = getChordMembers(stemNotes, bestNote);
+  const nextNoteStatus = { ...stemRuntime.noteStatus };
+  const nextActiveHolds = stemRuntime.activeHolds.slice();
+  const hitLanes: number[] = [];
+  let startedHold = false;
+
+  for (const m of members) {
+    if (nextNoteStatus[m.id] !== 'pending') continue;
+    const effLane = getEffectiveLane(m.lane, state.laneCount, state.song.nativeLaneCount);
+    hitLanes.push(effLane);
+
+    if (m.type === 'hold' && m.length > 0) {
+      nextNoteStatus[m.id] = 'holding';
+      nextActiveHolds.push({
+        noteId: m.id,
+        chordId: m.chordId,
+        endTime: m.spotTime + m.length,
+        triggerLane: lane,
+      });
+      startedHold = true;
+    } else {
+      nextNoteStatus[m.id] = 'hit';
+    }
+  }
+
+  // Rule 5: Hitting restores all ducked stems (shared recovery across stems; ducking remains per-stem).
+  const nextActiveStemRuntime: StemRuntimeState = {
+    ducked: false,
+    noteStatus: nextNoteStatus,
+    activeHolds: nextActiveHolds,
+  };
+
+  const nextStems: Record<StemId, StemRuntimeState> = {
+    ...state.stems,
+    [activeId]: nextActiveStemRuntime,
+  };
+  for (const stemId of SPATIAL_STEM_ORDER) {
+    if (stemId !== activeId && nextStems[stemId].ducked) {
+      nextStems[stemId] = { ...nextStems[stemId], ducked: false };
+    }
+  }
+
+  return {
+    state: {
+      ...state,
+      pressedLanes,
+      stems: nextStems,
+    },
+    events: [
+      {
+        type: startedHold ? 'hold_start' : 'hit',
+        stem: activeId,
+        lanes: Array.from(new Set(hitLanes)),
+        songTime,
+        chord: members.length > 1,
+      },
+    ],
+  };
+}
+
+/**
+ * Lane release handler (game-rules.md):
+ * - Releasing before a hold's tail passes (minus small grace) fails the hold and ducks the stem.
+ * - Holding past the end is harmless (already completed by advancePlayback).
+ */
+export function handleLaneRelease(
+  state: EngineState,
+  lane: number,
+  songTime: number
+): { state: EngineState; events: EngineFeedbackEvent[] } {
+  if (lane < 0 || lane >= state.laneCount) {
+    return { state, events: [] };
+  }
+
+  const pressedLanes = state.pressedLanes.slice();
+  pressedLanes[lane] = false;
+
+  if (state.phase !== 'playing') {
+    return { state: { ...state, pressedLanes }, events: [] };
+  }
+
+  const activeId = state.activeStem;
+  const stemRuntime = state.stems[activeId];
+  if (stemRuntime.activeHolds.length === 0) {
+    return { state: { ...state, pressedLanes }, events: [] };
+  }
+
+  const remaining = [];
+  const nextNoteStatus = { ...stemRuntime.noteStatus };
+  let failedAny = false;
+  let completedAny = false;
+  let completedChord = false;
+  let failedChord = false;
+  let nextDucked = stemRuntime.ducked;
+  const events: EngineFeedbackEvent[] = [];
+
+  for (const hold of stemRuntime.activeHolds) {
+    if (hold.triggerLane !== lane) {
+      remaining.push(hold);
+      continue;
+    }
+    if (songTime >= hold.endTime - HOLD_TAIL_GRACE) {
+      nextNoteStatus[hold.noteId] = 'hit';
+      completedAny = true;
+      if (hold.chordId) completedChord = true;
+    } else {
+      nextNoteStatus[hold.noteId] = 'missed';
+      failedAny = true;
+      if (hold.chordId) failedChord = true;
+      nextDucked = true;
+    }
+  }
+
+  if (!failedAny && !completedAny) {
+    return { state: { ...state, pressedLanes }, events: [] };
+  }
+
+  if (completedAny) {
+    events.push({
+      type: 'hold_complete',
+      stem: activeId,
+      lanes: [lane],
+      songTime,
+      chord: completedChord,
+    });
+  }
+  if (failedAny) {
+    events.push({
+      type: 'hold_fail',
+      stem: activeId,
+      lanes: [lane],
+      songTime,
+      chord: failedChord,
+    });
+  }
+
+  return {
+    state: {
+      ...state,
+      pressedLanes,
+      stems: {
+        ...state.stems,
+        [activeId]: {
+          ducked: nextDucked,
+          noteStatus: nextNoteStatus,
+          activeHolds: remaining,
+        },
+      },
+    },
+    events,
+  };
+}
+
+/**
+ * Instant stem switch (game-rules.md):
+ * - No queue; switches immediately if the target stem has a highway.
+ * - Switching mid-hold abandons the hold, fails it, and ducks the PREVIOUS stem.
+ */
+export function switchStem(
+  state: EngineState,
+  targetStem: StemId
+): { state: EngineState; events: EngineFeedbackEvent[] } {
+  if (targetStem === state.activeStem) {
+    return { state, events: [] };
+  }
+  if (!state.availableStems.includes(targetStem)) {
+    return { state, events: [] };
+  }
+
+  const events: EngineFeedbackEvent[] = [];
+  const prevId = state.activeStem;
+  const prevRuntime = state.stems[prevId];
+  let nextStems = state.stems;
+
+  if (prevRuntime.activeHolds.length > 0) {
+    const nextNoteStatus = { ...prevRuntime.noteStatus };
+    const abandonedLanes: number[] = [];
+    for (const hold of prevRuntime.activeHolds) {
+      nextNoteStatus[hold.noteId] = 'missed';
+      abandonedLanes.push(hold.triggerLane);
+    }
+    nextStems = {
+      ...state.stems,
+      [prevId]: {
+        ducked: true,
+        noteStatus: nextNoteStatus,
+        activeHolds: [],
+      },
+    };
+    events.push({
+      type: 'hold_fail',
+      stem: prevId,
+      lanes: Array.from(new Set(abandonedLanes)),
+      songTime: state.songTime,
+      chord: false,
+    });
+  }
+
+  events.push({
+    type: 'switch',
+    stem: targetStem,
+    lanes: [],
+    songTime: state.songTime,
+    chord: false,
+  });
+
+  return {
+    state: {
+      ...state,
+      activeStem: targetStem,
+      stems: nextStems,
+    },
+    events,
+  };
+}
+
+export function clearAllPressedLanes(state: EngineState): EngineState {
+  if (!state.pressedLanes.some(Boolean)) return state;
+  return {
+    ...state,
+    pressedLanes: Array(state.laneCount).fill(false),
+  };
+}
+
+export interface StemMissSummary {
+  stem: StemId;
+  total: number;
+  hit: number;
+  missed: number;
+}
+
+export interface SongSummary {
+  stems: StemMissSummary[];
+  totalNotes: number;
+  totalHit: number;
+  totalMissed: number;
+}
+
+/**
+ * Transitions the engine cleanly into the 'ended' phase when playback reaches song duration.
+ * Any still-active holds on the active stem are finalized as hits instead of abandoned misses.
+ */
+export function finalizeSongEnd(state: EngineState): EngineState {
+  const activeId = state.activeStem;
+  const activeRuntime = state.stems[activeId];
+  let nextStems = state.stems;
+
+  if (activeRuntime.activeHolds.length > 0) {
+    const nextNoteStatus = { ...activeRuntime.noteStatus };
+    for (const hold of activeRuntime.activeHolds) {
+      if (nextNoteStatus[hold.noteId] === 'holding') {
+        nextNoteStatus[hold.noteId] = 'hit';
+      }
+    }
+    nextStems = {
+      ...state.stems,
+      [activeId]: {
+        ...activeRuntime,
+        noteStatus: nextNoteStatus,
+        activeHolds: [],
+      },
+    };
+  }
+
+  return {
+    ...state,
+    phase: 'ended',
+    songTime: state.song.duration,
+    pressedLanes: Array(state.laneCount).fill(false),
+    stems: nextStems,
+  };
+}
+
+/**
+ * Computes per-stem missed hit counts across every stem present in the track.
+ */
+export function computeSongSummary(state: EngineState): SongSummary {
+  let totalNotes = 0;
+  let totalHit = 0;
+  let totalMissed = 0;
+  const stems: StemMissSummary[] = state.availableStems.map((stem) => {
+    const notes = state.song.stems[stem];
+    const statusMap = state.stems[stem].noteStatus;
+    let hit = 0;
+    let missed = 0;
+    for (const n of notes) {
+      const st = statusMap[n.id];
+      if (st === 'hit') hit += 1;
+      else if (st === 'missed') missed += 1;
+    }
+    totalNotes += notes.length;
+    totalHit += hit;
+    totalMissed += missed;
+    return {
+      stem,
+      total: notes.length,
+      hit,
+      missed,
+    };
+  });
+
+  return { stems, totalNotes, totalHit, totalMissed };
+}
+

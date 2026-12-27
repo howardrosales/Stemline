@@ -1,0 +1,1885 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Download,
+  FolderUp,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { ImportProgress, importStemlineBatch } from '../audio/bundleImport';
+import { PlayableSongBundle, RealStemSongBundle, StemAudioEngine } from '../audio/stemSynth';
+import {
+  deleteStoredTrack,
+  loadStoredTracks,
+  loadUserPrefs,
+  saveStoredTracks,
+  saveUserPrefs,
+} from '../audio/trackLibraryStorage';
+import { BackendFilesModal } from './BackendFilesModal';
+import { DEMO_SONGS } from '../game/demoSongs';
+import {
+  COUNTDOWN_SECONDS,
+  SongSummary,
+  advancePlayback,
+  clearAllPressedLanes,
+  computeSongSummary,
+  createInitialState,
+  finalizeSongEnd,
+  handleLanePress,
+  handleLaneRelease,
+  hasVisibleNotesForCountdown,
+  resetSongRuntime,
+  setLaneCount as applyLaneCount,
+  setScrollSpeed as applyScrollSpeed,
+  shouldStartWithCountdown,
+  switchStem as applySwitchStem,
+} from '../game/engine';
+import { HighwayRenderer } from '../game/renderer';
+import {
+  EngineFeedbackEvent,
+  EngineState,
+  GamePhase,
+  LaneCount,
+  SPATIAL_STEM_ORDER,
+  STEM_LABELS,
+  StemId,
+} from '../game/types';
+
+function formatClock(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+export function HighwayGame() {
+  const initialPrefs = useMemo(() => loadUserPrefs(), []);
+  const initialBundle = useMemo<PlayableSongBundle>(() => {
+    if (initialPrefs.lastSongId) {
+      const demo = DEMO_SONGS.find((b) => b.song.id === initialPrefs.lastSongId);
+      if (demo) return demo;
+    }
+    return DEMO_SONGS[0];
+  }, [initialPrefs.lastSongId]);
+
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<HighwayRenderer | null>(null);
+  const audioRef = useRef<StemAudioEngine | null>(null);
+  const stateRef = useRef<EngineState>(
+    createInitialState(initialBundle.song, initialPrefs.laneCount, initialPrefs.scrollSpeed)
+  );
+  const bundleRef = useRef<PlayableSongBundle>(initialBundle);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activePointersRef = useRef<Map<number, number>>(new Map()); // pointerId -> lane
+  const timeDisplayRef = useRef<HTMLSpanElement | null>(null);
+  const wakeRenderRef = useRef<() => void>(() => {});
+  const decodeSeqRef = useRef<number>(0);
+  const resumeCountdownRef = useRef<number>(0);
+
+  // Discrete React UI snapshot (never updated inside 60Hz loop)
+  const [phase, setPhase] = useState<GamePhase>('title');
+  const [importedBundles, setImportedBundles] = useState<RealStemSongBundle[]>([]);
+  const [libraryReady, setLibraryReady] = useState<boolean>(false);
+  const [bundleLoading, setBundleLoading] = useState<boolean>(false);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
+  const [decodingId, setDecodingId] = useState<string | null>(null);
+  const [decodingTitle, setDecodingTitle] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState<boolean>(false);
+
+  const [songId, setSongId] = useState<string>(initialBundle.song.id);
+  const [activeStem, setActiveStem] = useState<StemId>(stateRef.current.activeStem);
+  const [availableStems, setAvailableStems] = useState<StemId[]>(stateRef.current.availableStems);
+  const [duckedMap, setDuckedMap] = useState<Record<StemId, boolean>>({
+    drums: false,
+    bass: false,
+    guitar: false,
+    piano: false,
+    other: false,
+  });
+  const [laneCount, setLaneCountState] = useState<LaneCount>(initialPrefs.laneCount);
+  const [scrollSpeed, setScrollSpeedState] = useState<number>(initialPrefs.scrollSpeed);
+  const [muted, setMuted] = useState<boolean>(false);
+  const [previewPaused, setPreviewPaused] = useState<boolean>(false);
+  const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null);
+  const [songSummary, setSongSummary] = useState<SongSummary | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [showBackendFiles, setShowBackendFiles] = useState<boolean>(false);
+
+  const previewPausedRef = useRef<boolean>(false);
+  previewPausedRef.current = previewPaused;
+  const settingsOpenRef = useRef<boolean>(false);
+  settingsOpenRef.current = settingsOpen;
+  const resumeAfterSettingsRef = useRef<boolean>(false);
+  const showBackendFilesRef = useRef<boolean>(false);
+  showBackendFilesRef.current = showBackendFiles;
+
+  // Saved user tracks come first so uploaded music is immediately at hand
+  const allBundles = useMemo<PlayableSongBundle[]>(
+    () => [...importedBundles, ...DEMO_SONGS],
+    [importedBundles]
+  );
+  const allBundlesRef = useRef<PlayableSongBundle[]>(allBundles);
+  allBundlesRef.current = allBundles;
+
+  const syncBodyState = useCallback((nextPhase: GamePhase) => {
+    document.body.dataset.state = nextPhase;
+    document.body.dataset.stem = stateRef.current.activeStem;
+    document.body.dataset.ducked = String(stateRef.current.stems[stateRef.current.activeStem].ducked);
+  }, []);
+
+  const syncStemUi = useCallback(() => {
+    const s = stateRef.current;
+    setActiveStem(s.activeStem);
+    setAvailableStems(s.availableStems);
+    setDuckedMap({
+      drums: s.stems.drums.ducked,
+      bass: s.stems.bass.ducked,
+      guitar: s.stems.guitar.ducked,
+      piano: s.stems.piano.ducked,
+      other: s.stems.other.ducked,
+    });
+    document.body.dataset.stem = s.activeStem;
+    document.body.dataset.ducked = String(s.stems[s.activeStem].ducked);
+  }, []);
+
+  const applyFeedbackEffects = useCallback(
+    (events: EngineFeedbackEvent[]) => {
+      const audio = audioRef.current;
+      const renderer = rendererRef.current;
+      const s = stateRef.current;
+      let duckDirty = false;
+
+      for (const ev of events) {
+        if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
+          if (renderer) {
+            for (const lane of ev.lanes) {
+              renderer.spawnHitBurst(lane, s.laneCount, ev.chord);
+            }
+          }
+          if (ev.type === 'hit' || ev.type === 'hold_start') {
+            audio?.resetStemGains();
+          } else {
+            audio?.setStemDucked(ev.stem, false);
+          }
+          duckDirty = true;
+        } else if (ev.type === 'miss' || ev.type === 'hold_fail') {
+          audio?.setStemDucked(ev.stem, true);
+          duckDirty = true;
+        } else if (ev.type === 'switch') {
+          duckDirty = true;
+        }
+      }
+
+      if (duckDirty) {
+        syncStemUi();
+      }
+    },
+    [syncStemUi]
+  );
+
+  const pauseGame = useCallback(() => {
+    const s = stateRef.current;
+    if (s.phase !== 'playing') return;
+    resumeCountdownRef.current = 0;
+    audioRef.current?.pause();
+    const cleared = clearAllPressedLanes({ ...s, phase: 'paused' });
+    activePointersRef.current.clear();
+    stateRef.current = cleared;
+    setCountdownDisplay(null);
+    setPhase('paused');
+    syncBodyState('paused');
+    wakeRenderRef.current();
+  }, [syncBodyState]);
+
+  const resumeGame = useCallback(() => {
+    const s = stateRef.current;
+    if (s.phase !== 'paused') return;
+    stateRef.current = { ...s, phase: 'playing' };
+    setPhase('playing');
+    if (s.songTime < 0) {
+      resumeCountdownRef.current = 0;
+      setCountdownDisplay(Math.min(COUNTDOWN_SECONDS, Math.max(1, Math.ceil(-s.songTime))));
+      audioRef.current?.ensureContext();
+    } else {
+      const geom = rendererRef.current?.getGeometry();
+      const needsResumeCd = hasVisibleNotesForCountdown(
+        s.song,
+        s.activeStem,
+        s.songTime,
+        s.scrollSpeed,
+        s.stems[s.activeStem].noteStatus,
+        geom?.perspectiveRatio,
+        geom?.lookaheadScale
+      );
+      if (needsResumeCd) {
+        resumeCountdownRef.current = COUNTDOWN_SECONDS;
+        setCountdownDisplay(COUNTDOWN_SECONDS);
+        audioRef.current?.ensureContext();
+      } else {
+        resumeCountdownRef.current = 0;
+        setCountdownDisplay(null);
+        audioRef.current?.start(s.songTime);
+      }
+    }
+    syncBodyState('playing');
+    wakeRenderRef.current();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }, [syncBodyState]);
+
+  const togglePauseResume = useCallback(() => {
+    const s = stateRef.current;
+    if (s.phase === 'playing') {
+      pauseGame();
+    } else if (s.phase === 'paused') {
+      resumeGame();
+    }
+  }, [pauseGame, resumeGame]);
+
+  const restartGame = useCallback(() => {
+    resumeCountdownRef.current = 0;
+    audioRef.current?.restart();
+    const base = resetSongRuntime(stateRef.current);
+    const geom = rendererRef.current?.getGeometry();
+    const useCountdown = shouldStartWithCountdown(
+      base.song,
+      base.activeStem,
+      base.scrollSpeed,
+      geom?.perspectiveRatio,
+      geom?.lookaheadScale
+    );
+    const startTime = useCountdown ? -COUNTDOWN_SECONDS : 0;
+    const next = { ...base, phase: 'playing' as const, songTime: startTime };
+    activePointersRef.current.clear();
+    stateRef.current = next;
+    setSettingsOpen(false);
+    setSongSummary(null);
+    resumeAfterSettingsRef.current = false;
+    setPhase('playing');
+    setCountdownDisplay(useCountdown ? COUNTDOWN_SECONDS : null);
+    if (useCountdown) {
+      audioRef.current?.ensureContext();
+    } else {
+      audioRef.current?.start(0);
+    }
+    syncStemUi();
+    syncBodyState('playing');
+    wakeRenderRef.current();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }, [syncBodyState, syncStemUi]);
+
+  const selectAndPreviewBundle = useCallback(
+    async (bundle: PlayableSongBundle, fromGesture = true) => {
+      const seq = ++decodeSeqRef.current;
+      resumeCountdownRef.current = 0;
+      previewPausedRef.current = false;
+      setPreviewPaused(false);
+      bundleRef.current = bundle;
+      setSongId(bundle.song.id);
+      saveUserPrefs({ lastSongId: bundle.song.id });
+      setBundleError(null);
+      activePointersRef.current.clear();
+
+      const next = createInitialState(
+        bundle.song,
+        stateRef.current.laneCount,
+        stateRef.current.scrollSpeed
+      );
+      next.muted = stateRef.current.muted;
+      next.phase = 'title';
+      stateRef.current = next;
+      setSongSummary(null);
+      setCountdownDisplay(null);
+      syncStemUi();
+      syncBodyState('title');
+      wakeRenderRef.current();
+
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      audio.pause();
+      audio.load(bundle);
+      if (fromGesture) {
+        audio.unlockFromGesture();
+      }
+
+      const needsDecode =
+        'audioBuffers' in bundle &&
+        (Object.keys(bundle.audioBuffers).length > 0 || Boolean(bundle.backingAudio));
+
+      if (needsDecode) {
+        setDecodingId(bundle.song.id);
+        setDecodingTitle(bundle.song.title);
+        try {
+          await audio.decodeRealStems(bundle);
+        } catch {
+          if (seq === decodeSeqRef.current) {
+            setDecodingId(null);
+            setDecodingTitle(null);
+            setBundleError('Loaded track, but audio stems could not be decoded.');
+          }
+          return;
+        }
+        if (seq !== decodeSeqRef.current) return;
+        setDecodingId(null);
+        setDecodingTitle(null);
+      } else {
+        setDecodingId(null);
+        setDecodingTitle(null);
+      }
+
+      if (stateRef.current.phase === 'title' && !previewPausedRef.current) {
+        audio.start(0);
+      }
+    },
+    [syncBodyState, syncStemUi]
+  );
+
+  const handlePreviewIconClick = useCallback(
+    (e: React.MouseEvent, bundle: PlayableSongBundle) => {
+      e.stopPropagation();
+      const audio = audioRef.current;
+      if (bundleRef.current.song.id !== bundle.song.id) {
+        void selectAndPreviewBundle(bundle, true);
+        return;
+      }
+
+      if (!previewPausedRef.current && !stateRef.current.muted) {
+        previewPausedRef.current = true;
+        setPreviewPaused(true);
+        audio?.pause();
+      } else {
+        previewPausedRef.current = false;
+        setPreviewPaused(false);
+        if (stateRef.current.muted) {
+          stateRef.current = { ...stateRef.current, muted: false };
+          setMuted(false);
+          audio?.setMuted(false);
+        }
+        if (audio) {
+          audio.unlockFromGesture();
+          audio.pause();
+          audio.restart();
+          audio.start(0);
+        }
+      }
+    },
+    [selectAndPreviewBundle]
+  );
+
+  const handleRowSelectClick = useCallback(
+    (bundle: PlayableSongBundle) => {
+      if (bundleRef.current.song.id === bundle.song.id) {
+        return;
+      }
+      void selectAndPreviewBundle(bundle, true);
+    },
+    [selectAndPreviewBundle]
+  );
+
+  const goToMenu = useCallback(() => {
+    decodeSeqRef.current += 1;
+    resumeCountdownRef.current = 0;
+    previewPausedRef.current = false;
+    setPreviewPaused(false);
+    activePointersRef.current.clear();
+    const next = createInitialState(
+      bundleRef.current.song,
+      stateRef.current.laneCount,
+      stateRef.current.scrollSpeed
+    );
+    next.muted = stateRef.current.muted;
+    stateRef.current = next;
+    setSettingsOpen(false);
+    setSongSummary(null);
+    resumeAfterSettingsRef.current = false;
+    setDecodingId(null);
+    setDecodingTitle(null);
+    setBundleLoading(false);
+    setPhase('title');
+    setCountdownDisplay(null);
+    syncStemUi();
+    syncBodyState('title');
+    wakeRenderRef.current();
+
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.restart();
+      audio.start(0);
+    }
+  }, [syncBodyState, syncStemUi]);
+
+  /**
+   * Launches the playable chart for `bundle`. Reuses already-decoded menu preview
+   * buffers when available so hitting Play is instantaneous.
+   */
+  const playBundle = useCallback(
+    async (bundle: PlayableSongBundle) => {
+      const seq = ++decodeSeqRef.current;
+      resumeCountdownRef.current = 0;
+      bundleRef.current = bundle;
+      setSongId(bundle.song.id);
+      saveUserPrefs({ lastSongId: bundle.song.id });
+      setBundleError(null);
+      setImportNotice(null);
+      setSettingsOpen(false);
+      resumeAfterSettingsRef.current = false;
+      activePointersRef.current.clear();
+
+      const audio = audioRef.current;
+      const alreadyReady = audio?.isBundleReady(bundle) ?? false;
+
+      const base = createInitialState(
+        bundle.song,
+        stateRef.current.laneCount,
+        stateRef.current.scrollSpeed
+      );
+      base.muted = stateRef.current.muted;
+
+      if (alreadyReady && audio) {
+        audio.pause();
+        audio.restart();
+        audio.unlockFromGesture();
+      } else if (audio) {
+        audio.pause();
+        audio.load(bundle);
+        audio.ensureContext();
+
+        const needsDecode =
+          'audioBuffers' in bundle &&
+          (Object.keys(bundle.audioBuffers).length > 0 || Boolean(bundle.backingAudio));
+
+        if (needsDecode) {
+          stateRef.current = { ...base, phase: 'title' };
+          setCountdownDisplay(null);
+          syncStemUi();
+          setBundleLoading(true);
+          setDecodingId(bundle.song.id);
+          setDecodingTitle(bundle.song.title);
+          try {
+            await audio.decodeRealStems(bundle);
+          } catch {
+            if (seq === decodeSeqRef.current) {
+              setBundleError('Loaded track, but audio stems could not be decoded.');
+              setDecodingId(null);
+              setDecodingTitle(null);
+              setBundleLoading(false);
+            }
+            return;
+          }
+          if (seq !== decodeSeqRef.current) return;
+          setDecodingId(null);
+          setDecodingTitle(null);
+          setBundleLoading(false);
+        }
+      }
+
+      const geom = rendererRef.current?.getGeometry();
+      const useCountdown = shouldStartWithCountdown(
+        base.song,
+        base.activeStem,
+        base.scrollSpeed,
+        geom?.perspectiveRatio,
+        geom?.lookaheadScale
+      );
+      const startTime = useCountdown ? -COUNTDOWN_SECONDS : 0;
+      previewPausedRef.current = false;
+      setPreviewPaused(false);
+      setSongSummary(null);
+      stateRef.current = { ...base, phase: 'playing', songTime: startTime };
+      setPhase('playing');
+      setCountdownDisplay(useCountdown ? COUNTDOWN_SECONDS : null);
+      if (useCountdown) {
+        audioRef.current?.ensureContext();
+      } else {
+        audioRef.current?.start(0);
+      }
+      syncStemUi();
+      syncBodyState('playing');
+      wakeRenderRef.current();
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    },
+    [syncBodyState, syncStemUi]
+  );
+
+  const openSettings = useCallback(() => {
+    const wasPlaying = stateRef.current.phase === 'playing';
+    resumeAfterSettingsRef.current = wasPlaying;
+    if (wasPlaying) {
+      pauseGame();
+    }
+    setSettingsOpen(true);
+  }, [pauseGame]);
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    if (resumeAfterSettingsRef.current && stateRef.current.phase === 'paused') {
+      resumeAfterSettingsRef.current = false;
+      resumeGame();
+    } else {
+      resumeAfterSettingsRef.current = false;
+    }
+  }, [resumeGame]);
+
+  const handleTriggerImport = useCallback(() => {
+    setBundleError(null);
+    setImportNotice(null);
+    fileInputRef.current?.click();
+  }, []);
+
+  const processImportedFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      setBundleLoading(true);
+      setBundleError(null);
+      setImportNotice(null);
+      setImportProgress({
+        phase: 'reading',
+        current: 0,
+        total: files.length,
+        currentTitle: files[0].name,
+      });
+
+      try {
+        const { bundles, failed, duplicates } = await importStemlineBatch(
+          files,
+          stateRef.current.laneCount,
+          (prog) => setImportProgress(prog),
+          { existingTitles: importedBundles.map((b) => b.song.title) }
+        );
+        setImportProgress(null);
+
+        if (bundles.length === 0) {
+          const parts: string[] = [];
+          if (duplicates.length > 0) {
+            parts.push(
+              `Skipped ${duplicates.length} ${duplicates.length === 1 ? 'duplicate' : 'duplicates'}`
+            );
+          }
+          if (failed.length > 0) {
+            parts.push(`${failed.length} failed`);
+          }
+          setImportNotice(parts.join(' · ') || 'No new tracks to add');
+          setBundleLoading(false);
+          return;
+        }
+
+        try {
+          await saveStoredTracks(bundles);
+        } catch {
+          setBundleError('Loaded tracks for this session, but browser storage is full.');
+        }
+
+        setImportedBundles((prev) => [...bundles, ...prev]);
+
+        const parts = [`Saved ${bundles.length} ${bundles.length === 1 ? 'track' : 'tracks'}`];
+        if (duplicates.length > 0) {
+          parts.push(`${duplicates.length} ${duplicates.length === 1 ? 'duplicate' : 'duplicates'} skipped`);
+        }
+        if (failed.length > 0) parts.push(`${failed.length} skipped`);
+        setImportNotice(parts.join(' · '));
+        setBundleLoading(false);
+
+        // Select the newly uploaded track and preview it in the menu background
+        await selectAndPreviewBundle(bundles[0], true);
+      } catch (err) {
+        setImportProgress(null);
+        const msg = err instanceof Error ? err.message : 'Could not read bundle.';
+        setBundleError(msg);
+      } finally {
+        setImportProgress(null);
+        setBundleLoading(false);
+      }
+    },
+    [importedBundles, selectAndPreviewBundle]
+  );
+
+  const handleFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0) return;
+      await processImportedFiles(files);
+      e.target.value = '';
+    },
+    [processImportedFiles]
+  );
+
+  const handleDeleteTrack = useCallback(
+    async (e: React.MouseEvent, targetId: string) => {
+      e.stopPropagation();
+      setBundleError(null);
+      setImportNotice(null);
+
+      const remainingImported = importedBundles.filter((b) => b.song.id !== targetId);
+      setImportedBundles(remainingImported);
+
+      try {
+        await deleteStoredTrack(targetId);
+      } catch {
+        // Non-fatal if browser storage refused deletion
+      }
+
+      if (bundleRef.current.song.id === targetId) {
+        const fallback = remainingImported[0] ?? DEMO_SONGS[0];
+        await selectAndPreviewBundle(fallback, true);
+      }
+    },
+    [importedBundles, selectAndPreviewBundle]
+  );
+
+  const handleSwitchStem = useCallback(
+    (stem: StemId) => {
+      const { state: next, events } = applySwitchStem(stateRef.current, stem);
+      if (next === stateRef.current && events.length === 0) return;
+      stateRef.current = next;
+      applyFeedbackEffects(events);
+      syncStemUi();
+    },
+    [applyFeedbackEffects, syncStemUi]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = !stateRef.current.muted;
+    stateRef.current = { ...stateRef.current, muted: nextMuted };
+    setMuted(nextMuted);
+    audioRef.current?.setMuted(nextMuted);
+  }, []);
+
+  const handleChangeLaneCount = useCallback((count: LaneCount) => {
+    activePointersRef.current.clear();
+    stateRef.current = applyLaneCount(stateRef.current, count);
+    setLaneCountState(count);
+    saveUserPrefs({ laneCount: count });
+    document.body.dataset.lanes = String(count);
+    wakeRenderRef.current();
+  }, []);
+
+  const handleChangeScrollSpeed = useCallback((speed: number) => {
+    stateRef.current = applyScrollSpeed(stateRef.current, speed);
+    setScrollSpeedState(stateRef.current.scrollSpeed);
+    saveUserPrefs({ scrollSpeed: stateRef.current.scrollSpeed });
+    wakeRenderRef.current();
+  }, []);
+
+  // Load persisted user tracks from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void loadStoredTracks()
+      .then((stored) => {
+        if (cancelled) return;
+        setImportedBundles(stored);
+        setLibraryReady(true);
+
+        const lastId = initialPrefs.lastSongId;
+        if (lastId && stateRef.current.phase === 'title') {
+          const matched = stored.find((b) => b.song.id === lastId);
+          if (matched) {
+            void selectAndPreviewBundle(matched, false);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLibraryReady(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPrefs.lastSongId, selectAndPreviewBundle]);
+
+  // Mount Canvas renderer, Web Audio engine, and 60fps loop once
+  useEffect(() => {
+    const host = mountRef.current;
+    if (!host) return;
+
+    const renderer = new HighwayRenderer(host);
+    const audio = new StemAudioEngine();
+    audio.load(bundleRef.current);
+
+    rendererRef.current = renderer;
+    audioRef.current = audio;
+
+    document.body.dataset.lanes = String(stateRef.current.laneCount);
+    syncBodyState(stateRef.current.phase);
+
+    // ?autostart=1 support for direct entry / automated verification
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      const initS = stateRef.current;
+      const geom = renderer.getGeometry();
+      const useCountdown = shouldStartWithCountdown(
+        initS.song,
+        initS.activeStem,
+        initS.scrollSpeed,
+        geom.perspectiveRatio,
+        geom.lookaheadScale
+      );
+      stateRef.current = {
+        ...initS,
+        phase: 'playing',
+        songTime: useCountdown ? -COUNTDOWN_SECONDS : 0,
+      };
+      setPhase('playing');
+      if (useCountdown) {
+        setCountdownDisplay(COUNTDOWN_SECONDS);
+      } else {
+        setCountdownDisplay(null);
+        audio.start(0);
+      }
+      syncBodyState('playing');
+    } else {
+      // Queue default song background preview on the Song Menu
+      audio.start(0);
+    }
+
+    let lastTime = performance.now();
+    let rafId = 0;
+    let loopActive = true;
+    let disposed = false;
+    let lastClockText = '';
+    let lastCountdownShown: number | null = stateRef.current.songTime < 0 ? COUNTDOWN_SECONDS : null;
+
+    const scheduleNext = () => {
+      if (disposed || !loopActive) return;
+      rafId = requestAnimationFrame(frame);
+    };
+
+    const wakeLoop = () => {
+      if (disposed) return;
+      if (stateRef.current.phase === 'paused' && !document.hidden) {
+        renderer.render(stateRef.current, 1 / 60);
+      }
+      if (!loopActive && !document.hidden) {
+        loopActive = true;
+        lastTime = performance.now();
+        scheduleNext();
+      }
+    };
+    wakeRenderRef.current = wakeLoop;
+
+    const frame = (now: number) => {
+      if (disposed) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const s = stateRef.current;
+      if (s.phase === 'title') {
+        audio.tick();
+      } else if (s.phase === 'playing') {
+        if (resumeCountdownRef.current > 0) {
+          // Hold highway & audio frozen at paused s.songTime while 3 -> 2 -> 1 counts down
+          resumeCountdownRef.current = Math.max(0, resumeCountdownRef.current - dt);
+          if (resumeCountdownRef.current <= 0) {
+            resumeCountdownRef.current = 0;
+            audio.start(s.songTime);
+            if (lastCountdownShown !== null) {
+              lastCountdownShown = null;
+              setCountdownDisplay(null);
+            }
+          } else {
+            const nextCount = Math.min(COUNTDOWN_SECONDS, Math.max(1, Math.ceil(resumeCountdownRef.current)));
+            if (nextCount !== lastCountdownShown) {
+              lastCountdownShown = nextCount;
+              setCountdownDisplay(nextCount);
+            }
+          }
+        } else if (s.songTime < 0) {
+          const nextTime = s.songTime + dt;
+          if (nextTime >= 0) {
+            audio.start(0);
+            const { state: advanced, events } = advancePlayback(s, 0);
+            stateRef.current = advanced;
+            if (events.length > 0) {
+              applyFeedbackEffects(events);
+            }
+            if (lastCountdownShown !== null) {
+              lastCountdownShown = null;
+              setCountdownDisplay(null);
+            }
+          } else {
+            const { state: advanced, events } = advancePlayback(s, nextTime);
+            stateRef.current = advanced;
+            if (events.length > 0) {
+              applyFeedbackEffects(events);
+            }
+            const nextCount = Math.min(COUNTDOWN_SECONDS, Math.max(1, Math.ceil(-nextTime)));
+            if (nextCount !== lastCountdownShown) {
+              lastCountdownShown = nextCount;
+              setCountdownDisplay(nextCount);
+            }
+          }
+        } else {
+          if (lastCountdownShown !== null) {
+            lastCountdownShown = null;
+            setCountdownDisplay(null);
+          }
+          const tick = audio.tick();
+          if (tick.wrapped) {
+            audio.pause();
+            resumeCountdownRef.current = 0;
+            activePointersRef.current.clear();
+            const ended = finalizeSongEnd(s);
+            const summary = computeSongSummary(ended);
+            stateRef.current = ended;
+            setCountdownDisplay(null);
+            setSongSummary(summary);
+            setPhase('ended');
+            syncStemUi();
+            syncBodyState('ended');
+            if (timeDisplayRef.current) {
+              lastClockText = formatClock(ended.song.duration);
+              timeDisplayRef.current.textContent = lastClockText;
+            }
+          } else {
+            const { state: advanced, events } = advancePlayback(s, tick.songTime);
+            stateRef.current = advanced;
+            if (events.length > 0) {
+              applyFeedbackEffects(events);
+            }
+          }
+        }
+
+        if (timeDisplayRef.current) {
+          const formatted = formatClock(Math.max(0, stateRef.current.songTime));
+          if (formatted !== lastClockText) {
+            lastClockText = formatted;
+            timeDisplayRef.current.textContent = formatted;
+          }
+        }
+      }
+
+      renderer.render(stateRef.current, dt);
+
+      if (renderer.isIdle(stateRef.current)) {
+        loopActive = false;
+        rafId = 0;
+        return;
+      }
+
+      scheduleNext();
+    };
+
+    const releaseAll = () => {
+      activePointersRef.current.clear();
+      if (stateRef.current.pressedLanes.some(Boolean)) {
+        stateRef.current = clearAllPressedLanes(stateRef.current);
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        releaseAll();
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        loopActive = false;
+        if (stateRef.current.phase === 'playing') {
+          resumeCountdownRef.current = 0;
+          setCountdownDisplay(null);
+          audioRef.current?.pause();
+          stateRef.current = clearAllPressedLanes({ ...stateRef.current, phase: 'paused' });
+          setPhase('paused');
+          syncBodyState('paused');
+        } else if (stateRef.current.phase === 'title') {
+          audioRef.current?.pause();
+        }
+      } else {
+        if (stateRef.current.phase === 'title' && !previewPausedRef.current) {
+          audioRef.current?.start();
+        }
+        wakeLoop();
+      }
+    };
+
+    window.addEventListener('blur', releaseAll);
+    document.addEventListener('visibilitychange', onVisibility);
+    scheduleNext();
+
+    return () => {
+      disposed = true;
+      loopActive = false;
+      wakeRenderRef.current = () => {};
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('blur', releaseAll);
+      document.removeEventListener('visibilitychange', onVisibility);
+      renderer.dispose();
+      audio.dispose();
+      rendererRef.current = null;
+      audioRef.current = null;
+    };
+  }, [applyFeedbackEffects, syncBodyState]);
+
+  // Keyboard bindings: osu!mania 4K (D F J K) & 5K (D F Space J K), 1-5 stem switch, Esc/P/Space(4K) pause toggle, M mute, R restart
+  useEffect(() => {
+    const keyMap4: Record<string, number> = {
+      KeyD: 0,
+      KeyF: 1,
+      KeyJ: 2,
+      KeyK: 3,
+    };
+    const keyMap5: Record<string, number> = {
+      KeyD: 0,
+      KeyF: 1,
+      Space: 2,
+      KeyJ: 3,
+      KeyK: 4,
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+
+      if (settingsOpenRef.current) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          closeSettings();
+        }
+        return;
+      }
+
+      if (showBackendFilesRef.current) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setShowBackendFiles(false);
+        }
+        return;
+      }
+
+      const s = stateRef.current;
+
+      if (s.phase === 'title') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          void playBundle(bundleRef.current);
+        }
+        return;
+      }
+
+      if (s.phase === 'ended') {
+        if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
+          e.preventDefault();
+          restartGame();
+        } else if (e.code === 'Escape') {
+          e.preventDefault();
+          goToMenu();
+        }
+        return;
+      }
+
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        e.preventDefault();
+        togglePauseResume();
+        return;
+      }
+
+      if (e.code === 'Space' && (s.phase === 'paused' || (s.phase === 'playing' && s.laneCount === 4))) {
+        e.preventDefault();
+        togglePauseResume();
+        return;
+      }
+
+      if (e.code === 'KeyM') {
+        handleToggleMute();
+        return;
+      }
+
+      if (e.code === 'KeyR' && (s.phase === 'playing' || s.phase === 'paused')) {
+        restartGame();
+        return;
+      }
+
+      audioRef.current?.unlockFromGesture();
+
+      if (e.code.startsWith('Digit')) {
+        const idx = Number(e.code.replace('Digit', '')) - 1;
+        if (idx >= 0 && idx < SPATIAL_STEM_ORDER.length) {
+          handleSwitchStem(SPATIAL_STEM_ORDER[idx]);
+          return;
+        }
+      }
+
+      const laneMap = s.laneCount === 4 ? keyMap4 : keyMap5;
+      const lane = laneMap[e.code];
+      if (lane !== undefined && lane < s.laneCount && s.phase === 'playing' && resumeCountdownRef.current <= 0) {
+        e.preventDefault();
+        const { state: next, events } = handleLanePress(s, lane, s.songTime);
+        stateRef.current = next;
+        applyFeedbackEffects(events);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const s = stateRef.current;
+      const laneMap = s.laneCount === 4 ? keyMap4 : keyMap5;
+      const lane = laneMap[e.code];
+      if (lane !== undefined && lane < s.laneCount) {
+        const { state: next, events } = handleLaneRelease(s, lane, s.songTime);
+        stateRef.current = next;
+        applyFeedbackEffects(events);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [
+    applyFeedbackEffects,
+    closeSettings,
+    goToMenu,
+    handleSwitchStem,
+    handleToggleMute,
+    playBundle,
+    restartGame,
+    togglePauseResume,
+  ]);
+
+  // Multi-touch / pointer whole-column lane handlers
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (settingsOpenRef.current || resumeCountdownRef.current > 0) return;
+      const s = stateRef.current;
+      const renderer = rendererRef.current;
+      if (s.phase !== 'playing' || !renderer) return;
+
+      audioRef.current?.unlockFromGesture();
+
+      const lane = renderer.screenToLane(e.clientX, e.clientY, s.laneCount);
+      if (lane === -1) return;
+
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      activePointersRef.current.set(e.pointerId, lane);
+
+      const { state: next, events } = handleLanePress(s, lane, s.songTime);
+      stateRef.current = next;
+      applyFeedbackEffects(events);
+    },
+    [applyFeedbackEffects]
+  );
+
+  const handlePointerUpOrCancel = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const lane = activePointersRef.current.get(e.pointerId);
+      if (lane === undefined) return;
+      activePointersRef.current.delete(e.pointerId);
+
+      for (const activeLane of activePointersRef.current.values()) {
+        if (activeLane === lane) return;
+      }
+
+      const s = stateRef.current;
+      const { state: next, events } = handleLaneRelease(s, lane, s.songTime);
+      stateRef.current = next;
+      applyFeedbackEffects(events);
+    },
+    [applyFeedbackEffects]
+  );
+
+  const currentSong = bundleRef.current.song;
+  const activeDucked = duckedMap[activeStem];
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#0B0D10]">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".zip,.json,.mp3,.flac,.ogg,.m4a,.wav,application/zip,application/json,audio/*"
+        multiple
+        onChange={handleFileChange}
+        className="hidden"
+        aria-label="Import Stemline bundle"
+      />
+
+      {/* Isolated Canvas2D highway host — full-bleed whole-column touch surface */}
+      <div
+        ref={mountRef}
+        className="highway-surface absolute inset-0"
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUpOrCancel}
+        onPointerCancel={handlePointerUpOrCancel}
+      />
+
+      {/* PAGE 1: STREAMLINED SONG MENU (SELECT + BACKGROUND PREVIEW + PLAY) */}
+      {phase === 'title' && (
+        <div
+          className="fixed inset-0 z-20 flex flex-col bg-[#0B0D10]/72 backdrop-blur-[2px]"
+          onPointerDown={() => {
+            audioRef.current?.unlockFromGesture();
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!dragActive) setDragActive(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setDragActive(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            if (e.dataTransfer.files?.length) {
+              void processImportedFiles(e.dataTransfer.files);
+            }
+          }}
+        >
+          {/* Compact Top Bar */}
+          <header className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-4 px-4 pt-4 pb-2 sm:px-6 sm:pt-6">
+            <svg
+              width="148"
+              height="36"
+              viewBox="0 0 148 36"
+              role="img"
+              aria-label="Stemline"
+              className="shrink-0"
+            >
+              <line x1="2" y1="31" x2="146" y2="31" stroke="#F4F2ED" strokeOpacity="0.2" strokeWidth="1.5" />
+              <line x1="2" y1="31" x2="54" y2="31" stroke="#E5A93C" strokeWidth="2.5" strokeLinecap="round" />
+              <text
+                x="2"
+                y="23"
+                fill="#F4F2ED"
+                fontFamily="Archivo, system-ui, sans-serif"
+                fontWeight="700"
+                fontSize="24"
+                letterSpacing="-0.03em"
+              >
+                Stemline
+              </text>
+            </svg>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
+                onClick={handleToggleMute}
+                className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#14181F]/90 text-[#F4F2ED]/85 ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                {muted ? (
+                  <VolumeX className="h-4 w-4 text-[#E05A47]" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label="Settings"
+                onClick={openSettings}
+                className="flex h-10 items-center gap-1.5 rounded-lg bg-[#14181F]/90 px-3 text-xs font-medium text-[#F4F2ED]/85 ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <Settings className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline whitespace-nowrap">Settings</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Backend files"
+                onClick={() => setShowBackendFiles(true)}
+                className="flex h-10 items-center gap-1.5 rounded-lg bg-[#14181F]/90 px-3 text-xs font-medium text-[#F4F2ED]/85 ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span className="whitespace-nowrap">Backend</span>
+              </button>
+            </div>
+          </header>
+
+          {/* Centered Library Workspace */}
+          <main className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col justify-center px-4 py-3 sm:px-6">
+            <div
+              className={`flex max-h-full min-h-0 flex-col overflow-hidden rounded-2xl bg-[#11151C]/95 p-4 ring-1 transition-colors sm:p-5 ${
+                dragActive ? 'ring-[#E5A93C]' : 'ring-[#F4F2ED]/10'
+              }`}
+            >
+              {/* Upload .zip or batch strip (quiet secondary studio control so Play stays primary) */}
+              <button
+                type="button"
+                disabled={bundleLoading}
+                onClick={handleTriggerImport}
+                className="flex min-h-[50px] w-full shrink-0 items-center justify-between gap-3 rounded-xl bg-[#171C25] px-4 py-2.5 text-left text-[#F4F2ED] ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  {bundleLoading && !decodingId ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#E5A93C]" aria-hidden="true" />
+                  ) : (
+                    <FolderUp className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold">
+                      {importProgress
+                        ? `${importProgress.phase === 'reading' ? 'Reading' : 'Charting'} ${importProgress.currentTitle}`
+                        : 'Upload .zip or batch'}
+                    </div>
+                    <div className="truncate text-xs text-[#F4F2ED]/55">
+                      {dragActive
+                        ? 'Drop files to save and preview'
+                        : 'Drop .zip files or tap to add'}
+                    </div>
+                  </div>
+                </div>
+                {importProgress && importProgress.total > 0 && (
+                  <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#E5A93C]">
+                    {importProgress.current}/{importProgress.total}
+                  </span>
+                )}
+              </button>
+
+              {importProgress && (
+                <div role="status" aria-live="polite" className="mt-2.5 h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-[#1C222B]">
+                  <div
+                    className="h-full rounded-full bg-[#E5A93C] transition-[width] duration-150"
+                    style={{
+                      width: `${importProgress.total > 0 ? Math.min(100, Math.round((importProgress.current / importProgress.total) * 100)) : 25}%`,
+                    }}
+                  />
+                </div>
+              )}
+
+              {importNotice && !bundleError && !bundleLoading && (
+                <p role="status" className="mt-2.5 shrink-0 font-mono text-xs text-[#38B2AC]">
+                  {importNotice}
+                </p>
+              )}
+
+              {bundleError && (
+                <p role="alert" className="mt-2.5 shrink-0 text-xs text-[#E05A47]">
+                  {bundleError}
+                </p>
+              )}
+
+              {/* Scrollable Track List: click row body to select & preview; click Play CTA to play level */}
+              <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-0.5">
+                {importedBundles.length > 0 && (
+                  <section aria-label="Saved tracks" className="mb-4">
+                    <div className="mb-1.5 flex items-center justify-between px-1 text-xs font-medium text-[#F4F2ED]/50">
+                      <span>Saved tracks</span>
+                      <span className="font-mono tabular-nums">{importedBundles.length}</span>
+                    </div>
+                    <div className="divide-y divide-[#F4F2ED]/6 overflow-hidden rounded-xl bg-[#0B0D10]/70">
+                      {importedBundles.map((b) => {
+                        const stemCount = SPATIAL_STEM_ORDER.filter((st) => b.song.stems[st].length > 0).length;
+                        const isCurrent = songId === b.song.id;
+                        const isDecodingThis = decodingId === b.song.id;
+                        const isPreviewInactive = isCurrent && (previewPaused || muted);
+                        return (
+                          <div
+                            key={b.song.id}
+                            className={`flex min-h-[56px] items-center gap-1 pl-2.5 pr-1.5 transition-colors ${
+                              isCurrent
+                                ? 'bg-[#1B222D] ring-1 ring-inset ring-[#E5A93C]/45'
+                                : 'hover:bg-[#161B23]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              disabled={bundleLoading}
+                              data-preview-toggle={b.song.id}
+                              aria-label={
+                                isCurrent
+                                  ? isPreviewInactive
+                                    ? `Restart preview of ${b.song.title}`
+                                    : `Pause preview of ${b.song.title}`
+                                  : `Preview ${b.song.title}`
+                              }
+                              aria-pressed={isCurrent && !isPreviewInactive}
+                              onClick={(e) => handlePreviewIconClick(e, b)}
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                                isCurrent
+                                  ? isPreviewInactive
+                                    ? 'bg-[#E5A93C]/20 text-[#E5A93C] ring-1 ring-[#E5A93C]/45 hover:bg-[#E5A93C]/30'
+                                    : 'bg-[#E5A93C] text-[#0B0D10] hover:bg-[#F0B84D]'
+                                  : 'bg-[#1B212B] text-[#F4F2ED]/65 hover:bg-[#232A36] hover:text-[#F4F2ED]'
+                              }`}
+                            >
+                              {isDecodingThis ? (
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                              ) : isPreviewInactive ? (
+                                <VolumeX className="h-4 w-4" aria-hidden="true" />
+                              ) : (
+                                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={bundleLoading}
+                              data-select-song={b.song.id}
+                              aria-pressed={isCurrent}
+                              onClick={() => handleRowSelectClick(b)}
+                              className="flex min-h-[56px] min-w-0 flex-1 items-center px-2.5 py-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-sm font-semibold text-[#F4F2ED]">
+                                  {b.song.title}
+                                </div>
+                                <div className="truncate font-mono text-[11px] tabular-nums text-[#F4F2ED]/50">
+                                  {isDecodingThis
+                                    ? 'Loading audio…'
+                                    : isCurrent
+                                      ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`
+                                      : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`}
+                                </div>
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Play ${b.song.title}`}
+                              data-play-song={b.song.id}
+                              disabled={bundleLoading}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void playBundle(b);
+                              }}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                            >
+                              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Delete ${b.song.title}`}
+                              data-delete-song={b.song.id}
+                              disabled={bundleLoading}
+                              onClick={(e) => void handleDeleteTrack(e, b.song.id)}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#F4F2ED]/45 transition-colors hover:bg-[#2C1A19] hover:text-[#E05A47] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                <section aria-label="Built-in tracks">
+                  <div className="mb-1.5 flex items-center justify-between px-1 text-xs font-medium text-[#F4F2ED]/50">
+                    <span>{importedBundles.length > 0 ? 'Built-in tracks' : 'Tracks'}</span>
+                    {!libraryReady && (
+                      <span className="font-mono text-[11px] text-[#F4F2ED]/40">Loading library…</span>
+                    )}
+                  </div>
+                  <div className="divide-y divide-[#F4F2ED]/6 overflow-hidden rounded-xl bg-[#0B0D10]/70">
+                    {DEMO_SONGS.map((b) => {
+                      const stemCount = SPATIAL_STEM_ORDER.filter((st) => b.song.stems[st].length > 0).length;
+                      const isCurrent = songId === b.song.id;
+                      const isPreviewInactive = isCurrent && (previewPaused || muted);
+                      return (
+                        <div
+                          key={b.song.id}
+                          className={`flex min-h-[56px] items-center gap-1 pl-2.5 pr-1.5 transition-colors ${
+                            isCurrent
+                              ? 'bg-[#1B222D] ring-1 ring-inset ring-[#E5A93C]/45'
+                              : 'hover:bg-[#161B23]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={bundleLoading}
+                            data-preview-toggle={b.song.id}
+                            aria-label={
+                              isCurrent
+                                ? isPreviewInactive
+                                  ? `Restart preview of ${b.song.title}`
+                                  : `Pause preview of ${b.song.title}`
+                                : `Preview ${b.song.title}`
+                            }
+                            aria-pressed={isCurrent && !isPreviewInactive}
+                            onClick={(e) => handlePreviewIconClick(e, b)}
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                              isCurrent
+                                ? isPreviewInactive
+                                  ? 'bg-[#E5A93C]/20 text-[#E5A93C] ring-1 ring-[#E5A93C]/45 hover:bg-[#E5A93C]/30'
+                                  : 'bg-[#E5A93C] text-[#0B0D10] hover:bg-[#F0B84D]'
+                                : 'bg-[#1B212B] text-[#F4F2ED]/65 hover:bg-[#232A36] hover:text-[#F4F2ED]'
+                            }`}
+                          >
+                            {isPreviewInactive ? (
+                              <VolumeX className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <Volume2 className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={bundleLoading}
+                            data-select-song={b.song.id}
+                            aria-pressed={isCurrent}
+                            onClick={() => handleRowSelectClick(b)}
+                            className="flex min-h-[56px] min-w-0 flex-1 items-center px-2.5 py-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-sm font-semibold text-[#F4F2ED]">
+                                {b.song.title}
+                              </div>
+                              <div className="truncate font-mono text-[11px] tabular-nums text-[#F4F2ED]/50">
+                                {isCurrent
+                                  ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`
+                                  : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}`}
+                              </div>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-label={`Play ${b.song.title}`}
+                            data-play-song={b.song.id}
+                            disabled={bundleLoading}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void playBundle(b);
+                            }}
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                          >
+                            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+
+              {/* Single Dominant Primary CTA: launch active selected chart */}
+              <button
+                type="button"
+                data-start="true"
+                disabled={bundleLoading}
+                onClick={() => void playBundle(bundleRef.current)}
+                className="mt-4 flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2.5 rounded-xl bg-[#F4F2ED] px-6 py-3 text-sm font-semibold text-[#0B0D10] transition-transform duration-150 hover:bg-white active:scale-[0.99] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+              >
+                {decodingId && bundleLoading ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
+                )}
+                <span className="truncate">
+                  {decodingTitle ? `Preparing ${decodingTitle}…` : `Play · ${currentSong.title}`}
+                </span>
+              </button>
+            </div>
+          </main>
+
+          <footer className="mx-auto w-full max-w-2xl shrink-0 px-4 pb-4 text-center sm:px-6">
+            <p className="truncate font-mono text-[11px] text-[#F4F2ED]/48">
+              <span className="sm:hidden">Tap any track to preview · Tap Play to start</span>
+              <span className="hidden sm:inline">
+                Click a track to preview · Hit Play to start · {laneCount === 4 ? 'D F J K' : 'D F Space J K'} · 1–5 Switch
+              </span>
+            </p>
+          </footer>
+        </div>
+      )}
+
+      {/* PAGE 2: GAMEPLAY LOOP HUD — compact top strip leaving entire highway unobstructed */}
+      {phase !== 'title' && (
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col gap-2 px-3 pt-2.5 sm:px-5 sm:pt-3">
+          {/* Row 1: Back to songs + quiet track info + top-right controls (Restart, Pause/Resume toggle, Mute, Settings) */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Back to songs"
+                data-testid="hud-back"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  goToMenu();
+                }}
+                className="pointer-events-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <div className="flex min-w-0 items-center gap-2 text-xs text-[#F4F2ED]/75">
+                <span className="truncate font-semibold text-[#F4F2ED]">{currentSong.title}</span>
+                <span aria-hidden="true" className="text-[#F4F2ED]/30">·</span>
+                <span ref={timeDisplayRef} className="font-mono tabular-nums text-[#F4F2ED]/65">
+                  0:00
+                </span>
+                <span aria-hidden="true" className="hidden text-[#F4F2ED]/30 sm:inline">·</span>
+                <span className="hidden font-mono tabular-nums text-[#F4F2ED]/50 sm:inline">
+                  {scrollSpeed.toFixed(1)}×
+                </span>
+                {activeDucked && (
+                  <>
+                    <span aria-hidden="true" className="text-[#E05A47]/60">·</span>
+                    <span className="font-mono text-[11px] font-medium text-[#E05A47]">ducked</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Restart"
+                data-testid="hud-restart"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  restartGame();
+                }}
+                className="flex h-10 w-10 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={phase === 'ended'}
+                aria-label={phase === 'paused' ? 'Resume' : 'Pause'}
+                aria-pressed={phase === 'paused'}
+                data-testid="hud-pause-toggle"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  togglePauseResume();
+                }}
+                className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                  phase === 'paused'
+                    ? 'bg-[#F4F2ED] text-[#0B0D10] hover:bg-white'
+                    : 'bg-[#14181F]/90 text-[#F4F2ED]/80 hover:bg-[#1E242E] hover:text-[#F4F2ED]'
+                }`}
+              >
+                {phase === 'paused' ? (
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                ) : (
+                  <Pause className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleToggleMute();
+                }}
+                className="flex h-10 w-10 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                {muted ? (
+                  <VolumeX className="h-4 w-4 text-[#E05A47]" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Settings"
+                data-testid="hud-settings"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  openSettings();
+                }}
+                className="flex h-10 w-10 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <Settings className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Spatial Stem-Switcher Chips */}
+          <div
+            role="tablist"
+            aria-label="Switch instrument stem"
+            className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-5 gap-1.5"
+          >
+            {SPATIAL_STEM_ORDER.map((stem, idx) => {
+              const exists = availableStems.includes(stem);
+              if (!exists) {
+                return <div key={stem} className="min-h-[40px]" aria-hidden="true" />;
+              }
+              const isSelected = activeStem === stem;
+              const isStemDucked = duckedMap[stem];
+              return (
+                <button
+                  key={stem}
+                  type="button"
+                  role="tab"
+                  tabIndex={-1}
+                  aria-selected={isSelected}
+                  aria-label={`${STEM_LABELS[stem]}${isStemDucked ? ' (ducked)' : ''}`}
+                  data-stem-chip={stem}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    handleSwitchStem(stem);
+                  }}
+                  className={`flex min-h-[40px] flex-col items-center justify-center rounded-md px-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                    isSelected
+                      ? isStemDucked
+                        ? 'bg-[#2C1A19] text-[#F4F2ED] ring-1 ring-[#E05A47]/80'
+                        : 'bg-[#F4F2ED] text-[#0B0D10]'
+                      : isStemDucked
+                        ? 'bg-[#171920]/90 text-[#E05A47]/80 ring-1 ring-[#E05A47]/35 hover:text-[#E05A47]'
+                        : 'bg-[#14181F]/90 text-[#F4F2ED]/70 hover:bg-[#1E242E] hover:text-[#F4F2ED]'
+                  }`}
+                >
+                  <span
+                    className={`whitespace-nowrap text-[11px] font-semibold leading-tight ${
+                      isStemDucked && !isSelected ? 'line-through' : ''
+                    }`}
+                  >
+                    {STEM_LABELS[stem]}
+                  </span>
+                  <span
+                    className={`hidden font-mono text-[9px] leading-tight sm:block ${
+                      isSelected && !isStemDucked ? 'text-[#0B0D10]/55' : 'text-[#F4F2ED]/35'
+                    }`}
+                  >
+                    {idx + 1}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* START COUNTDOWN OVERLAY — only shown at song start when notes spawn immediately on highway */}
+      {phase === 'playing' && countdownDisplay !== null && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="start-countdown"
+          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center pb-16"
+        >
+          <div className="flex flex-col items-center gap-1 rounded-2xl bg-[#0B0D10]/72 px-7 py-4 ring-1 ring-[#F4F2ED]/12 backdrop-blur-[2px]">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.22em] text-[#E5A93C]">
+              Get ready
+            </span>
+            <span className="font-display text-6xl font-bold leading-none tabular-nums text-[#F4F2ED] sm:text-7xl">
+              {countdownDisplay}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* INLINE PAUSED CUE — keeps top bar & highway interactive so Pause/Resume toggle works directly */}
+      {phase === 'paused' && !settingsOpen && (
+        <div
+          data-testid="paused-banner"
+          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center pb-16"
+        >
+          <button
+            type="button"
+            onClick={resumeGame}
+            className="pointer-events-auto flex items-center gap-3 rounded-2xl bg-[#0B0D10]/85 px-6 py-3.5 text-[#F4F2ED] ring-1 ring-[#F4F2ED]/15 backdrop-blur-[3px] transition-transform duration-150 hover:bg-[#14181F] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F4F2ED] text-[#0B0D10]">
+              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+            </span>
+            <span className="text-left">
+              <span className="block text-sm font-semibold">Paused</span>
+              <span className="block font-mono text-[11px] text-[#F4F2ED]/55">
+                Tap to resume
+              </span>
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* END-OF-SONG SUMMARY OVERLAY — missed hits across each stem present in the track */}
+      {phase === 'ended' && songSummary && !settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Track summary"
+          data-testid="song-summary"
+          className="fixed inset-0 z-20 flex items-center justify-center bg-[#0B0D10]/70 px-5 backdrop-blur-[3px]"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12">
+            <div className="mb-5">
+              <div className="font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-[#E5A93C]">
+                Track complete
+              </div>
+              <h2 className="mt-1 truncate text-xl font-semibold tracking-tight text-[#F4F2ED]">
+                {currentSong.title}
+              </h2>
+            </div>
+
+            <div className="mb-5 flex items-baseline justify-between rounded-xl bg-[#0B0D10]/80 px-4 py-3.5 ring-1 ring-[#F4F2ED]/6">
+              <span className="text-xs font-medium text-[#F4F2ED]/65">Total missed</span>
+              <span
+                data-testid="summary-total-missed"
+                className={`font-display text-3xl font-bold leading-none tabular-nums ${
+                  songSummary.totalMissed === 0 ? 'text-[#38B2AC]' : 'text-[#F4F2ED]'
+                }`}
+              >
+                {songSummary.totalMissed}
+              </span>
+            </div>
+
+            <div className="space-y-2.5" aria-label="Missed hits by stem">
+              {songSummary.stems.map((row) => {
+                const missRatio =
+                  row.total > 0 ? Math.min(1, row.missed / row.total) : 0;
+                const isClean = row.missed === 0;
+                return (
+                  <div
+                    key={row.stem}
+                    data-summary-stem={row.stem}
+                    className="rounded-lg bg-[#0B0D10]/50 px-3.5 py-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-[#F4F2ED]">
+                        {STEM_LABELS[row.stem]}
+                      </span>
+                      <span
+                        className={`font-mono text-xs font-semibold tabular-nums ${
+                          isClean ? 'text-[#38B2AC]' : 'text-[#E05A47]'
+                        }`}
+                      >
+                        {row.missed} missed
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#1E242E]">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-300 ${
+                          isClean ? 'bg-[#38B2AC]/70' : 'bg-[#E05A47]'
+                        }`}
+                        style={{
+                          width: isClean ? '100%' : `${Math.max(6, Math.round(missRatio * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-6 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={goToMenu}
+                className="flex min-h-[46px] items-center justify-center rounded-xl bg-[#1D222B] px-4 py-2.5 text-sm font-semibold text-[#F4F2ED]/85 transition-colors hover:bg-[#252C37] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                Song menu
+              </button>
+              <button
+                type="button"
+                data-testid="summary-replay"
+                onClick={restartGame}
+                className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#F4F2ED] px-4 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform duration-150 hover:bg-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Replay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SETTINGS MODAL — shared across Song Menu and Gameplay */}
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 px-5"
+          onClick={closeSettings}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-5 flex items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold tracking-tight text-[#F4F2ED]">Settings</h2>
+              <button
+                type="button"
+                aria-label="Close settings"
+                onClick={closeSettings}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#1D222B] text-[#F4F2ED]/75 hover:bg-[#252C37] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-5">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <label htmlFor="scroll-speed-input" className="font-medium text-[#F4F2ED]/85">
+                    Scroll speed
+                  </label>
+                  <span className="font-mono tabular-nums text-[#E5A93C]">
+                    {scrollSpeed.toFixed(1)}×
+                  </span>
+                </div>
+                <input
+                  id="scroll-speed-input"
+                  type="range"
+                  min="0.6"
+                  max="2.2"
+                  step="0.1"
+                  value={scrollSpeed}
+                  onChange={(e) => handleChangeScrollSpeed(parseFloat(e.target.value))}
+                  className="console-slider"
+                />
+              </div>
+
+              <div>
+                <div className="mb-2 text-xs font-medium text-[#F4F2ED]/85">Lanes</div>
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0C0F14] p-1">
+                  {([4, 5] as const).map((count) => {
+                    const selected = laneCount === count;
+                    return (
+                      <button
+                        key={count}
+                        type="button"
+                        onClick={() => handleChangeLaneCount(count)}
+                        className={`min-h-[40px] rounded-md text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                          selected
+                            ? 'bg-[#232934] text-[#F4F2ED]'
+                            : 'text-[#F4F2ED]/55 hover:text-[#F4F2ED]'
+                        }`}
+                      >
+                        {count} lanes
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={closeSettings}
+                className="flex min-h-[44px] w-full items-center justify-center rounded-lg bg-[#F4F2ED] px-4 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+              >
+                Done
+              </button>
+              {phase !== 'title' && (
+                <button
+                  type="button"
+                  onClick={goToMenu}
+                  className="flex min-h-[42px] w-full items-center justify-center rounded-lg bg-[#1D222B] px-3 py-2 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                >
+                  Song menu
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBackendFiles && (
+        <BackendFilesModal onClose={() => setShowBackendFiles(false)} />
+      )}
+    </div>
+  );
+}

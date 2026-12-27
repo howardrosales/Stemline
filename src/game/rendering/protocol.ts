@@ -1,0 +1,60 @@
+import { GamePhase, LaneCount, StemId } from '../types';
+
+export const NOTE_PENDING = 0;
+export const NOTE_HOLDING = 1;
+export const NOTE_HIT = 2;
+export const NOTE_MISSED = 3;
+
+export function statusStringToCode(status: string | undefined): number {
+  if (status === 'holding') return NOTE_HOLDING;
+  if (status === 'hit') return NOTE_HIT;
+  if (status === 'missed') return NOTE_MISSED;
+  return NOTE_PENDING;
+}
+
+export interface SerializableSongPayload {
+  id: string;
+  duration: number;
+  nativeLaneCount: LaneCount;
+  beats: number[];
+  downbeats: number[];
+  stems: Record<
+    StemId,
+    Array<{
+      id: string;
+      spotTime: number;
+      lane: number;
+      type: 'tap' | 'hold';
+      length: number;
+      chordId?: string;
+    }>
+  >;
+}
+
+export interface RenderFrameSnapshot {
+  phase: GamePhase;
+  activeStem: StemId;
+  laneCount: LaneCount;
+  scrollSpeed: number;
+  songTime: number;
+  ducked: boolean;
+  pressedMask: number; // bit i = lane i pressed
+  /** Compact delta pairs [noteIdx, statusCode, ...] for activeStem only (empty on steady frames). */
+  statusDeltas?: number[];
+  /** Optional full status snapshot sent on stem switch / reset / restart. */
+  fullStatus?: Uint8Array;
+}
+
+export type WorkerInMessage =
+  | {
+      type: 'init';
+      canvas: OffscreenCanvas;
+      width: number;
+      height: number;
+      dpr: number;
+    }
+  | { type: 'resize'; width: number; height: number; dpr: number }
+  | { type: 'setSong'; song: SerializableSongPayload }
+  | { type: 'frame'; snapshot: RenderFrameSnapshot }
+  | { type: 'burst'; lane: number; laneCount: number; isChord: boolean }
+  | { type: 'dispose' };
