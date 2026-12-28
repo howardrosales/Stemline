@@ -1,0 +1,498 @@
+/**
+ * One venue per stem. Purely decorative and always painted BEHIND the chart:
+ * beat lines, receptors and notes are drawn on top, so no venue changes how
+ * readable a note is. Note colours never change between venues.
+ *
+ *   drums  The Foundry       embers and beat shockwaves
+ *   bass   The Abyss         slow swells and rising bubbles
+ *   guitar Sunset Strip      striped sun, ridge line and drifting sparks
+ *   piano  Moonlit Hall      moon, colonnade and falling snow
+ *   other  Aurora Field      swaying curtains and twinkling stars
+ */
+import { StemId } from '../types';
+import { HighwayGeometry } from './geometry';
+import { StageEffects, VenueStage, paintStageScenery, stageLook } from './venueStages';
+
+type Surface = HTMLCanvasElement | OffscreenCanvas;
+type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+type Rgb = readonly [number, number, number];
+
+export interface StemTheme {
+  venue: string;
+  /** UI accent used by the HUD and results screen. */
+  accent: string;
+  sky: readonly [string, string, string];
+  glow: Rgb;
+  spark: Rgb;
+  fog: Rgb;
+  line: Rgb;
+  rail: Rgb;
+  deck: readonly [string, string, string];
+}
+
+export const STEM_THEMES: Record<StemId, StemTheme> = {
+  drums: {
+    venue: 'The Foundry',
+    accent: '#FF6B45',
+    sky: ['#0E0505', '#2A0C08', '#0A0606'],
+    glow: [255, 82, 36],
+    spark: [255, 160, 70],
+    fog: [190, 52, 30],
+    line: [255, 196, 170],
+    rail: [255, 107, 69],
+    deck: ['#1D100E', '#1A1212', '#110C0D'],
+  },
+  bass: {
+    venue: 'The Abyss',
+    accent: '#8B7CFF',
+    sky: ['#04031A', '#140E45', '#05040F'],
+    glow: [105, 84, 255],
+    spark: [150, 190, 255],
+    fog: [72, 56, 190],
+    line: [190, 186, 255],
+    rail: [139, 124, 255],
+    deck: ['#100F27', '#121128', '#0B0A19'],
+  },
+  guitar: {
+    venue: 'Sunset Strip',
+    accent: '#FFB03A',
+    sky: ['#170824', '#6A1F3E', '#140A0E'],
+    glow: [255, 138, 48],
+    spark: [255, 214, 120],
+    fog: [214, 112, 62],
+    line: [255, 224, 180],
+    rail: [255, 176, 58],
+    deck: ['#21131A', '#1B1417', '#120E11'],
+  },
+  piano: {
+    venue: 'Moonlit Hall',
+    accent: '#A9CBE8',
+    sky: ['#0A111C', '#24384F', '#090D13'],
+    glow: [170, 208, 240],
+    spark: [232, 242, 255],
+    fog: [150, 176, 204],
+    line: [220, 234, 250],
+    rail: [169, 203, 232],
+    deck: ['#141B25', '#151B24', '#0E1218'],
+  },
+  other: {
+    venue: 'Aurora Field',
+    accent: '#4FE3B0',
+    sky: ['#020B10', '#06292B', '#04090B'],
+    glow: [58, 226, 170],
+    spark: [200, 255, 236],
+    fog: [34, 150, 128],
+    line: [184, 250, 226],
+    rail: [79, 227, 176],
+    deck: ['#0C1C1C', '#0F1B1D', '#0A1113'],
+  },
+};
+
+export function rgba(c: Rgb, a: number): string {
+  return `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+}
+
+/** Deterministic noise so scenery is identical every time it is rebuilt. */
+function seeded(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** Static scenery, painted once into the cached backdrop layer. */
+export function paintVenue(
+  ctx: Ctx,
+  g: HighwayGeometry,
+  stem: StemId,
+  stage: VenueStage = 0
+): void {
+  // A streak stage relights the sky and horizon; everything else stays the venue's own.
+  const th: StemTheme = { ...STEM_THEMES[stem], ...stageLook(stem, stage) };
+  const { w, h, centerX } = g;
+  const horizon = g.topY + g.depthSpan * 0.06;
+  const rand = seeded(stem.length * 7919 + stem.charCodeAt(0));
+
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, th.sky[0]);
+  sky.addColorStop(Math.min(0.9, Math.max(0.05, horizon / h)), th.sky[1]);
+  sky.addColorStop(Math.min(1, horizon / h + 0.45), th.sky[2]);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  const R = Math.max(w, h) * 0.5;
+  const glow = ctx.createRadialGradient(centerX, horizon, 4, centerX, horizon, R);
+  glow.addColorStop(0, rgba(th.glow, 0.34));
+  glow.addColorStop(0.35, rgba(th.glow, 0.1));
+  glow.addColorStop(1, rgba(th.glow, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+
+  /** Half-width of the highway at a screen row, to keep scenery beside it. */
+  const edge = (y: number) =>
+    g.topHalfW + Math.max(0, (y - g.topY) / g.depthSpan) * g.halfWDiff;
+  const unit = Math.max(0.5, Math.min(1.4, Math.min(w, h) / 720));
+
+  if (stem === 'drums') {
+    // Overhead truss and two speaker stacks.
+    const trussY = Math.max(8, horizon - 92 * unit);
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 3 * unit;
+    ctx.beginPath();
+    ctx.moveTo(0, trussY);
+    ctx.lineTo(w, trussY);
+    ctx.moveTo(0, trussY + 18 * unit);
+    ctx.lineTo(w, trussY + 18 * unit);
+    for (let x = 0; x < w; x += 26 * unit) {
+      ctx.moveTo(x, trussY);
+      ctx.lineTo(x + 13 * unit, trussY + 18 * unit);
+      ctx.lineTo(x + 26 * unit, trussY);
+    }
+    ctx.stroke();
+    const cab = Math.min(92 * unit, w * 0.17);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const y = horizon - cab * 0.4 + i * cab;
+        const inner = centerX + side * (edge(y + cab) + 14 * unit);
+        const x = side < 0 ? Math.min(inner - cab, w * 0.03) : Math.max(inner, w * 0.97 - cab);
+        ctx.fillStyle = 'rgba(6,3,3,0.82)';
+        ctx.fillRect(x, y, cab, cab - 4);
+        ctx.strokeStyle = rgba(th.glow, 0.28);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, cab, cab - 4);
+        ctx.beginPath();
+        ctx.arc(x + cab / 2, y + cab / 2 - 2, cab * 0.3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x + cab / 2, y + cab / 2 - 2, cab * 0.1, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  } else if (stem === 'bass') {
+    // Sub-woofer arcs radiating from the horizon.
+    for (let i = 1; i <= 7; i++) {
+      ctx.beginPath();
+      ctx.arc(centerX, horizon, i * i * 11 * unit + 30 * unit, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(th.glow, 0.2 - i * 0.022);
+      ctx.lineWidth = (3 + i * 2.5) * unit;
+      ctx.stroke();
+    }
+  } else if (stem === 'guitar') {
+    // Striped setting sun behind two mountain ridges. It climbs for Golden Hour
+    // and sinks into a neon glow once the city lights come on.
+    const r = Math.min(110 * unit, w * 0.24) * (stage === 1 ? 1.15 : 1);
+    const cy = horizon - r * (stage === 1 ? 0.7 : stage >= 2 ? 0.2 : 0.35);
+    const sun = ctx.createLinearGradient(0, cy - r, 0, cy + r);
+    sun.addColorStop(0, stage >= 2 ? '#FF7AD9' : '#FFD66B');
+    sun.addColorStop(0.55, stage >= 2 ? '#C93BC4' : '#FF7A3C');
+    sun.addColorStop(1, stage >= 2 ? '#5B2AA8' : '#C92F5C');
+    ctx.fillStyle = sun;
+    ctx.beginPath();
+    ctx.arc(centerX, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = th.sky[1];
+    for (let i = 0; i < 6; i++) ctx.fillRect(centerX - r, cy + i * r * 0.17, r * 2, 1.5 + i * 1.3);
+    for (const [lift, color] of [
+      [70, 'rgba(56,16,42,0.92)'],
+      [30, '#160A10'],
+    ] as const) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x = 0; x <= w + 60; x += 48 * unit) {
+        const away = Math.min(1, Math.abs(x - centerX) / (w * 0.5));
+        ctx.lineTo(x, horizon + 22 * unit - (rand() * 0.6 + 0.4) * lift * unit * away);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (stem === 'piano') {
+    // Moon, stars and a colonnade of arches.
+    const r = Math.min(46 * unit, w * 0.1);
+    const mx = w * 0.78;
+    const my = Math.max(r + 68, horizon - 120 * unit);
+    const moon = stage === 3 ? '#FFE3B0' : '#E4EEF8';
+    const halo = ctx.createRadialGradient(mx, my, r * 0.8, mx, my, r * 4);
+    halo.addColorStop(0, 'rgba(200,224,250,0.32)');
+    halo.addColorStop(1, 'rgba(200,224,250,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(mx - r * 4, my - r * 4, r * 8, r * 8);
+    ctx.fillStyle = moon;
+    ctx.beginPath();
+    ctx.arc(mx, my, r, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 70; i++) {
+      ctx.fillStyle = `rgba(230,240,255,${(0.15 + rand() * 0.4).toFixed(2)})`;
+      ctx.fillRect(rand() * w, rand() * horizon, 1.4, 1.4);
+    }
+    const colW = 14 * unit;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        const top = horizon - (30 + i * 26) * unit;
+        const x = centerX + side * (edge(horizon + i * 90 * unit) + (24 + i * 30) * unit);
+        ctx.fillStyle = `rgba(5,9,15,${0.55 + i * 0.1})`;
+        ctx.fillRect(x - colW / 2, top, colW, h - top);
+        ctx.fillRect(x - colW, top - 6 * unit, colW * 2, 8 * unit);
+        ctx.beginPath();
+        ctx.arc(x + side * 24 * unit, top, 24 * unit, Math.PI, 0);
+        ctx.strokeStyle = 'rgba(5,9,15,0.7)';
+        ctx.lineWidth = 6 * unit;
+        ctx.stroke();
+      }
+    }
+  } else {
+    // Dense star field over a low pine line.
+    for (let i = 0; i < 160; i++) {
+      ctx.fillStyle = `rgba(210,255,240,${(0.12 + rand() * 0.45).toFixed(2)})`;
+      const s = rand() < 0.08 ? 2 : 1;
+      ctx.fillRect(rand() * w, rand() * h * 0.65, s, s);
+    }
+    ctx.fillStyle = '#031012';
+    for (let x = 0; x < w; x += 17 * unit) {
+      if (Math.abs(x - centerX) < edge(horizon) + 20) continue;
+      const th2 = (18 + rand() * 46) * unit;
+      ctx.beginPath();
+      ctx.moveTo(x - 11 * unit, horizon + 24 * unit);
+      ctx.lineTo(x, horizon + 24 * unit - th2);
+      ctx.lineTo(x + 11 * unit, horizon + 24 * unit);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  paintStageScenery(ctx, g, stem, stage);
+}
+
+interface Mote {
+  x: number;
+  y: number;
+  speed: number;
+  size: number;
+  phase: number;
+}
+
+const MOTES = 60;
+
+export interface VenueFrame {
+  /** Streak stage 0..3. */
+  stage: VenueStage;
+  /** 0..1: how alive the room is (streak + locked stems). */
+  energy: number;
+  /** 1 on the beat, decaying toward 0. */
+  pulse: number;
+}
+
+export class Atmosphere {
+  private motes: Mote[] = [];
+  private clock = 0;
+  private flareLife = 0;
+  private fogSprites = new Map<StemId, Surface>();
+  private dotSprites = new Map<StemId, Surface>();
+  private curtain: Surface | null = null;
+  private stageEffects: StageEffects;
+
+  constructor(private createSurface: (w: number, h: number) => Surface) {
+    this.stageEffects = new StageEffects(createSurface);
+    const rand = seeded(4242);
+    for (let i = 0; i < MOTES; i++) {
+      this.motes.push({
+        x: rand(),
+        y: rand(),
+        speed: 0.4 + rand() * 0.9,
+        size: 0.5 + rand(),
+        phase: rand() * Math.PI * 2,
+      });
+    }
+  }
+
+  /** A burst of light across the venue (stem locked / full band). */
+  flare(): void {
+    this.flareLife = 1;
+  }
+
+  get busy(): boolean {
+    return this.flareLife > 0;
+  }
+
+  update(dt: number, moving: boolean): void {
+    if (moving) this.clock += dt;
+    this.flareLife = Math.max(0, this.flareLife - dt * 1.6);
+  }
+
+  private softSprite(cache: Map<StemId, Surface>, stem: StemId, color: Rgb, size: number): Surface {
+    let s = cache.get(stem);
+    if (s) return s;
+    s = this.createSurface(size, size);
+    const c = s.getContext('2d') as Ctx | null;
+    if (c) {
+      const half = size / 2;
+      const grad = c.createRadialGradient(half, half, 0, half, half, half);
+      grad.addColorStop(0, rgba(color, 1));
+      grad.addColorStop(0.45, rgba(color, 0.42));
+      grad.addColorStop(1, rgba(color, 0));
+      c.fillStyle = grad;
+      c.fillRect(0, 0, size, size);
+    }
+    cache.set(stem, s);
+    return s;
+  }
+
+  private curtainSprite(): Surface {
+    if (this.curtain) return this.curtain;
+    const s = this.createSurface(64, 256);
+    const c = s.getContext('2d') as Ctx | null;
+    if (c) {
+      for (let x = 0; x < 64; x++) {
+        const edge = Math.sin((x / 63) * Math.PI) ** 2;
+        const grad = c.createLinearGradient(0, 0, 0, 256);
+        grad.addColorStop(0, 'rgba(120,90,255,0)');
+        grad.addColorStop(0.3, rgba([120, 120, 255], 0.3 * edge));
+        grad.addColorStop(0.72, rgba([58, 226, 170], 0.85 * edge));
+        grad.addColorStop(1, 'rgba(58,226,170,0)');
+        c.fillStyle = grad;
+        c.fillRect(x, 0, 1, 256);
+      }
+    }
+    this.curtain = s;
+    return s;
+  }
+
+  draw(ctx: Ctx, g: HighwayGeometry, stem: StemId, frame: VenueFrame): void {
+    const th = STEM_THEMES[stem];
+    const t = this.clock;
+    const { w, h, centerX } = g;
+    const horizon = g.topY + g.depthSpan * 0.06;
+    const unit = Math.max(0.55, Math.min(1.4, Math.min(w, h) / 720));
+    const { energy, pulse } = frame;
+    const count = Math.round(MOTES * (0.45 + 0.55 * energy));
+    const dot = this.softSprite(this.dotSprites, stem, th.spark, 32);
+    const prevAlpha = ctx.globalAlpha;
+
+    // Horizon bloom breathes with the beat and grows with the run.
+    const fog = this.softSprite(this.fogSprites, stem, th.fog, 128);
+    const bloomW = Math.min(w * 1.2, g.judgeHalfW * (2.1 + energy + pulse * 0.25));
+    ctx.globalAlpha = 0.16 + 0.2 * energy + 0.14 * pulse;
+    ctx.drawImage(fog, centerX - bloomW / 2, horizon - bloomW * 0.2, bloomW, bloomW * 0.4);
+
+    if (stem === 'drums') {
+      // Shockwave rings thrown out on every beat.
+      if (pulse > 0.03) {
+        const p = 1 - pulse;
+        ctx.globalAlpha = pulse * (0.28 + 0.3 * energy);
+        ctx.strokeStyle = th.accent;
+        ctx.lineWidth = 2 + pulse * 4;
+        ctx.beginPath();
+        ctx.ellipse(centerX, horizon, 30 + p * w * 0.55, 10 + p * h * 0.2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (let i = 0; i < count; i++) {
+        const m = this.motes[i];
+        const rise = (m.y + t * 0.09 * m.speed) % 1;
+        const x = m.x * w + Math.sin(t * 1.7 + m.phase) * 14;
+        const size = (3 + m.size * 5) * unit;
+        ctx.globalAlpha = (1 - rise) * (0.55 + 0.4 * pulse);
+        ctx.drawImage(dot, x, h - rise * h, size, size);
+      }
+    } else if (stem === 'bass') {
+      // Three slow swells rolling across the deep.
+      ctx.strokeStyle = th.accent;
+      for (let band = 0; band < 3; band++) {
+        const base = horizon - (34 - band * 30) * unit;
+        const amp = (7 + 7 * pulse + 6 * energy) * unit * (1 + band * 0.4);
+        ctx.globalAlpha = 0.34 - band * 0.07;
+        ctx.lineWidth = (2 + band) * unit;
+        ctx.beginPath();
+        for (let x = 0; x <= w + 24; x += 24) {
+          const y = base + Math.sin(x * 0.011 * (1 + band * 0.3) + t * (1.1 - band * 0.25) + band * 2) * amp;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < count * 0.6; i++) {
+        const m = this.motes[i];
+        const rise = (m.y + t * 0.035 * m.speed) % 1;
+        const x = m.x * w + Math.sin(t * 0.8 + m.phase) * 22;
+        ctx.globalAlpha = 0.32 * (1 - rise);
+        ctx.beginPath();
+        ctx.arc(x, h - rise * h, (2 + m.size * 4) * unit, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (stem === 'guitar') {
+      // Amp sparks streaking sideways on the desert wind.
+      ctx.strokeStyle = rgba(th.spark, 1);
+      ctx.lineWidth = 1.4 * unit;
+      for (let i = 0; i < count; i++) {
+        const m = this.motes[i];
+        const run = (m.x + t * 0.11 * m.speed) % 1;
+        const x = run * (w + 80) - 40;
+        const y = ((m.y - run * 0.16 + 1) % 1) * h;
+        const len = (8 + m.size * 16) * unit * (1 + pulse * 0.8);
+        ctx.globalAlpha = 0.18 + 0.42 * Math.sin(run * Math.PI) * m.size * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - len, y + len * 0.2);
+        ctx.stroke();
+      }
+    } else if (stem === 'piano') {
+      // Snow drifting down through moonlight.
+      for (let i = 0; i < count; i++) {
+        const m = this.motes[i];
+        const fall = (m.y + t * 0.032 * m.speed) % 1;
+        const x = m.x * w + Math.sin(t * 0.6 * m.speed + m.phase) * 26;
+        const size = (3 + m.size * 5) * unit;
+        ctx.globalAlpha = 0.28 + 0.42 * (m.size - 0.5) + 0.12 * pulse;
+        ctx.drawImage(dot, x, fall * h, size, size);
+      }
+    } else {
+      // Aurora curtains swaying above the treeline.
+      const sprite = this.curtainSprite();
+      for (let i = 0; i < 7; i++) {
+        const m = this.motes[i];
+        const x = ((i + 0.5) / 7) * w + Math.sin(t * 0.22 * m.speed + m.phase) * w * 0.09;
+        const cw = w * (0.13 + 0.1 * m.size);
+        const ch = Math.max(90, horizon * 0.7 + h * 0.18) * (0.75 + 0.4 * Math.sin(t * 0.4 + m.phase) ** 2);
+        ctx.globalAlpha = 0.2 + 0.24 * energy + 0.12 * pulse;
+        ctx.drawImage(sprite, x - cw / 2, horizon + 30 * unit - ch, cw, ch);
+      }
+      for (let i = 7; i < count; i++) {
+        const m = this.motes[i];
+        const size = (3 + m.size * 4) * unit;
+        ctx.globalAlpha = Math.max(0, Math.sin(t * 1.6 * m.speed + m.phase)) * 0.75;
+        ctx.drawImage(dot, m.x * w, m.y * h * 0.7, size, size);
+      }
+    }
+
+    // Fog banks: each venue's weather has its own weight and speed.
+    const weather = {
+      drums: { banks: 3, height: 0.13, speed: 0.05, drop: 0.02, alpha: 0.3 },
+      bass: { banks: 5, height: 0.24, speed: 0.022, drop: 0.09, alpha: 0.34 },
+      guitar: { banks: 4, height: 0.07, speed: 0.075, drop: 0.04, alpha: 0.32 },
+      piano: { banks: 4, height: 0.1, speed: 0.016, drop: 0.12, alpha: 0.24 },
+      other: { banks: 3, height: 0.17, speed: 0.03, drop: 0.06, alpha: 0.26 },
+    }[stem];
+    for (let i = 0; i < weather.banks; i++) {
+      const m = this.motes[MOTES - 1 - i];
+      const run = (m.x + t * weather.speed * m.speed) % 1;
+      const fw = w * (0.55 + 0.35 * m.size);
+      const fh = h * weather.height * (0.7 + 0.5 * m.size);
+      const y = horizon + (m.y - 0.3) * h * weather.drop - fh * 0.45;
+      ctx.globalAlpha = weather.alpha * Math.sin(run * Math.PI);
+      ctx.drawImage(fog, run * (w + fw) - fw, y, fw, fh);
+    }
+
+    this.stageEffects.draw(ctx, g, stem, frame.stage, t, pulse);
+
+    if (this.flareLife > 0) {
+      const p = 1 - this.flareLife;
+      ctx.globalAlpha = this.flareLife * 0.8;
+      const size = w * (0.3 + p * 1.6);
+      ctx.drawImage(fog, centerX - size / 2, horizon - size * 0.3, size, size * 0.6);
+    }
+
+    ctx.globalAlpha = prevAlpha;
+  }
+}
