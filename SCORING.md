@@ -29,23 +29,32 @@ Chords pay up to 2x. Sustains pay 60 per second when carried to the end.
 - Timing offset (Settings) shifts judging only, never the chart or visuals.
 - Venues are drawn behind beat lines, receptors and notes. Note colours never change.
 
-## Living highway (visual only)
-There are no streak stages. Three layers combine, and none of them touches scoring.
+## The road (visual only)
+The road is built by how the run is going. Nothing here touches scoring.
 
-| Layer | From | Decides |
+**Momentum** (`roadProgress.ts`): each hit banks 0.5 to 1 point by timing, up to
+1.5x more on a long streak, plus a little for chords; a finished hold adds 1.5.
+A miss or dropped hold removes about 12% plus a slice of the top goal; an
+overstrum removes 1.5. Leaving a sustain by switching stems costs nothing.
+The goal scales with the chart (60 to 420 points).
+
+| Level | Share of goal (minimum) | What appears |
 |---|---|---|
-| Genome (`highwayDna.ts`) | Song id, tempo, chords, sustains, off-beats, lane use | Which genes exist, their shape, second colour and rail style |
-| History | Feats, mastery, 3+ plays, best streak 50+ on this song | How many genes are awake (3 to 8); each feat also bends one |
-| Run (`vitals.ts`) | Streak, timing quality and lean, sustains, chords, locks, misses, hits so far | How strongly each gene shows right now |
+| 0 Open road | start | Rails only |
+| 1 Kerbs | 6% (6) | Rumble strips |
+| 2 Guard rails | 20% (16) | Barriers; each locked stem adds its colour stripe |
+| 3 Roadside | 45% (30) | Venue landmarks on every beat |
+| 4 Overdrive | 75% (48) | Blazing lamps, arms, sky change, speed streaks |
 
-Genes: braid, beads, rungs, veil, echo, shard, motes, seam. Each listens to one
-signal and is bent by a second. Hits send a wave up the edges, locked stems lend
-their colour, misses fray the lines for a few seconds, and choruses swell them.
-Everything stays outside the lanes and under beat lines and notes. "Highway
-animation: Off" in Settings stops the motion.
+A level is lost only after momentum falls 20% under its threshold.
 
-To add a gene: add its name to `GENE_KINDS`, give it an affinity in
-`buildHighwayDna`, and add a `case` in `EdgeAura.drawGene`.
+**Impacts:** a new level, streaks of 25, 50, 100 and up, and Full Band rumble the
+scenery and play a set piece from a shuffled deck (overpass, skyburst, light run).
+Locks and re-won levels only rumble. Notes and the judgment line never move.
+"Highway animation: Off" removes rumbles, set pieces and build animation.
+
+**Variation:** the song and stem choose the landmark variant and the set piece
+order (which moves on with each play). Mastered stems get gold reflectors.
 
 ## Song card (menu)
 The trophy button on each song shows bests, stem mastery, feats, goals and the last
@@ -66,7 +75,7 @@ Earned feats and a summary of the last run are kept too (from this version on).
 
 ## Files
 `game/scoring/` (scorer, report) · `audio/runRecords.ts` ·
-`game/rendering/atmosphere.ts` (venues) · `components/RunHud.tsx`,
+`game/rendering/atmosphere.ts` (venues), `road*.ts` (the road) · `components/RunHud.tsx`,
 `ResultsScreen.tsx`, `SongRecordLine.tsx`, `SongStatsModal.tsx` ·
 `game/scoring/achievements.ts` · `audio/scrollPrefs.ts`
 

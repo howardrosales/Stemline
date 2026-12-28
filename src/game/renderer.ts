@@ -16,8 +16,8 @@ import {
   buildSongRenderIndex,
   serializeSongForWorker,
 } from './rendering/sceneBuilder';
-import type { SongDna } from './rendering/highwayDna';
-import { IDLE_VITALS, Vitals } from './rendering/vitals';
+import { IDLE_ROAD, RoadImpact, RoadSignals } from './rendering/roadProgress';
+import type { RoadSong } from './rendering/roadStyle';
 
 function canUseOffscreenWorker(): boolean {
   if (typeof window === 'undefined') return false;
@@ -65,9 +65,9 @@ export class HighwayRenderer {
     other: new Uint8Array(0),
   };
   private lastFrameSignature = '';
-  private vitals: Vitals = IDLE_VITALS;
-  private vitalsKey = '';
-  private dnaSource: ((song: EngineState['song']) => SongDna) | null = null;
+  private road: RoadSignals = IDLE_ROAD;
+  private roadKey = '';
+  private roadSongSource: ((song: EngineState['song']) => RoadSong) | null = null;
   private motion = true;
   private needsWakeDraw = true;
   private mode: 'worker' | 'main';
@@ -218,31 +218,42 @@ export class HighwayRenderer {
     }
   }
 
-  /** Signals of the current run that shape the highway edges. */
-  setVitals(vitals: Vitals): void {
-    // VitalsTracker hands back the same object until something visibly changes.
-    if (this.vitals === vitals) return;
-    this.vitals = vitals;
-    this.vitalsKey = Object.values(vitals).join(',');
+  /** How far the current run has built the road. */
+  setRoad(road: RoadSignals): void {
+    // RoadProgress hands back the same object until something visibly changes.
+    if (this.road === road) return;
+    this.road = road;
+    this.roadKey = Object.values(road).join(',');
     this.needsWakeDraw = true;
     this.lastFrameSignature = '';
   }
 
-  /** How to grow a song's highway; asked again whenever the song or its history changes. */
-  setDnaSource(source: (song: EngineState['song']) => SongDna): void {
-    this.dnaSource = source;
-    this.refreshDna();
+  /** A milestone: rumble the road and, for the big ones, play a set piece. */
+  roadImpact(impact: RoadImpact): void {
+    if (!this.motion) return;
+    this.needsWakeDraw = true;
+    if (this.worker) {
+      this.worker.postMessage({ type: 'impact', impact } satisfies WorkerInMessage);
+    } else {
+      this.painter?.roadImpact(impact);
+    }
   }
 
-  refreshDna(): void {
-    if (!this.dnaSource || !this.lastSong) return;
-    const dna = this.dnaSource(this.lastSong);
+  /** How to build a song's road; asked again whenever the song or its history changes. */
+  setRoadSongSource(source: (song: EngineState['song']) => RoadSong): void {
+    this.roadSongSource = source;
+    this.refreshRoadSong();
+  }
+
+  refreshRoadSong(): void {
+    if (!this.roadSongSource || !this.lastSong) return;
+    const song = this.roadSongSource(this.lastSong);
     this.needsWakeDraw = true;
     this.lastFrameSignature = '';
     if (this.worker) {
-      this.worker.postMessage({ type: 'dna', dna } satisfies WorkerInMessage);
+      this.worker.postMessage({ type: 'roadSong', song } satisfies WorkerInMessage);
     } else {
-      this.painter?.setDna(dna);
+      this.painter?.setRoadSong(song);
     }
   }
 
@@ -286,7 +297,7 @@ export class HighwayRenderer {
     } else {
       this.painter?.setSongIndex(index);
     }
-    this.refreshDna();
+    this.refreshRoadSong();
   }
 
   private buildSnapshot(state: EngineState, clockRate = 0): RenderFrameSnapshot {
@@ -307,7 +318,7 @@ export class HighwayRenderer {
       ducked: runtime.ducked,
       pressedMask,
       clockRate,
-      vitals: this.vitals,
+      road: this.road,
       motion: this.motion,
     };
 
@@ -373,7 +384,7 @@ export class HighwayRenderer {
     if (this.worker) {
       // Deduplicate identical paused/ended messages so the main thread stays idle while the worker animates/sleeps.
       const hasStatusChange = Boolean(snapshot.fullStatus || (snapshot.statusDeltas && snapshot.statusDeltas.length > 0));
-      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.vitalsKey}`;
+      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.roadKey}`;
       if (isStaticPhase && !this.needsWakeDraw && !hasStatusChange && sig === this.lastFrameSignature) {
         return;
       }
@@ -385,7 +396,7 @@ export class HighwayRenderer {
     }
 
     if (!this.painter) return;
-    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.vitalsKey}`;
+    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.roadKey}`;
     if (
       isStaticPhase &&
       !this.needsWakeDraw &&

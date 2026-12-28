@@ -1,6 +1,6 @@
 import { GamePhase, LaneCount, StemId } from '../types';
-import type { SongDna } from './highwayDna';
-import type { Vitals } from './vitals';
+import type { RoadImpact, RoadSignals } from './roadProgress';
+import type { RoadSong } from './roadStyle';
 
 export const NOTE_PENDING = 0;
 export const NOTE_HOLDING = 1;
@@ -41,8 +41,8 @@ export interface RenderFrameSnapshot {
   songTime: number;
   ducked: boolean;
   pressedMask: number; // bit i = lane i pressed
-  /** Live signals of the current run; they shape the highway edges. */
-  vitals?: Vitals;
+  /** How far the current run has built the road. */
+  road?: RoadSignals;
   /** false = hold the venue still. */
   motion?: boolean;
   /** 1 when songTime is actively advancing, 0 when frozen (pause, countdown hold, ended, title). */
@@ -67,5 +67,6 @@ export type WorkerInMessage =
   | { type: 'burst'; lane: number; laneCount: number; isChord: boolean }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }
   | { type: 'flare' }
-  | { type: 'dna'; dna: SongDna | null }
+  | { type: 'roadSong'; song: RoadSong | null }
+  | { type: 'impact'; impact: RoadImpact }
   | { type: 'dispose' };

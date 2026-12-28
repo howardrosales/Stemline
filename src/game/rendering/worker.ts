@@ -123,8 +123,12 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
       ensureLoop();
       break;
     }
-    case 'dna':
-      painter?.setDna(msg.dna);
+    case 'roadSong':
+      painter?.setRoadSong(msg.song);
+      ensureLoop();
+      break;
+    case 'impact':
+      painter?.roadImpact(msg.impact);
       ensureLoop();
       break;
     case 'flare': {

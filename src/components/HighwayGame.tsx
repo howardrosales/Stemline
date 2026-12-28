@@ -26,8 +26,13 @@ import {
 } from '../audio/trackLibraryStorage';
 import { commitRun, deleteRecord, loadRecords, recordFor, RecordsMap } from '../audio/runRecords';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
-import { buildSongDna } from '../game/rendering/highwayDna';
-import { IDLE_VITALS, VitalsTracker } from '../game/rendering/vitals';
+import {
+  IDLE_ROAD,
+  ROAD_LEVEL_NAMES,
+  RoadProgress,
+  roadGoal,
+} from '../game/rendering/roadProgress';
+import { buildRoadSong } from '../game/rendering/roadStyle';
 import { buildReport } from '../game/scoring/report';
 import { RunScorer, ScoreCallout } from '../game/scoring/scorer';
 import { BackendFilesModal } from './BackendFilesModal';
@@ -111,7 +116,7 @@ export function HighwayGame() {
   // Seconds left on a 3-2-1 (start or resume). While above 0 the chart and audio are
   // held and only the venue animates.
   const countdownRef = useRef<number>(0);
-  const vitalsRef = useRef(new VitalsTracker());
+  const roadRef = useRef(new RoadProgress());
 
   // Discrete React UI snapshot (never updated inside 60Hz loop)
   const [phase, setPhase] = useState<GamePhase>('title');
@@ -232,7 +237,19 @@ export function HighwayGame() {
     const scorer = scorerRef.current;
     const time = Math.max(0, stateRef.current.songTime);
     if (scorer) hudRef.current?.update(scorer, time, bestPaceRef.current);
-    rendererRef.current?.setVitals(scorer ? vitalsRef.current.read(scorer, time) : IDLE_VITALS);
+    rendererRef.current?.setRoad(scorer ? roadRef.current.read(scorer, time) : IDLE_ROAD);
+    const impacts = scorer ? roadRef.current.takeImpacts() : [];
+    // The Full Band callout outranks a road level reached by the same hit.
+    const fullBand = impacts.some((i) => i.kind === 'fullband');
+    for (const impact of impacts) {
+      rendererRef.current?.roadImpact(impact);
+      if (impact.kind === 'level' && !fullBand) {
+        hudRef.current?.callout(
+          `${ROAD_LEVEL_NAMES[impact.level]} · road ${impact.level}/4`,
+          STEM_THEMES[stateRef.current.activeStem].accent
+        );
+      }
+    }
     for (const stem of SPATIAL_STEM_ORDER) {
       paintStemMeter(meterRefs.current[stem], scorer, stem, time);
     }
@@ -244,8 +261,8 @@ export function HighwayGame() {
     const { song, activeStem: stem } = stateRef.current;
     scorerRef.current = new RunScorer(song, stem);
     bestPaceRef.current = recordFor(loadRecords(), song)?.pace ?? null;
-    vitalsRef.current.reset();
-    rendererRef.current?.refreshDna();
+    roadRef.current.reset(roadGoal(song));
+    rendererRef.current?.refreshRoadSong();
     refreshRunUi();
   }, [refreshRunUi]);
 
@@ -292,7 +309,7 @@ export function HighwayGame() {
       const callouts = scorerRef.current?.apply(events) ?? [];
       for (const callout of callouts) celebrate(callout);
       if (events.length > 0) {
-        vitalsRef.current.apply(events);
+        roadRef.current.apply(events);
         refreshRunUi();
       }
 
@@ -945,7 +962,7 @@ export function HighwayGame() {
   // Load persisted user tracks from IndexedDB on mount
   // New feats or mastery grow the highway as soon as the record is saved.
   useEffect(() => {
-    rendererRef.current?.refreshDna();
+    rendererRef.current?.refreshRoadSong();
     wakeRenderRef.current();
   }, [records]);
 
@@ -989,7 +1006,7 @@ export function HighwayGame() {
     audio.load(bundleRef.current);
 
     rendererRef.current = renderer;
-    renderer.setDnaSource((song) => buildSongDna(song, recordFor(loadRecords(), song)));
+    renderer.setRoadSongSource((song) => buildRoadSong(song, recordFor(loadRecords(), song)));
     audioRef.current = audio;
     renderer.setMotion(venueMotionRef.current);
 
@@ -1427,7 +1444,6 @@ export function HighwayGame() {
   const currentSong = bundleRef.current.song;
   const songDefaultSpeed = defaultScrollSpeed(currentSong.bpm);
   const statsBundle = statsSongId ? allBundles.find((b) => b.song.id === statsSongId) : undefined;
-  const activeDucked = duckedMap[activeStem];
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#0B0D10]">
@@ -1511,12 +1527,6 @@ export function HighwayGame() {
                 <span className="hidden font-mono tabular-nums text-[#F4F2ED]/50 sm:inline">
                   {scrollSpeed.toFixed(1)}×
                 </span>
-                {activeDucked && (
-                  <>
-                    <span aria-hidden="true" className="text-[#E05A47]/60 max-sm:hidden">·</span>
-                    <span className="font-mono text-[11px] font-medium text-[#E05A47]">ducked</span>
-                  </>
-                )}
               </div>
             </div>
 
@@ -1900,6 +1910,10 @@ export function HighwayGame() {
                 <p className="mt-1">
                   Clean hits fill a stem&apos;s meter and lock it for a while: +1× per locked stem,
                   and +2× more for the full band. A miss drops that stem&apos;s lock.
+                </p>
+                <p className="mt-1">
+                  Clean play builds the road: kerbs, guard rails, roadside, then Overdrive. Misses
+                  wear it back down.
                 </p>
               </details>
             </div>

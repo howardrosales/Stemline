@@ -100,8 +100,133 @@ function seeded(seed: number): () => number {
   };
 }
 
+/**
+ * The furnace and the works around it, painted on their own layer so their base
+ * can dissolve into the horizon haze instead of ending on a hard line.
+ */
+function paintFoundry(
+  ctx: Ctx,
+  g: HighwayGeometry,
+  horizon: number,
+  unit: number,
+  rand: () => number,
+  createSurface: (w: number, h: number) => Surface
+): void {
+  const th = STEM_THEMES.drums;
+  const { w, centerX } = g;
+  const base = horizon + 24 * unit;
+  /** The dissolve runs from just above the windows to well down the road. */
+  const fadeFrom = base - 34 * unit;
+  const fadeTo = base + 46 * unit;
+
+  const layer = createSurface(Math.ceil(w * g.dpr), Math.ceil((fadeTo + 2) * g.dpr));
+  const c = layer.getContext('2d') as Ctx | null;
+  if (!c) return;
+  c.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+
+  // A furnace mouth glows where the highway comes from, between two rows of chimneys.
+  const r = Math.min(104 * unit, w * 0.24);
+  const fire = c.createRadialGradient(centerX, base, 0, centerX, base, r);
+  fire.addColorStop(0, '#FFD08A');
+  fire.addColorStop(0.45, '#E2561F');
+  fire.addColorStop(1, '#3A0D06');
+  c.fillStyle = fire;
+  c.beginPath();
+  c.moveTo(centerX - r * 0.92, fadeTo);
+  c.arc(centerX, base, r * 0.92, Math.PI, 0);
+  c.lineTo(centerX + r * 0.92, fadeTo);
+  c.fill();
+  // Brick arch around the fire.
+  c.strokeStyle = '#130706';
+  c.lineWidth = 17 * unit;
+  c.beginPath();
+  c.moveTo(centerX - r, fadeTo);
+  c.arc(centerX, base, r, Math.PI, 0);
+  c.lineTo(centerX + r, fadeTo);
+  c.stroke();
+  c.strokeStyle = rgba(th.glow, 0.5);
+  c.lineWidth = 2 * unit;
+  for (let i = 1; i < 9; i++) {
+    const a = Math.PI + (i / 9) * Math.PI;
+    c.beginPath();
+    c.moveTo(centerX + Math.cos(a) * (r - 7 * unit), base + Math.sin(a) * (r - 7 * unit));
+    c.lineTo(centerX + Math.cos(a) * (r + 7 * unit), base + Math.sin(a) * (r + 7 * unit));
+    c.stroke();
+  }
+  // The works on both sides: sawtooth roofs, lit windows and smoking stacks.
+  const clear = r + 16 * unit;
+  const bay = 44 * unit;
+  const wall = 26 * unit;
+  const rise = 17 * unit;
+  for (const side of [-1, 1]) {
+    let x = centerX + side * clear;
+    for (let i = 0; Math.abs(x - centerX) < w / 2 + bay; i++, x += side * bay) {
+      const left = Math.min(x, x + side * bay);
+      // Stacks stand behind every third bay and never run off the top of the screen.
+      if (i % 3 === 1) {
+        const tall = Math.min((86 + rand() * 40) * unit, horizon * 0.72);
+        const cx = left + bay * 0.5;
+        const top = base - tall;
+        for (let puff = 0; puff < 4; puff++) {
+          c.fillStyle = `rgba(150,92,80,${(0.2 - puff * 0.04).toFixed(2)})`;
+          c.beginPath();
+          c.arc(cx + side * puff * puff * 4 * unit, top - (8 + puff * 13) * unit, (8 + puff * 4) * unit, 0, Math.PI * 2);
+          c.fill();
+        }
+        c.fillStyle = '#140807';
+        c.beginPath();
+        c.moveTo(cx - 11 * unit, fadeTo);
+        c.lineTo(cx - 7.5 * unit, top);
+        c.lineTo(cx + 7.5 * unit, top);
+        c.lineTo(cx + 11 * unit, fadeTo);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgba(th.glow, 0.55);
+        c.fillRect(cx - 8 * unit, top + 5 * unit, 16 * unit, 3 * unit);
+        c.fillRect(cx - 8.5 * unit, top + 13 * unit, 17 * unit, 3 * unit);
+      }
+      c.fillStyle = '#0E0505';
+      c.beginPath();
+      c.moveTo(left, fadeTo);
+      c.lineTo(left, base - wall - rise);
+      c.lineTo(left + bay, base - wall);
+      c.lineTo(left + bay, fadeTo);
+      c.closePath();
+      c.fill();
+      c.fillStyle = rgba(th.spark, 0.3 + rand() * 0.45);
+      for (let k = 0; k < 3; k++) {
+        c.fillRect(left + (8 + k * 11) * unit, base - wall * 0.72, 5 * unit, 8 * unit);
+      }
+    }
+  }
+
+  // Erase the foot of the whole layer on an eased ramp.
+  const erase = c.createLinearGradient(0, fadeFrom, 0, fadeTo);
+  for (let i = 0; i <= 6; i++) {
+    const t = i / 6;
+    erase.addColorStop(t, `rgba(0,0,0,${(t * t * (3 - 2 * t)).toFixed(3)})`);
+  }
+  c.globalCompositeOperation = 'destination-out';
+  c.fillStyle = erase;
+  c.fillRect(0, fadeFrom, w, fadeTo - fadeFrom + 2);
+
+  ctx.drawImage(layer, 0, 0, layer.width / g.dpr, layer.height / g.dpr);
+
+  // Heat spilling out of the mouth onto the road, so the light carries past the fade.
+  const spill = ctx.createRadialGradient(centerX, base, 0, centerX, base, r * 1.3);
+  spill.addColorStop(0, rgba(th.glow, 0.3));
+  spill.addColorStop(1, rgba(th.glow, 0));
+  ctx.fillStyle = spill;
+  ctx.fillRect(centerX - r * 1.3, base - r * 1.3, r * 2.6, r * 2.6);
+}
+
 /** Static scenery, painted once into the cached backdrop layer. */
-export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
+export function paintVenue(
+  ctx: Ctx,
+  g: HighwayGeometry,
+  stem: StemId,
+  createSurface: (w: number, h: number) => Surface
+): void {
   const th = STEM_THEMES[stem];
   const { w, h, centerX } = g;
   const horizon = g.topY + g.depthSpan * 0.06;
@@ -128,78 +253,7 @@ export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
   const unit = Math.max(0.5, Math.min(1.4, Math.min(w, h) / 720));
 
   if (stem === 'drums') {
-    // A furnace mouth glows where the highway comes from, between two rows of chimneys.
-    const r = Math.min(104 * unit, w * 0.24);
-    const base = horizon + 24 * unit;
-    const fire = ctx.createRadialGradient(centerX, base, 0, centerX, base, r);
-    fire.addColorStop(0, '#FFD08A');
-    fire.addColorStop(0.45, '#E2561F');
-    fire.addColorStop(1, '#3A0D06');
-    ctx.fillStyle = fire;
-    ctx.beginPath();
-    ctx.arc(centerX, base, r * 0.92, Math.PI, 0);
-    ctx.fill();
-    // Brick arch around the fire.
-    ctx.strokeStyle = '#130706';
-    ctx.lineWidth = 17 * unit;
-    ctx.beginPath();
-    ctx.arc(centerX, base, r, Math.PI, 0);
-    ctx.stroke();
-    ctx.strokeStyle = rgba(th.glow, 0.5);
-    ctx.lineWidth = 2 * unit;
-    for (let i = 1; i < 9; i++) {
-      const a = Math.PI + (i / 9) * Math.PI;
-      ctx.beginPath();
-      ctx.moveTo(centerX + Math.cos(a) * (r - 7 * unit), base + Math.sin(a) * (r - 7 * unit));
-      ctx.lineTo(centerX + Math.cos(a) * (r + 7 * unit), base + Math.sin(a) * (r + 7 * unit));
-      ctx.stroke();
-    }
-    // The works on both sides: sawtooth roofs, lit windows and smoking stacks.
-    const clear = r + 16 * unit;
-    const bay = 44 * unit;
-    const wall = 26 * unit;
-    const rise = 17 * unit;
-    for (const side of [-1, 1]) {
-      let x = centerX + side * clear;
-      for (let i = 0; Math.abs(x - centerX) < w / 2 + bay; i++, x += side * bay) {
-        const left = Math.min(x, x + side * bay);
-        // Stacks stand behind every third bay and never run off the top of the screen.
-        if (i % 3 === 1) {
-          const tall = Math.min((86 + rand() * 40) * unit, horizon * 0.72);
-          const cx = left + bay * 0.5;
-          const top = base - tall;
-          for (let puff = 0; puff < 4; puff++) {
-            ctx.fillStyle = `rgba(150,92,80,${(0.2 - puff * 0.04).toFixed(2)})`;
-            ctx.beginPath();
-            ctx.arc(cx + side * puff * puff * 4 * unit, top - (8 + puff * 13) * unit, (8 + puff * 4) * unit, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.fillStyle = '#140807';
-          ctx.beginPath();
-          ctx.moveTo(cx - 11 * unit, base);
-          ctx.lineTo(cx - 7.5 * unit, top);
-          ctx.lineTo(cx + 7.5 * unit, top);
-          ctx.lineTo(cx + 11 * unit, base);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = rgba(th.glow, 0.55);
-          ctx.fillRect(cx - 8 * unit, top + 5 * unit, 16 * unit, 3 * unit);
-          ctx.fillRect(cx - 8.5 * unit, top + 13 * unit, 17 * unit, 3 * unit);
-        }
-        ctx.fillStyle = '#0E0505';
-        ctx.beginPath();
-        ctx.moveTo(left, base);
-        ctx.lineTo(left, base - wall - rise);
-        ctx.lineTo(left + bay, base - wall);
-        ctx.lineTo(left + bay, base);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = rgba(th.spark, 0.3 + rand() * 0.45);
-        for (let k = 0; k < 3; k++) {
-          ctx.fillRect(left + (8 + k * 11) * unit, base - wall * 0.72, 5 * unit, 8 * unit);
-        }
-      }
-    }
+    paintFoundry(ctx, g, horizon, unit, rand, createSurface);
   } else if (stem === 'bass') {
     // Sub-woofer arcs radiating from the horizon.
     for (let i = 1; i <= 7; i++) {
@@ -213,16 +267,30 @@ export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
     // Striped setting sun behind two mountain ridges.
     const r = Math.min(110 * unit, w * 0.24);
     const cy = horizon - r * 0.35;
-    const sun = ctx.createLinearGradient(0, cy - r, 0, cy + r);
-    sun.addColorStop(0, '#FFD66B');
-    sun.addColorStop(0.55, '#FF7A3C');
-    sun.addColorStop(1, '#C92F5C');
-    ctx.fillStyle = sun;
-    ctx.beginPath();
-    ctx.arc(centerX, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = th.sky[1];
-    for (let i = 0; i < 6; i++) ctx.fillRect(centerX - r, cy + i * r * 0.17, r * 2, 1.5 + i * 1.3);
+    // On its own layer: the stripes are true gaps and the foot melts into the haze.
+    const bottom = horizon + 24 * unit;
+    const layer = createSurface(Math.ceil(w * g.dpr), Math.ceil(bottom * g.dpr));
+    const c = layer.getContext('2d') as Ctx | null;
+    if (c) {
+      c.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+      const sun = c.createLinearGradient(0, cy - r, 0, cy + r);
+      sun.addColorStop(0, '#FFD66B');
+      sun.addColorStop(0.55, '#FF7A3C');
+      sun.addColorStop(1, '#C92F5C');
+      c.fillStyle = sun;
+      c.beginPath();
+      c.arc(centerX, cy, r, 0, Math.PI * 2);
+      c.fill();
+      c.globalCompositeOperation = 'destination-out';
+      c.fillStyle = '#000';
+      for (let i = 0; i < 6; i++) c.fillRect(centerX - r, cy + i * r * 0.17, r * 2, 1.5 + i * 1.3);
+      const melt = c.createLinearGradient(0, horizon - 30 * unit, 0, bottom);
+      melt.addColorStop(0, 'rgba(0,0,0,0)');
+      melt.addColorStop(1, 'rgba(0,0,0,1)');
+      c.fillStyle = melt;
+      c.fillRect(0, horizon - 30 * unit, w, bottom - horizon + 30 * unit);
+      ctx.drawImage(layer, 0, 0, layer.width / g.dpr, layer.height / g.dpr);
+    }
     for (const [lift, color] of [
       [70, 'rgba(56,16,42,0.92)'],
       [30, '#160A10'],
@@ -238,6 +306,11 @@ export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
       ctx.closePath();
       ctx.fill();
     }
+    const haze = ctx.createRadialGradient(centerX, horizon + 20 * unit, 0, centerX, horizon + 20 * unit, r * 1.5);
+    haze.addColorStop(0, rgba(th.glow, 0.34));
+    haze.addColorStop(1, rgba(th.glow, 0));
+    ctx.fillStyle = haze;
+    ctx.fillRect(centerX - r * 1.5, horizon + 20 * unit - r * 1.5, r * 3, r * 3);
   } else if (stem === 'piano') {
     // Moon, stars and a colonnade of arches.
     const r = Math.min(46 * unit, w * 0.1);
