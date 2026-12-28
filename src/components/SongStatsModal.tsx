@@ -96,7 +96,7 @@ export function SongStatsModal({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           <Section
             title="Your bests"
             aside={record ? `${record.plays} ${record.plays === 1 ? 'play' : 'plays'}` : undefined}

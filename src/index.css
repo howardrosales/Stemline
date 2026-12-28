@@ -86,3 +86,34 @@ input[type="range"].console-slider::-moz-range-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Scrollbars: a thin console-style rail instead of the browser's bright default. */
+html {
+  scrollbar-color: rgba(244, 242, 237, 0.18) transparent;
+}
+
+.scroll-slim {
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+/* Browsers without the standard properties (older Safari and Chrome). */
+@supports not (scrollbar-width: thin) {
+  .scroll-slim::-webkit-scrollbar {
+    width: 6px;
+  }
+  .scroll-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-slim::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: rgba(244, 242, 237, 0.18);
+  }
+}
+
+/* The page blocks text selection for gameplay; typing still needs it. */
+input,
+select {
+  -webkit-user-select: text;
+  user-select: text;
+}

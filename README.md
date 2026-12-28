@@ -42,6 +42,38 @@ For full technical details on charting, miss/recovery rules, scoring, and record
 
 ---
 
+## Shared Song Library
+
+The **Shared library** tab lets players upload a `.zip` bundle, name it, and download other players' songs. No accounts.
+
+- **Storage:** PostgreSQL (Cloud SQL in AI Studio). Songs are kept in 4 MB chunks, so they survive restarts and republishing. Do not store uploads on the server disk; Cloud Run erases it.
+- **Server:** `server.ts` serves the game and `/api/library` (`server/library/`). Tables are created on first use and are never dropped.
+- **Limits:** 60 MB per song and 500 MB total by default (about 15 MP3 bundles of 32 MB).
+
+### Setup in AI Studio
+
+1. Import this repository in Build mode and enable **Cloud SQL (PostgreSQL)**.
+2. In **Secrets**, add `LIBRARY_CODE` (what friends type to get in) and `ADMIN_KEY` (a long password only you know).
+3. Publish, then open **Shared library** and upload one song to check it.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LIBRARY_CODE` | unset (open to anyone) | Required to view, download and upload |
+| `ADMIN_KEY` | unset (no owner tools) | Enables removing songs and clearing reports |
+| `LIBRARY_UPLOADS` | `on` | `off` stops new uploads |
+| `LIBRARY_CAP_MB` | `500` | Total space for songs |
+| `MAX_SONG_MB` | `60` | Largest single song |
+
+### Moderating
+
+Open **Shared library → Owner tools**, enter `ADMIN_KEY`, then use a song's `⋮` menu to **Remove** it. A song reported from 3 different addresses is hidden until you remove it or clear the reports.
+
+### Copyright
+
+Only share music you made or have permission to share. The upload checkbox, library code and report button lower the risk; they do not make sharing commercial music legal.
+
+---
+
 ## Local Development
 
 ```bash
@@ -49,7 +81,7 @@ npm install
 npm run dev
 ```
 
-The app runs on `http://localhost:3000`.
+The app runs on `http://localhost:3000`. To use the shared library locally, set `DATABASE_URL` to any PostgreSQL database in `.env`; without one the game still works.
 
 ### Checks & Tests
 
@@ -61,7 +93,7 @@ npm run lint
 npm run build
 
 # Run unit tests
-npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts
+npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts src/library/*.test.ts
 ```
 
 ---
@@ -74,4 +106,6 @@ npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.
 - `src/game/rendering/` — `OffscreenCanvas` worker, painter, geometry, palette, and stem venues (`atmosphere.ts`)
 - `src/game/scoring/` — scoring engine and end-of-run reports
 - `src/audio/` — Web Audio stem playback, bundle import, IndexedDB library storage, and local records
+- `src/library/` — browser client for the shared library and bundle repacking
+- `server.ts` & `server/library/` — web server and shared library API
 - `kaggle/` & `hf-space/` — companion stem separation / beat tracking pipeline files

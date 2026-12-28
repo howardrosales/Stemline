@@ -114,18 +114,18 @@ export function BackendFilesModal({ onClose }: BackendFilesModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Backend files"
+      aria-label="Stem separator scripts"
       className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/70 px-5"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-xl bg-[#13171E] p-5 ring-1 ring-[#F4F2ED]/12"
+        className="scroll-slim max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-xl bg-[#13171E] p-5 ring-1 ring-[#F4F2ED]/12"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold tracking-tight text-[#F4F2ED]">
-              Backend files
+              Stem separator scripts
             </h2>
             <p className="text-xs text-[#F4F2ED]/55">
               Copy the Kaggle script into one cell, or grab the HF Space files.

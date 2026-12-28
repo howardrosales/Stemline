@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Download,
-  FolderUp,
-  Loader2,
   Pause,
   Play,
   RotateCcw,
   Settings,
-  Trash2,
-  Trophy,
   Volume2,
   VolumeX,
   X,
@@ -37,7 +32,7 @@ import { RunScorer, ScoreCallout, streakStep } from '../game/scoring/scorer';
 import { BackendFilesModal } from './BackendFilesModal';
 import { ResultsScreen, RunResult } from './ResultsScreen';
 import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
-import { SongRecordLine } from './SongRecordLine';
+import { ImportOutcome, MenuTab, SongMenu } from './SongMenu';
 import { SongStatsModal } from './SongStatsModal';
 import {
   ScrollPrefs,
@@ -127,7 +122,6 @@ export function HighwayGame() {
   const [decodingTitle, setDecodingTitle] = useState<string | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
-  const [dragActive, setDragActive] = useState<boolean>(false);
 
   const [songId, setSongId] = useState<string>(initialBundle.song.id);
   const [activeStem, setActiveStem] = useState<StemId>(stateRef.current.activeStem);
@@ -168,6 +162,7 @@ export function HighwayGame() {
   );
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [showBackendFiles, setShowBackendFiles] = useState<boolean>(false);
+  const [menuTab, setMenuTab] = useState<MenuTab>('mine');
 
   const lastUiSyncRef = useRef<{
     activeStem: StemId | null;
@@ -756,9 +751,9 @@ export function HighwayGame() {
   }, []);
 
   const processImportedFiles = useCallback(
-    async (fileList: FileList | File[]) => {
+    async (fileList: FileList | File[]): Promise<ImportOutcome> => {
       const files = Array.from(fileList);
-      if (files.length === 0) return;
+      if (files.length === 0) return { ok: false, message: 'No file selected.' };
 
       setBundleLoading(true);
       setBundleError(null);
@@ -789,9 +784,10 @@ export function HighwayGame() {
           if (failed.length > 0) {
             parts.push(`${failed.length} failed`);
           }
-          setImportNotice(parts.join(' · ') || 'No new tracks to add');
+          const message = parts.join(' · ') || 'No new tracks to add';
+          setImportNotice(message);
           setBundleLoading(false);
-          return;
+          return { ok: false, message };
         }
 
         try {
@@ -812,10 +808,12 @@ export function HighwayGame() {
 
         // Select the newly uploaded track and preview it in the menu background
         await selectAndPreviewBundle(bundles[0], true);
+        return { ok: true, message: parts.join(' · ') };
       } catch (err) {
         setImportProgress(null);
         const msg = err instanceof Error ? err.message : 'Could not read bundle.';
         setBundleError(msg);
+        return { ok: false, message: msg };
       } finally {
         setImportProgress(null);
         setBundleLoading(false);
@@ -1457,435 +1455,35 @@ export function HighwayGame() {
         onPointerCancel={handlePointerUpOrCancel}
       />
 
-      {/* PAGE 1: STREAMLINED SONG MENU (SELECT + BACKGROUND PREVIEW + PLAY) */}
+      {/* PAGE 1: SONG MENU (my songs + shared library, with background preview) */}
       {phase === 'title' && (
-        <div
-          className="fixed inset-0 z-20 flex flex-col bg-[#0B0D10]/80"
-          onPointerDown={() => {
-            audioRef.current?.unlockFromGesture();
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            if (!dragActive) setDragActive(true);
-          }}
-          onDragLeave={(e) => {
-            if (e.currentTarget === e.target) setDragActive(false);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragActive(false);
-            if (e.dataTransfer.files?.length) {
-              void processImportedFiles(e.dataTransfer.files);
-            }
-          }}
-        >
-          {/* Compact Top Bar */}
-          <header className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-4 px-4 pt-4 pb-2 sm:px-6 sm:pt-6">
-            <svg
-              width="148"
-              height="36"
-              viewBox="0 0 148 36"
-              role="img"
-              aria-label="Stemline"
-              className="shrink-0"
-            >
-              <line x1="2" y1="31" x2="146" y2="31" stroke="#F4F2ED" strokeOpacity="0.2" strokeWidth="1.5" />
-              <line x1="2" y1="31" x2="54" y2="31" stroke="#E5A93C" strokeWidth="2.5" strokeLinecap="round" />
-              <text
-                x="2"
-                y="23"
-                fill="#F4F2ED"
-                fontFamily="Archivo, system-ui, sans-serif"
-                fontWeight="700"
-                fontSize="24"
-                letterSpacing="-0.03em"
-              >
-                Stemline
-              </text>
-            </svg>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-                onClick={handleToggleMute}
-                className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#14181F]/90 text-[#F4F2ED]/85 ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                {muted ? (
-                  <VolumeX className="h-4 w-4 text-[#E05A47]" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                aria-label="Settings"
-                onClick={openSettings}
-                className="flex h-10 items-center gap-1.5 rounded-lg bg-[#14181F]/90 px-3 text-xs font-medium text-[#F4F2ED]/85 ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                <Settings className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden sm:inline whitespace-nowrap">Settings</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Backend files"
-                onClick={() => setShowBackendFiles(true)}
-                className="flex h-10 items-center gap-1.5 rounded-lg bg-[#14181F]/90 px-3 text-xs font-medium text-[#F4F2ED]/85 ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                <span className="whitespace-nowrap">Backend</span>
-              </button>
-            </div>
-          </header>
-
-          {/* Centered Library Workspace */}
-          <main className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col justify-center px-4 py-3 sm:px-6">
-            <div
-              className={`flex max-h-full min-h-0 flex-col overflow-hidden rounded-2xl bg-[#11151C]/95 p-4 ring-1 transition-colors sm:p-5 ${
-                dragActive ? 'ring-[#E5A93C]' : 'ring-[#F4F2ED]/10'
-              }`}
-            >
-              {/* Upload .zip or batch strip (quiet secondary studio control so Play stays primary) */}
-              <button
-                type="button"
-                disabled={bundleLoading}
-                onClick={handleTriggerImport}
-                className="flex min-h-[50px] w-full shrink-0 items-center justify-between gap-3 rounded-xl bg-[#171C25] px-4 py-2.5 text-left text-[#F4F2ED] ring-1 ring-[#F4F2ED]/10 transition-colors hover:bg-[#1E242E] disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  {bundleLoading && !decodingId ? (
-                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#E5A93C]" aria-hidden="true" />
-                  ) : (
-                    <FolderUp className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold">
-                      {importProgress
-                        ? `${importProgress.phase === 'reading' ? 'Reading' : 'Charting'} ${importProgress.currentTitle}`
-                        : 'Upload .zip or batch'}
-                    </div>
-                    <div className="truncate text-xs text-[#F4F2ED]/55">
-                      {dragActive
-                        ? 'Drop files to save and preview'
-                        : 'Drop .zip files or tap to add'}
-                    </div>
-                  </div>
-                </div>
-                {importProgress && importProgress.total > 0 && (
-                  <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#E5A93C]">
-                    {importProgress.current}/{importProgress.total}
-                  </span>
-                )}
-              </button>
-
-              {importProgress && (
-                <div role="status" aria-live="polite" className="mt-2.5 h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-[#1C222B]">
-                  <div
-                    className="h-full rounded-full bg-[#E5A93C] transition-[width] duration-150"
-                    style={{
-                      width: `${importProgress.total > 0 ? Math.min(100, Math.round((importProgress.current / importProgress.total) * 100)) : 25}%`,
-                    }}
-                  />
-                </div>
-              )}
-
-              {importNotice && !bundleError && !bundleLoading && (
-                <p role="status" className="mt-2.5 shrink-0 font-mono text-xs text-[#38B2AC]">
-                  {importNotice}
-                </p>
-              )}
-
-              {bundleError && (
-                <p role="alert" className="mt-2.5 shrink-0 text-xs text-[#E05A47]">
-                  {bundleError}
-                </p>
-              )}
-
-              {/* Scrollable Track List: click row body to select & preview; click Play CTA to play level */}
-              <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-0.5">
-                {importedBundles.length > 0 && (
-                  <section aria-label="Saved tracks" className="mb-4">
-                    <div className="mb-1.5 flex items-center justify-between px-1 text-xs font-medium text-[#F4F2ED]/50">
-                      <span>Saved tracks</span>
-                      <span className="font-mono tabular-nums">{importedBundles.length}</span>
-                    </div>
-                    <div className="divide-y divide-[#F4F2ED]/6 overflow-hidden rounded-xl bg-[#0B0D10]/70">
-                      {importedBundles.map((b) => {
-                        const stemCount = SPATIAL_STEM_ORDER.filter((st) => b.song.stems[st].length > 0).length;
-                        const isCurrent = songId === b.song.id;
-                        const isDecodingThis = decodingId === b.song.id;
-                        const isPreviewInactive = isCurrent && (previewPaused || muted);
-                        return (
-                          <div
-                            key={b.song.id}
-                            className={`flex min-h-[56px] items-center gap-1 pl-2.5 pr-1.5 transition-colors ${
-                              isCurrent
-                                ? 'bg-[#1B222D] ring-1 ring-inset ring-[#E5A93C]/45'
-                                : 'hover:bg-[#161B23]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              disabled={bundleLoading}
-                              data-preview-toggle={b.song.id}
-                              aria-label={
-                                isCurrent
-                                  ? isPreviewInactive
-                                    ? `Restart preview of ${b.song.title}`
-                                    : `Pause preview of ${b.song.title}`
-                                  : `Preview ${b.song.title}`
-                              }
-                              aria-pressed={isCurrent && !isPreviewInactive}
-                              onClick={(e) => handlePreviewIconClick(e, b)}
-                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                                isCurrent
-                                  ? isPreviewInactive
-                                    ? 'bg-[#E5A93C]/20 text-[#E5A93C] ring-1 ring-[#E5A93C]/45 hover:bg-[#E5A93C]/30'
-                                    : 'bg-[#E5A93C] text-[#0B0D10] hover:bg-[#F0B84D]'
-                                  : 'bg-[#1B212B] text-[#F4F2ED]/65 hover:bg-[#232A36] hover:text-[#F4F2ED]'
-                              }`}
-                            >
-                              {isDecodingThis ? (
-                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                              ) : isPreviewInactive ? (
-                                <VolumeX className="h-4 w-4" aria-hidden="true" />
-                              ) : (
-                                <Volume2 className="h-4 w-4" aria-hidden="true" />
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={bundleLoading}
-                              data-select-song={b.song.id}
-                              aria-pressed={isCurrent}
-                              onClick={() => handleRowSelectClick(b)}
-                              className="flex min-h-[58px] min-w-0 flex-1 items-center px-1.5 py-2 sm:px-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <span className="truncate text-sm font-semibold text-[#F4F2ED]">
-                                    {b.song.title}
-                                  </span>
-                                  {isCurrent && (
-                                    <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C] max-[389px]:hidden">
-                                      {isDecodingThis
-                                        ? 'Loading…'
-                                        : previewPaused
-                                          ? 'Paused'
-                                          : muted
-                                            ? 'Muted'
-                                            : 'Preview'}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
-                                  <span>{stemCount} stems</span>
-                                  <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
-                                  <span>{Math.round(b.song.bpm)} bpm</span>
-                                  <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
-                                  <span>{formatClock(b.song.duration)}</span>
-                                </div>
-                                <SongRecordLine song={b.song} records={records} bestMissed={bestMissesMap[b.song.id]} />
-                              </div>
-                            </button>
-
-                            <button
-                              type="button"
-                              aria-label={`Stats and achievements for ${b.song.title}`}
-                              title="Stats and achievements"
-                              data-stats-song={b.song.id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                e.currentTarget.blur();
-                                setStatsSongId(b.song.id);
-                              }}
-                              className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#E5A93C]/80 transition-colors hover:bg-[#232A36] hover:text-[#E5A93C] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                            >
-                              <Trophy className="h-4 w-4" aria-hidden="true" />
-                            </button>
-
-                            <button
-                              type="button"
-                              aria-label={`Play ${b.song.title}`}
-                              data-play-song={b.song.id}
-                              disabled={bundleLoading}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void playBundle(b);
-                              }}
-                              className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                            >
-                              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                            </button>
-
-                            <button
-                              type="button"
-                              aria-label={`Delete ${b.song.title}`}
-                              data-delete-song={b.song.id}
-                              disabled={bundleLoading}
-                              onClick={(e) => void handleDeleteTrack(e, b.song.id)}
-                              className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#F4F2ED]/45 transition-colors hover:bg-[#2C1A19] hover:text-[#E05A47] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                            >
-                              <Trash2 className="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
-                <section aria-label="Built-in tracks">
-                  <div className="mb-1.5 flex items-center justify-between px-1 text-xs font-medium text-[#F4F2ED]/50">
-                    <span>{importedBundles.length > 0 ? 'Built-in tracks' : 'Tracks'}</span>
-                    {!libraryReady && (
-                      <span className="font-mono text-[11px] text-[#F4F2ED]/40">Loading library…</span>
-                    )}
-                  </div>
-                  <div className="divide-y divide-[#F4F2ED]/6 overflow-hidden rounded-xl bg-[#0B0D10]/70">
-                    {DEMO_SONGS.map((b) => {
-                      const stemCount = SPATIAL_STEM_ORDER.filter((st) => b.song.stems[st].length > 0).length;
-                      const isCurrent = songId === b.song.id;
-                      const isPreviewInactive = isCurrent && (previewPaused || muted);
-                      return (
-                        <div
-                          key={b.song.id}
-                          className={`flex min-h-[56px] items-center gap-1 pl-2.5 pr-1.5 transition-colors ${
-                            isCurrent
-                              ? 'bg-[#1B222D] ring-1 ring-inset ring-[#E5A93C]/45'
-                              : 'hover:bg-[#161B23]'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            disabled={bundleLoading}
-                            data-preview-toggle={b.song.id}
-                            aria-label={
-                              isCurrent
-                                ? isPreviewInactive
-                                  ? `Restart preview of ${b.song.title}`
-                                  : `Pause preview of ${b.song.title}`
-                                : `Preview ${b.song.title}`
-                            }
-                            aria-pressed={isCurrent && !isPreviewInactive}
-                            onClick={(e) => handlePreviewIconClick(e, b)}
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                              isCurrent
-                                ? isPreviewInactive
-                                  ? 'bg-[#E5A93C]/20 text-[#E5A93C] ring-1 ring-[#E5A93C]/45 hover:bg-[#E5A93C]/30'
-                                  : 'bg-[#E5A93C] text-[#0B0D10] hover:bg-[#F0B84D]'
-                                : 'bg-[#1B212B] text-[#F4F2ED]/65 hover:bg-[#232A36] hover:text-[#F4F2ED]'
-                            }`}
-                          >
-                            {isPreviewInactive ? (
-                              <VolumeX className="h-4 w-4" aria-hidden="true" />
-                            ) : (
-                              <Volume2 className="h-4 w-4" aria-hidden="true" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={bundleLoading}
-                            data-select-song={b.song.id}
-                            aria-pressed={isCurrent}
-                            onClick={() => handleRowSelectClick(b)}
-                            className="flex min-h-[58px] min-w-0 flex-1 items-center px-1.5 py-2 sm:px-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="truncate text-sm font-semibold text-[#F4F2ED]">
-                                  {b.song.title}
-                                </span>
-                                {isCurrent && (
-                                  <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C] max-[389px]:hidden">
-                                    {previewPaused
-                                      ? 'Paused'
-                                      : muted
-                                        ? 'Muted'
-                                        : 'Preview'}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
-                                <span>{stemCount} stems</span>
-                                <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
-                                <span>{Math.round(b.song.bpm)} bpm</span>
-                                <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
-                                <span>{formatClock(b.song.duration)}</span>
-                              </div>
-                              <SongRecordLine song={b.song} records={records} bestMissed={bestMissesMap[b.song.id]} />
-                            </div>
-                          </button>
-
-                          <button
-                            type="button"
-                            aria-label={`Stats and achievements for ${b.song.title}`}
-                            title="Stats and achievements"
-                            data-stats-song={b.song.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.currentTarget.blur();
-                              setStatsSongId(b.song.id);
-                            }}
-                            className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#E5A93C]/80 transition-colors hover:bg-[#232A36] hover:text-[#E5A93C] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                          >
-                            <Trophy className="h-4 w-4" aria-hidden="true" />
-                          </button>
-
-                          <button
-                            type="button"
-                            aria-label={`Play ${b.song.title}`}
-                            data-play-song={b.song.id}
-                            disabled={bundleLoading}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void playBundle(b);
-                            }}
-                            className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                          >
-                            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              </div>
-
-              {/* Single Dominant Primary CTA: launch active selected chart */}
-              <button
-                type="button"
-                data-start="true"
-                disabled={bundleLoading}
-                onClick={() => void playBundle(bundleRef.current)}
-                className="mt-4 flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2.5 rounded-xl bg-[#F4F2ED] px-6 py-3 text-sm font-semibold text-[#0B0D10] transition-transform duration-150 hover:bg-white active:scale-[0.99] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
-              >
-                {decodingId && bundleLoading ? (
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
-                )}
-                <span className="truncate">
-                  {decodingTitle ? `Preparing ${decodingTitle}…` : `Play · ${currentSong.title}`}
-                </span>
-              </button>
-            </div>
-          </main>
-
-          <footer className="mx-auto w-full max-w-2xl shrink-0 px-4 pb-4 text-center sm:px-6">
-            <p className="mb-1 text-[11px] text-[#E5A93C]/80">
-              Switch stems, fill their meters, stack locks to multiply your score.
-            </p>
-            <p className="truncate font-mono text-[11px] text-[#F4F2ED]/48">
-              <span className="sm:hidden">Tap any track to preview · Tap Play to start</span>
-              <span className="hidden sm:inline">
-                Click a track to preview · Hit Play to start · {laneCount === 4 ? 'D F J K' : 'D F Space J K'} · 1–5 Switch
-              </span>
-            </p>
-          </footer>
-        </div>
+        <SongMenu
+          tab={menuTab}
+          onTabChange={setMenuTab}
+          importedBundles={importedBundles}
+          libraryReady={libraryReady}
+          currentBundle={bundleRef.current}
+          decodingId={decodingId}
+          decodingTitle={decodingTitle}
+          previewPaused={previewPaused}
+          muted={muted}
+          bundleLoading={bundleLoading}
+          importProgress={importProgress}
+          importNotice={importNotice}
+          bundleError={bundleError}
+          records={records}
+          bestMissesMap={bestMissesMap}
+          onUnlockAudio={() => audioRef.current?.unlockFromGesture()}
+          onToggleMute={handleToggleMute}
+          onOpenSettings={openSettings}
+          onImportClick={handleTriggerImport}
+          onImportFiles={processImportedFiles}
+          onPreview={handlePreviewIconClick}
+          onSelect={handleRowSelectClick}
+          onStats={setStatsSongId}
+          onPlay={(bundle) => void playBundle(bundle)}
+          onDelete={(e, id) => void handleDeleteTrack(e, id)}
+        />
       )}
 
       {/* PAGE 2: GAMEPLAY LOOP HUD — compact top strip leaving entire highway unobstructed */}
@@ -1908,9 +1506,9 @@ export function HighwayGame() {
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               </button>
 
-              <div className="flex min-w-0 items-center gap-2 text-xs text-[#F4F2ED]/75">
-                <span className="truncate font-semibold text-[#F4F2ED]">{currentSong.title}</span>
-                <span aria-hidden="true" className="text-[#F4F2ED]/30">·</span>
+              <div className="flex min-w-0 items-center gap-2 text-xs text-[#F4F2ED]/75 max-sm:flex-col max-sm:items-start max-sm:gap-0">
+                <span className="max-w-full truncate font-semibold text-[#F4F2ED]">{currentSong.title}</span>
+                <span aria-hidden="true" className="text-[#F4F2ED]/30 max-sm:hidden">·</span>
                 <span ref={timeDisplayRef} className="font-mono tabular-nums text-[#F4F2ED]/65">
                   0:00
                 </span>
@@ -1920,7 +1518,7 @@ export function HighwayGame() {
                 </span>
                 {activeDucked && (
                   <>
-                    <span aria-hidden="true" className="text-[#E05A47]/60">·</span>
+                    <span aria-hidden="true" className="text-[#E05A47]/60 max-sm:hidden">·</span>
                     <span className="font-mono text-[11px] font-medium text-[#E05A47]">ducked</span>
                   </>
                 )}
@@ -2162,7 +1760,7 @@ export function HighwayGame() {
           onClick={closeSettings}
         >
           <div
-            className="max-h-full w-full max-w-sm overflow-y-auto rounded-xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12"
+            className="scroll-slim max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-5 flex items-center justify-between gap-3">
@@ -2319,6 +1917,18 @@ export function HighwayGame() {
               >
                 Done
               </button>
+              {phase === 'title' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setShowBackendFiles(true);
+                  }}
+                  className="flex min-h-[42px] w-full items-center justify-center rounded-lg bg-[#1D222B] px-3 py-2 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                >
+                  Stem separator scripts
+                </button>
+              )}
               {phase !== 'title' && (
                 <button
                   type="button"

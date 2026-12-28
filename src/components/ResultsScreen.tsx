@@ -249,7 +249,7 @@ export function ResultsScreen({
       className="fixed inset-0 z-20 flex items-center justify-center bg-black/55 px-3 pb-3 pt-16"
     >
       <div className="flex max-h-full w-full max-w-xl flex-col rounded-2xl bg-[#13171E]/97 ring-1 ring-[#F4F2ED]/12">
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
           <div className="text-center">
             <div className="truncate font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-[#E5A93C]">
               {title}
