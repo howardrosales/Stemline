@@ -295,6 +295,23 @@ export function shouldStartWithCountdown(
   );
 }
 
+/** Least time a note gets to travel before it reaches the line after a start countdown. */
+export const START_RUNWAY_SEC = 1;
+
+/**
+ * The highway is held still during the start countdown. A chart that opens on (or
+ * very near) 0:00 would freeze its first note on the judgment line, so the held
+ * clock is set back just far enough to give that note a run-up once "1" clears.
+ * Checks every stem, because the player can switch during the countdown.
+ */
+export function getStartLeadInSec(song: HighwaySong): number {
+  let first = Infinity;
+  for (const stem of SPATIAL_STEM_ORDER) {
+    for (const note of song.stems[stem]) first = Math.min(first, note.spotTime);
+  }
+  return first === Infinity ? 0 : Math.max(0, START_RUNWAY_SEC - Math.max(0, first));
+}
+
 function createEmptyStemRuntime(notes: readonly ChartNote[]): StemRuntimeState {
   const noteStatus: Record<string, StemRuntimeState['noteStatus'][string]> = {};
   for (const n of notes) {

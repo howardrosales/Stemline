@@ -18,6 +18,8 @@ import {
   setLaneCount,
   shouldStartWithCountdown,
   switchStem,
+  getStartLeadInSec,
+  START_RUNWAY_SEC,
 } from './engine';
 import { DEMO_SONGS } from './demoSongs';
 import {
@@ -451,4 +453,27 @@ test('one hit restores a cut part, and a rest alone does not', () => {
   assert.equal(state.stems.drums.ducked, true);
   state = advancePlayback(state, 7.9).state;
   assert.equal(state.stems.drums.ducked, true);
+});
+
+test('start countdown holds the highway with a run-up for charts that open at 0:00', () => {
+  const at = (drums: number[], bass: number[] = []) => {
+    const notes = (stem: 'drums' | 'bass', times: number[]) =>
+      times.map((spotTime, i) => ({ id: `${stem}${i}`, stem, spotTime, lane: 0, type: 'tap' as const, length: 0 }));
+    return getStartLeadInSec({
+      id: 's',
+      title: 's',
+      bpm: 120,
+      duration: 30,
+      beats: [],
+      downbeats: [],
+      sections: [],
+      stems: { drums: notes('drums', drums), bass: notes('bass', bass), guitar: [], piano: [], other: [] },
+    });
+  };
+  assert.equal(at([0]), START_RUNWAY_SEC);
+  assert.equal(at([0.25, 2]), START_RUNWAY_SEC - 0.25);
+  // Any stem can be switched to during the countdown, so the earliest note wins.
+  assert.equal(at([5], [0]), START_RUNWAY_SEC);
+  assert.equal(at([1.5]), 0);
+  assert.equal(at([]), 0);
 });

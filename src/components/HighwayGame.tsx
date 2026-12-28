@@ -30,8 +30,9 @@ import {
 } from '../audio/trackLibraryStorage';
 import { commitRun, deleteRecord, loadRecords, recordFor, RecordsMap } from '../audio/runRecords';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
+import { VENUE_STAGE_NAMES, toVenueStage } from '../game/rendering/venueStages';
 import { buildReport } from '../game/scoring/report';
-import { RunScorer, ScoreCallout } from '../game/scoring/scorer';
+import { RunScorer, ScoreCallout, streakStep } from '../game/scoring/scorer';
 import { BackendFilesModal } from './BackendFilesModal';
 import { ResultsScreen, RunResult } from './ResultsScreen';
 import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
@@ -43,6 +44,7 @@ import {
   clearAllPressedLanes,
   createInitialState,
   finalizeSongEnd,
+  getStartLeadInSec,
   handleLanePress,
   handleLaneRelease,
   hasVisibleNotesForCountdown,
@@ -93,7 +95,10 @@ export function HighwayGame() {
   const timeDisplayRef = useRef<HTMLSpanElement | null>(null);
   const wakeRenderRef = useRef<() => void>(() => {});
   const decodeSeqRef = useRef<number>(0);
-  const resumeCountdownRef = useRef<number>(0);
+  // Seconds left on a 3-2-1 (start or resume). While above 0 the chart and audio are
+  // held and only the venue animates.
+  const countdownRef = useRef<number>(0);
+  const venueStageRef = useRef(toVenueStage(0));
 
   // Discrete React UI snapshot (never updated inside 60Hz loop)
   const [phase, setPhase] = useState<GamePhase>('title');
@@ -205,8 +210,8 @@ export function HighwayGame() {
     }
   }, []);
 
-  /** Redraws score, stem meters and venue intensity from the current run. */
-  const refreshRunUi = useCallback(() => {
+  /** Redraws score, stem meters, venue intensity and streak stage from the current run. */
+  const refreshRunUi = useCallback((quiet = false) => {
     const scorer = scorerRef.current;
     const time = Math.max(0, stateRef.current.songTime);
     if (scorer) {
@@ -214,6 +219,19 @@ export function HighwayGame() {
       rendererRef.current?.setEnergy(scorer.layers(time) * 0.2 + Math.min(1, scorer.streak / 50) * 0.4);
     } else {
       rendererRef.current?.setEnergy(0);
+    }
+    const stage = toVenueStage(scorer ? streakStep(scorer.streak) - 1 : 0);
+    if (stage !== venueStageRef.current) {
+      const climbed = stage > venueStageRef.current;
+      venueStageRef.current = stage;
+      rendererRef.current?.setStage(stage);
+      if (climbed) {
+        rendererRef.current?.flare();
+        // A lock callout from the same hit is more useful than the stage name.
+        const stem = stateRef.current.activeStem;
+        // Near-white: the venue's own accent disappears against its brighter skies.
+        if (!quiet) hudRef.current?.callout(VENUE_STAGE_NAMES[stem][stage], '#FFF6E5');
+      }
     }
     for (const stem of SPATIAL_STEM_ORDER) {
       paintStemMeter(meterRefs.current[stem], scorer, stem, time);
@@ -244,7 +262,7 @@ export function HighwayGame() {
   /** Tap time straight from the audio clock, not the last animation frame. */
   const liveSongTime = useCallback((s: EngineState) => {
     const now = audioRef.current?.getSongTime();
-    if (s.songTime < 0 || resumeCountdownRef.current > 0 || now === undefined) return s.songTime;
+    if (s.songTime < 0 || countdownRef.current > 0 || now === undefined) return s.songTime;
     return now > s.songTime && now - s.songTime < 0.1 ? now : s.songTime;
   }, []);
 
@@ -264,20 +282,21 @@ export function HighwayGame() {
           }
         }
         if (flushNow || hasDelta) {
-          const rate = s.phase === 'playing' && resumeCountdownRef.current <= 0 ? 1 : 0;
+          const rate = s.phase === 'playing' && countdownRef.current <= 0 ? 1 : 0;
           renderer.flushSnapshot(s, rate);
         }
       }
 
       const callouts = scorerRef.current?.apply(events) ?? [];
       for (const callout of callouts) celebrate(callout);
-      if (events.length > 0) refreshRunUi();
+      if (events.length > 0) refreshRunUi(callouts.length > 0);
 
       for (let i = 0; i < events.length; i++) {
         const ev = events[i];
         if (ev.type === 'miss' && !ev.stale) renderer?.showTimingFeedback(ev.timingDelta ?? 0, true);
         if (ev.type === 'switch' && (s.phase === 'playing' || s.phase === 'paused')) {
-          hudRef.current?.callout(STEM_THEMES[ev.stem].venue, STEM_THEMES[ev.stem].accent);
+          const stage = venueStageRef.current;
+          hudRef.current?.callout(VENUE_STAGE_NAMES[ev.stem][stage], stage > 0 ? '#FFF6E5' : STEM_THEMES[ev.stem].accent);
         }
         if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
           if (renderer) {
@@ -315,7 +334,7 @@ export function HighwayGame() {
   const pauseGame = useCallback(() => {
     const s = stateRef.current;
     if (s.phase !== 'playing') return;
-    resumeCountdownRef.current = 0;
+    countdownRef.current = 0;
     audioRef.current?.pause();
     const cleared = clearAllPressedLanes({ ...s, phase: 'paused' });
     activePointersRef.current.clear();
@@ -332,8 +351,9 @@ export function HighwayGame() {
     stateRef.current = { ...s, phase: 'playing' };
     setPhase('playing');
     if (s.songTime < 0) {
-      resumeCountdownRef.current = 0;
-      setCountdownDisplay(Math.min(COUNTDOWN_SECONDS, Math.max(1, Math.ceil(-s.songTime))));
+      // Paused before the music began.
+      countdownRef.current = COUNTDOWN_SECONDS;
+      setCountdownDisplay(COUNTDOWN_SECONDS);
       audioRef.current?.ensureContext();
     } else {
       const geom = rendererRef.current?.getGeometry();
@@ -347,11 +367,11 @@ export function HighwayGame() {
         geom?.lookaheadScale
       );
       if (needsResumeCd) {
-        resumeCountdownRef.current = COUNTDOWN_SECONDS;
+        countdownRef.current = COUNTDOWN_SECONDS;
         setCountdownDisplay(COUNTDOWN_SECONDS);
         audioRef.current?.ensureContext();
       } else {
-        resumeCountdownRef.current = 0;
+        countdownRef.current = 0;
         setCountdownDisplay(null);
         audioRef.current?.start(s.songTime);
       }
@@ -371,7 +391,7 @@ export function HighwayGame() {
   }, [pauseGame, resumeGame]);
 
   const restartGame = useCallback(() => {
-    resumeCountdownRef.current = 0;
+    countdownRef.current = 0;
     audioRef.current?.restart();
     const base = resetSongRuntime(stateRef.current);
     const geom = rendererRef.current?.getGeometry();
@@ -382,7 +402,8 @@ export function HighwayGame() {
       geom?.perspectiveRatio,
       geom?.lookaheadScale
     );
-    const startTime = useCountdown ? -COUNTDOWN_SECONDS : 0;
+    const startTime = useCountdown ? 0 - getStartLeadInSec(base.song) : 0;
+    countdownRef.current = useCountdown ? COUNTDOWN_SECONDS : 0;
     const next = { ...base, phase: 'playing' as const, songTime: startTime };
     activePointersRef.current.clear();
     stateRef.current = next;
@@ -414,7 +435,7 @@ export function HighwayGame() {
       }
 
       const seq = ++decodeSeqRef.current;
-      resumeCountdownRef.current = 0;
+      countdownRef.current = 0;
       previewPausedRef.current = false;
       setPreviewPaused(false);
       bundleRef.current = bundle;
@@ -544,7 +565,7 @@ export function HighwayGame() {
       previewDebounceTimerRef.current = null;
     }
     decodeSeqRef.current += 1;
-    resumeCountdownRef.current = 0;
+    countdownRef.current = 0;
     previewPausedRef.current = false;
     setPreviewPaused(false);
     activePointersRef.current.clear();
@@ -593,7 +614,7 @@ export function HighwayGame() {
         previewDebounceTimerRef.current = null;
       }
       const seq = ++decodeSeqRef.current;
-      resumeCountdownRef.current = 0;
+      countdownRef.current = 0;
       bundleRef.current = bundle;
       setSongId(bundle.song.id);
       saveUserPrefs({ lastSongId: bundle.song.id });
@@ -658,7 +679,8 @@ export function HighwayGame() {
         geom?.perspectiveRatio,
         geom?.lookaheadScale
       );
-      const startTime = useCountdown ? -COUNTDOWN_SECONDS : 0;
+      const startTime = useCountdown ? 0 - getStartLeadInSec(base.song) : 0;
+      countdownRef.current = useCountdown ? COUNTDOWN_SECONDS : 0;
       previewPausedRef.current = false;
       setPreviewPaused(false);
       setRunResult(null);
@@ -961,8 +983,9 @@ export function HighwayGame() {
       stateRef.current = {
         ...initS,
         phase: 'playing',
-        songTime: useCountdown ? -COUNTDOWN_SECONDS : 0,
+        songTime: useCountdown ? 0 - getStartLeadInSec(initS.song) : 0,
       };
+      countdownRef.current = useCountdown ? COUNTDOWN_SECONDS : 0;
       startRun();
       setPhase('playing');
       audio.setFocusMix(true, initS.activeStem);
@@ -984,7 +1007,7 @@ export function HighwayGame() {
     let loopActive = true;
     let disposed = false;
     let lastClockText = '';
-    let lastCountdownShown: number | null = stateRef.current.songTime < 0 ? COUNTDOWN_SECONDS : null;
+    let lastCountdownShown: number | null = countdownRef.current > 0 ? COUNTDOWN_SECONDS : null;
 
     const scheduleNext = () => {
       if (disposed || !loopActive) return;
@@ -1013,47 +1036,32 @@ export function HighwayGame() {
       if (s.phase === 'title') {
         audio.tick();
       } else if (s.phase === 'playing') {
-        if (resumeCountdownRef.current > 0) {
-          // Hold highway & audio frozen at paused s.songTime while 3 -> 2 -> 1 counts down
-          resumeCountdownRef.current = Math.max(0, resumeCountdownRef.current - dt);
-          if (resumeCountdownRef.current <= 0) {
-            resumeCountdownRef.current = 0;
-            audio.start(s.songTime);
+        if (countdownRef.current > 0) {
+          // Hold highway & audio frozen at s.songTime while 3 -> 2 -> 1 counts down
+          countdownRef.current = Math.max(0, countdownRef.current - dt);
+          if (countdownRef.current <= 0) {
+            countdownRef.current = 0;
+            // Before 0:00 the lead-in branch below starts the audio.
+            if (s.songTime >= 0) audio.start(s.songTime);
             if (lastCountdownShown !== null) {
               lastCountdownShown = null;
               setCountdownDisplay(null);
             }
           } else {
-            const nextCount = Math.min(COUNTDOWN_SECONDS, Math.max(1, Math.ceil(resumeCountdownRef.current)));
+            const nextCount = Math.min(COUNTDOWN_SECONDS, Math.max(1, Math.ceil(countdownRef.current)));
             if (nextCount !== lastCountdownShown) {
               lastCountdownShown = nextCount;
               setCountdownDisplay(nextCount);
             }
           }
         } else if (s.songTime < 0) {
-          const nextTime = s.songTime + dt;
-          if (nextTime >= 0) {
-            audio.start(0);
-            const { state: advanced, events } = advancePlayback(s, 0);
-            stateRef.current = advanced;
-            if (events.length > 0) {
-              applyFeedbackEffects(events);
-            }
-            if (lastCountdownShown !== null) {
-              lastCountdownShown = null;
-              setCountdownDisplay(null);
-            }
-          } else {
-            const { state: advanced, events } = advancePlayback(s, nextTime);
-            stateRef.current = advanced;
-            if (events.length > 0) {
-              applyFeedbackEffects(events);
-            }
-            const nextCount = Math.min(COUNTDOWN_SECONDS, Math.max(1, Math.ceil(-nextTime)));
-            if (nextCount !== lastCountdownShown) {
-              lastCountdownShown = nextCount;
-              setCountdownDisplay(nextCount);
-            }
+          // Short silent run-up after a start countdown (see getStartLeadInSec).
+          const nextTime = Math.min(0, s.songTime + dt);
+          if (nextTime >= 0) audio.start(0);
+          const { state: advanced, events } = advancePlayback(s, nextTime);
+          stateRef.current = advanced;
+          if (events.length > 0) {
+            applyFeedbackEffects(events);
           }
         } else {
           if (lastCountdownShown !== null) {
@@ -1063,7 +1071,7 @@ export function HighwayGame() {
           const tick = audio.tick();
           if (tick.wrapped) {
             audio.pause();
-            resumeCountdownRef.current = 0;
+            countdownRef.current = 0;
             activePointersRef.current.clear();
             const ended = finalizeSongEnd(s);
             stateRef.current = ended;
@@ -1132,7 +1140,7 @@ export function HighwayGame() {
 
       const renderState = stateRef.current;
       const clockRate =
-        renderState.phase === 'playing' && resumeCountdownRef.current <= 0 ? 1 : 0;
+        renderState.phase === 'playing' && countdownRef.current <= 0 ? 1 : 0;
       renderer.render(renderState, dt, clockRate);
 
       if (renderer.isIdle(stateRef.current)) {
@@ -1160,7 +1168,7 @@ export function HighwayGame() {
         }
         loopActive = false;
         if (stateRef.current.phase === 'playing') {
-          resumeCountdownRef.current = 0;
+          countdownRef.current = 0;
           setCountdownDisplay(null);
           audioRef.current?.pause();
           stateRef.current = clearAllPressedLanes({ ...stateRef.current, phase: 'paused' });
@@ -1295,7 +1303,7 @@ export function HighwayGame() {
 
       const laneMap = s.laneCount === 4 ? keyMap4 : keyMap5;
       const lane = laneMap[e.code];
-      if (lane !== undefined && lane < s.laneCount && s.phase === 'playing' && resumeCountdownRef.current <= 0) {
+      if (lane !== undefined && lane < s.laneCount && s.phase === 'playing' && countdownRef.current <= 0) {
         e.preventDefault();
         const { state: next, events } = handleLanePress(s, lane, liveSongTime(s));
         stateRef.current = next;
@@ -1337,7 +1345,7 @@ export function HighwayGame() {
   // Multi-touch / pointer whole-column lane handlers
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (settingsOpenRef.current || resumeCountdownRef.current > 0) return;
+      if (settingsOpenRef.current || countdownRef.current > 0) return;
       const s = stateRef.current;
       const renderer = rendererRef.current;
       if (s.phase !== 'playing' || !renderer) return;
@@ -1993,7 +2001,7 @@ export function HighwayGame() {
         </div>
       )}
 
-      {/* START COUNTDOWN OVERLAY — only shown at song start when notes spawn immediately on highway */}
+      {/* COUNTDOWN OVERLAY — start and resume, only when notes are already on the highway */}
       {phase === 'playing' && countdownDisplay !== null && (
         <div
           role="status"

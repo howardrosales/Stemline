@@ -11,6 +11,7 @@
  */
 import { StemId } from '../types';
 import { HighwayGeometry } from './geometry';
+import { StageEffects, VenueStage, paintStageScenery, stageLook } from './venueStages';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -101,8 +102,14 @@ function seeded(seed: number): () => number {
 }
 
 /** Static scenery, painted once into the cached backdrop layer. */
-export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
-  const th = STEM_THEMES[stem];
+export function paintVenue(
+  ctx: Ctx,
+  g: HighwayGeometry,
+  stem: StemId,
+  stage: VenueStage = 0
+): void {
+  // A streak stage relights the sky and horizon; everything else stays the venue's own.
+  const th: StemTheme = { ...STEM_THEMES[stem], ...stageLook(stem, stage) };
   const { w, h, centerX } = g;
   const horizon = g.topY + g.depthSpan * 0.06;
   const rand = seeded(stem.length * 7919 + stem.charCodeAt(0));
@@ -172,13 +179,14 @@ export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
       ctx.stroke();
     }
   } else if (stem === 'guitar') {
-    // Striped setting sun behind two mountain ridges.
-    const r = Math.min(110 * unit, w * 0.24);
-    const cy = horizon - r * 0.35;
+    // Striped setting sun behind two mountain ridges. It climbs for Golden Hour
+    // and sinks into a neon glow once the city lights come on.
+    const r = Math.min(110 * unit, w * 0.24) * (stage === 1 ? 1.15 : 1);
+    const cy = horizon - r * (stage === 1 ? 0.7 : stage >= 2 ? 0.2 : 0.35);
     const sun = ctx.createLinearGradient(0, cy - r, 0, cy + r);
-    sun.addColorStop(0, '#FFD66B');
-    sun.addColorStop(0.55, '#FF7A3C');
-    sun.addColorStop(1, '#C92F5C');
+    sun.addColorStop(0, stage >= 2 ? '#FF7AD9' : '#FFD66B');
+    sun.addColorStop(0.55, stage >= 2 ? '#C93BC4' : '#FF7A3C');
+    sun.addColorStop(1, stage >= 2 ? '#5B2AA8' : '#C92F5C');
     ctx.fillStyle = sun;
     ctx.beginPath();
     ctx.arc(centerX, cy, r, 0, Math.PI * 2);
@@ -205,12 +213,13 @@ export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
     const r = Math.min(46 * unit, w * 0.1);
     const mx = w * 0.78;
     const my = Math.max(r + 68, horizon - 120 * unit);
+    const moon = stage === 3 ? '#FFE3B0' : '#E4EEF8';
     const halo = ctx.createRadialGradient(mx, my, r * 0.8, mx, my, r * 4);
     halo.addColorStop(0, 'rgba(200,224,250,0.32)');
     halo.addColorStop(1, 'rgba(200,224,250,0)');
     ctx.fillStyle = halo;
     ctx.fillRect(mx - r * 4, my - r * 4, r * 8, r * 8);
-    ctx.fillStyle = '#E4EEF8';
+    ctx.fillStyle = moon;
     ctx.beginPath();
     ctx.arc(mx, my, r, 0, Math.PI * 2);
     ctx.fill();
@@ -252,6 +261,8 @@ export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
       ctx.fill();
     }
   }
+
+  paintStageScenery(ctx, g, stem, stage);
 }
 
 interface Mote {
@@ -265,6 +276,8 @@ interface Mote {
 const MOTES = 60;
 
 export interface VenueFrame {
+  /** Streak stage 0..3. */
+  stage: VenueStage;
   /** 0..1: how alive the room is (streak + locked stems). */
   energy: number;
   /** 1 on the beat, decaying toward 0. */
@@ -278,8 +291,10 @@ export class Atmosphere {
   private fogSprites = new Map<StemId, Surface>();
   private dotSprites = new Map<StemId, Surface>();
   private curtain: Surface | null = null;
+  private stageEffects: StageEffects;
 
   constructor(private createSurface: (w: number, h: number) => Surface) {
+    this.stageEffects = new StageEffects(createSurface);
     const rand = seeded(4242);
     for (let i = 0; i < MOTES; i++) {
       this.motes.push({
@@ -468,6 +483,8 @@ export class Atmosphere {
       ctx.globalAlpha = weather.alpha * Math.sin(run * Math.PI);
       ctx.drawImage(fog, run * (w + fw) - fw, y, fw, fh);
     }
+
+    this.stageEffects.draw(ctx, g, stem, frame.stage, t, pulse);
 
     if (this.flareLife > 0) {
       const p = 1 - this.flareLife;

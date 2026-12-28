@@ -21,6 +21,7 @@ import {
   stageDimRgba,
   whiteRgba,
 } from './palette';
+import { VenueStage, toVenueStage } from './venueStages';
 import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED, RenderFrameSnapshot } from './protocol';
 import { SongRenderIndex, StemRenderIndex, lowerBound } from './sceneBuilder';
 
@@ -72,6 +73,8 @@ const CUE_STYLE = {
   miss: { label: 'MISS', color: '#FF6A5C', size: 14 },
 } as const;
 const VENUE_FADE_SEC = 0.35;
+/** A new streak stage dissolves in more slowly than a stem switch. */
+const STAGE_FADE_SEC = 0.8;
 
 interface TimingCue {
   active: boolean;
@@ -139,6 +142,8 @@ export class HighwayPainter {
   // Outgoing venue, cross-faded out over the new one on a stem switch.
   private fadeCanvas: AnyCanvas | null = null;
   private fadeLeft = 0;
+  private fadeSec = VENUE_FADE_SEC;
+  private staticStage: VenueStage = 0;
   private atmosphere: Atmosphere;
   private gridStem: StemId | null = null;
   private gridColors = { faint: '', strong: '' };
@@ -473,21 +478,33 @@ export class HighwayPainter {
     return true;
   }
 
-  private ensureStaticLayer(laneCount: LaneCount, stem: StemId): void {
+  private ensureStaticLayer(laneCount: LaneCount, stem: StemId, stage: VenueStage): void {
     const sameShape = !this.staticDirty && this.staticLaneCount === laneCount;
-    if (sameShape && this.staticStem === stem && this.staticCanvas) {
+    if (sameShape && this.staticStem === stem && this.staticStage === stage && this.staticCanvas) {
       return;
     }
     if (sameShape && this.staticCanvas) {
-      // Stem switch: keep the old venue around to fade out, reuse the other surface.
+      // Stem or stage change: keep the old venue around to fade out, reuse the other surface.
+      // If a fade is still running, bake it in first so the picture never jumps.
+      if (this.fadeLeft > 0 && this.fadeCanvas) {
+        const mix = get2dCtx(this.staticCanvas, false);
+        if (mix) {
+          mix.setTransform(1, 0, 0, 1, 0, 0);
+          mix.globalAlpha = this.fadeLeft / this.fadeSec;
+          mix.drawImage(this.fadeCanvas, 0, 0);
+          mix.globalAlpha = 1;
+        }
+      }
+      this.fadeSec = this.staticStem === stem ? STAGE_FADE_SEC : VENUE_FADE_SEC;
       const spare = this.fadeCanvas;
       this.fadeCanvas = this.staticCanvas;
       this.staticCanvas = spare;
-      this.fadeLeft = this.lastSnapshot.motion !== false ? VENUE_FADE_SEC : 0;
+      this.fadeLeft = this.lastSnapshot.motion !== false ? this.fadeSec : 0;
     } else {
       this.fadeLeft = 0;
     }
     this.staticStem = stem;
+    this.staticStage = stage;
     this.staticDirty = false;
     this.staticLaneCount = laneCount;
 
@@ -498,7 +515,8 @@ export class HighwayPainter {
 
     if (!this.staticCanvas) {
       this.staticCanvas = this.createSurface(pw, ph);
-    } else {
+    } else if (this.staticCanvas.width !== pw || this.staticCanvas.height !== ph) {
+      // Only reallocate on a real size change; the sky fill repaints every pixel anyway.
       this.staticCanvas.width = pw;
       this.staticCanvas.height = ph;
     }
@@ -509,7 +527,7 @@ export class HighwayPainter {
 
     // 1. The venue: sky, horizon glow and scenery for this stem
     const theme = STEM_THEMES[stem];
-    paintVenue(bctx, g, stem);
+    paintVenue(bctx, g, stem, stage);
 
     // 2. Fretboard trapezoid slab — fades smoothly from transparent at far horizon
     trapezoidQuadPath(
@@ -648,7 +666,8 @@ export class HighwayPainter {
     }
 
     // 1. Blit cached static backdrop + fretboard + lane dividers (1 drawImage, 0 gradients!)
-    this.ensureStaticLayer(laneCount, snap.activeStem);
+    const stage = toVenueStage(snap.stage ?? 0);
+    this.ensureStaticLayer(laneCount, snap.activeStem, stage);
     this.ensureGlowLayers(laneCount);
     this.ensureVenuePaint(snap.activeStem);
 
@@ -657,21 +676,21 @@ export class HighwayPainter {
     }
     if (this.fadeLeft > 0 && this.fadeCanvas) {
       this.fadeLeft = Math.max(0, this.fadeLeft - dt);
-      ctx.globalAlpha = this.fadeLeft / VENUE_FADE_SEC;
+      ctx.globalAlpha = this.fadeLeft / this.fadeSec;
       ctx.drawImage(this.fadeCanvas, 0, 0, g.w, g.h);
       ctx.globalAlpha = 1;
     }
 
     // Living venue, painted under everything the player has to read.
-    // Keep ambient venue motion drifting while paused; beat pulse stays quiet until playback resumes.
-    const ambientMoving =
-      snap.motion !== false &&
-      (isTitle || snap.phase === 'paused' || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
+    // The venue keeps drifting while paused and through countdowns, when the chart is
+    // held still (clockRate 0). The beat pulse stays quiet until playback resumes.
+    const ambientMoving = snap.motion !== false && snap.phase !== 'ended';
     const beatMoving =
       snap.motion !== false &&
       (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
     this.atmosphere.update(dt, ambientMoving);
     this.atmosphere.draw(ctx, g, snap.activeStem, {
+      stage,
       energy: snap.energy ?? 0,
       pulse: beatMoving && song ? this.beatPulse(song, snap, isTitle) : 0,
     });

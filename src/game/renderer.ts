@@ -64,6 +64,7 @@ export class HighwayRenderer {
   };
   private lastFrameSignature = '';
   private energy = 0;
+  private stage = 0;
   private motion = true;
   private needsWakeDraw = true;
   private mode: 'worker' | 'main';
@@ -219,6 +220,14 @@ export class HighwayRenderer {
     this.energy = Math.round(Math.max(0, Math.min(1, energy)) * 20) / 20;
   }
 
+  /** Streak stage (0..3) of the venue behind the highway. */
+  setStage(stage: number): void {
+    if (this.stage === stage) return;
+    this.stage = stage;
+    this.needsWakeDraw = true;
+    this.lastFrameSignature = '';
+  }
+
   setMotion(motion: boolean): void {
     if (this.motion === motion) return;
     this.motion = motion;
@@ -280,6 +289,7 @@ export class HighwayRenderer {
       pressedMask,
       clockRate,
       energy: this.energy,
+      stage: this.stage,
       motion: this.motion,
     };
 
@@ -345,7 +355,7 @@ export class HighwayRenderer {
     if (this.worker) {
       // Deduplicate identical paused/ended messages so the main thread stays idle while the worker animates/sleeps.
       const hasStatusChange = Boolean(snapshot.fullStatus || (snapshot.statusDeltas && snapshot.statusDeltas.length > 0));
-      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}`;
+      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}|${snapshot.stage ?? 0}`;
       if (isStaticPhase && !this.needsWakeDraw && !hasStatusChange && sig === this.lastFrameSignature) {
         return;
       }
@@ -357,7 +367,7 @@ export class HighwayRenderer {
     }
 
     if (!this.painter) return;
-    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}`;
+    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}|${snapshot.stage ?? 0}`;
     if (
       isStaticPhase &&
       !this.needsWakeDraw &&
