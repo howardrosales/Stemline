@@ -19,22 +19,129 @@ function isDemoBundle(bundle: PlayableSongBundle): bundle is DemoSongBundle {
   return 'synthEvents' in bundle;
 }
 
-const DUCKED_GAIN = 0.0;
 const ACTIVE_STEM_GAIN = 1.0; // 0 dB: foreground active highway stem
 // Modern broadband music psychoacoustics (Zwicker & Fastl / ISO 532):
 // -6 dB (~0.50 linear gain) pulls non-active stems & backing clearly behind the
 // active instrument while keeping the full mix musical and cohesive.
 const BACKGROUND_STEM_GAIN = 0.50;
-const DUCK_RAMP_SEC = 0.015;
-const RESTORE_RAMP_SEC = 0.018;
+// Guitar Hero style: a missed part is cut completely and comes straight back on
+// the next hit. The ramps are only long enough to avoid an audible click.
+const MISS_MUTE_SEC = 0.02;
+const RESTORE_RAMP_SEC = 0.008;
+const OVERSTRUM_LEVEL = 0.22; // volume of the bad-strum clank (0 = silent)
 const FOCUS_RAMP_SEC = 0.065;
 const LOOKAHEAD_SEC = 0.14;
 
+interface DecodedTrackData {
+  stems: Partial<Record<StemId, AudioBuffer>>;
+  backing: AudioBuffer | null;
+}
+
+// Decoded PCM is huge (~20 MB per stem-minute), so the cache is capped by size.
+const LOW_MEMORY =
+  typeof navigator !== 'undefined' &&
+  (((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent ?? ''));
+const MAX_CACHE_BYTES = (LOW_MEMORY ? 350 : 800) * 1024 * 1024;
+/** Stems decoded at once; a superseded song stops at the next batch. */
+const DECODE_BATCH = 2;
+
+class DecodeSuperseded extends Error {}
+
+function decodedBytes(data: DecodedTrackData): number {
+  let total = 0;
+  for (const buf of [...Object.values(data.stems), data.backing]) {
+    if (buf) total += buf.length * buf.numberOfChannels * 4;
+  }
+  return total;
+}
+
 /**
  * Multi-stem Web Audio synthesizer with a dedicated GainNode per stem
- * so miss ducking smoothly lowers ONLY the missed instrument in real time.
+ * so a miss cuts ONLY the missed instrument in real time.
  */
 export class StemAudioEngine {
+  private static trackCache = new Map<string, DecodedTrackData>();
+  private static pendingDecodes = new Map<string, Promise<DecodedTrackData>>();
+
+  /** The only song worth decoding right now: the latest one selected. */
+  private static wantedId = '';
+  /** Decodes run one song at a time, so fast clicking never stacks them up. */
+  private static decodeQueue: Promise<unknown> = Promise.resolve();
+
+  static evictTrack(songId: string): void {
+    StemAudioEngine.trackCache.delete(songId);
+    StemAudioEngine.pendingDecodes.delete(songId);
+  }
+
+  static clearCache(): void {
+    StemAudioEngine.trackCache.clear();
+    StemAudioEngine.pendingDecodes.clear();
+  }
+
+  private static getCached(songId: string): DecodedTrackData | undefined {
+    const data = StemAudioEngine.trackCache.get(songId);
+    if (data) {
+      // Re-insert so eviction drops the least recently used track first.
+      StemAudioEngine.trackCache.delete(songId);
+      StemAudioEngine.trackCache.set(songId, data);
+    }
+    return data;
+  }
+
+  private static putCached(songId: string, data: DecodedTrackData): void {
+    const cache = StemAudioEngine.trackCache;
+    cache.set(songId, data);
+    let total = 0;
+    for (const entry of cache.values()) total += decodedBytes(entry);
+    for (const [key, entry] of cache) {
+      if (total <= MAX_CACHE_BYTES || key === songId) break;
+      cache.delete(key);
+      total -= decodedBytes(entry);
+    }
+  }
+
+  private static async decodeTrack(ctx: AudioContext, bundle: RealStemSongBundle): Promise<DecodedTrackData> {
+    const songId = bundle.song.id;
+    const jobs: Array<{ stem: StemId | null; buf: AudioSourceData }> = [];
+    for (const stem of SPATIAL_STEM_ORDER) {
+      const buf = bundle.audioBuffers[stem];
+      if (buf) jobs.push({ stem, buf });
+    }
+    if (bundle.backingAudio) jobs.push({ stem: null, buf: bundle.backingAudio });
+
+    const data: DecodedTrackData = { stems: {}, backing: null };
+    for (let i = 0; i < jobs.length; i += DECODE_BATCH) {
+      if (StemAudioEngine.wantedId !== songId) throw new DecodeSuperseded();
+      await Promise.all(
+        jobs.slice(i, i + DECODE_BATCH).map(async ({ stem, buf }) => {
+          const audio = await ctx.decodeAudioData(await readAudioSourceBytes(buf));
+          if (stem) data.stems[stem] = audio;
+          else data.backing = audio;
+        })
+      );
+    }
+    StemAudioEngine.putCached(songId, data);
+    return data;
+  }
+
+  private static requestDecode(ctx: AudioContext, bundle: RealStemSongBundle): Promise<DecodedTrackData> {
+    const songId = bundle.song.id;
+    let pending = StemAudioEngine.pendingDecodes.get(songId);
+    if (!pending) {
+      const run = () => StemAudioEngine.decodeTrack(ctx, bundle);
+      pending = StemAudioEngine.decodeQueue.then(run);
+      const settle = () => {
+        if (StemAudioEngine.pendingDecodes.get(songId) === pending) {
+          StemAudioEngine.pendingDecodes.delete(songId);
+        }
+      };
+      StemAudioEngine.decodeQueue = pending.then(settle, settle);
+      StemAudioEngine.pendingDecodes.set(songId, pending);
+    }
+    return pending;
+  }
+
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private stemGains: Record<StemId, GainNode | null> = {
@@ -45,6 +152,7 @@ export class StemAudioEngine {
     other: null,
   };
   private backingGain: GainNode | null = null;
+  private lastOverstrumAt = -1;
   private noiseBuffer: AudioBuffer | null = null;
 
   private bundle: PlayableSongBundle | null = null;
@@ -63,7 +171,7 @@ export class StemAudioEngine {
   private loopCount = 0;
   private focusMode = false;
   private activeStem: StemId = 'drums';
-  private duckedState: Record<StemId, boolean> = {
+  private stemMuted: Record<StemId, boolean> = {
     drums: false,
     bass: false,
     guitar: false,
@@ -72,9 +180,8 @@ export class StemAudioEngine {
   };
 
   private getTargetStemGain(stem: StemId): number {
-    if (this.duckedState[stem]) return DUCKED_GAIN;
-    if (!this.focusMode) return ACTIVE_STEM_GAIN;
-    return stem === this.activeStem ? ACTIVE_STEM_GAIN : BACKGROUND_STEM_GAIN;
+    if (this.stemMuted[stem]) return 0;
+    return !this.focusMode || stem === this.activeStem ? ACTIVE_STEM_GAIN : BACKGROUND_STEM_GAIN;
   }
 
   private getTargetBackingGain(): number {
@@ -130,14 +237,15 @@ export class StemAudioEngine {
       this.noiseBuffer = buffer;
     }
 
-    if (this.ctx.state === 'suspended') {
+    // Not just 'suspended': iOS reports 'interrupted' after a call or Siri.
+    if (this.ctx.state !== 'running') {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
 
   unlockFromGesture(): void {
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state !== 'running') {
       if (this.running && !this.usingCtxClock) {
         this.anchorPerfTime = performance.now() / 1000 - this.pausedSongTime;
       }
@@ -148,17 +256,26 @@ export class StemAudioEngine {
   }
 
   isBundleReady(bundle: PlayableSongBundle): boolean {
-    if (this.bundle?.song.id !== bundle.song.id) return false;
     if (isDemoBundle(bundle)) return true;
-    return this.hasDecodedAudio();
+    if (StemAudioEngine.trackCache.has(bundle.song.id)) return true;
+    if (this.bundle?.song.id === bundle.song.id && this.hasDecodedAudio()) return true;
+    return false;
   }
 
   load(bundle: PlayableSongBundle): void {
     this.stopBufferSources();
     this.decodeToken += 1;
+    const sameSong = this.bundle?.song.id === bundle.song.id;
     this.bundle = bundle;
-    this.decodedStems = {};
-    this.decodedBacking = null;
+    StemAudioEngine.wantedId = bundle.song.id;
+    const cached = StemAudioEngine.getCached(bundle.song.id);
+    if (cached) {
+      this.decodedStems = cached.stems;
+      this.decodedBacking = cached.backing;
+    } else if (!sameSong) {
+      this.decodedStems = {};
+      this.decodedBacking = null;
+    }
     this.sortedEvents = isDemoBundle(bundle)
       ? [...bundle.synthEvents].sort((a, b) => a.time - b.time)
       : [];
@@ -175,35 +292,30 @@ export class StemAudioEngine {
 
   /**
    * Decodes raw audio ArrayBuffers (.mp3 / .flac / .wav) for real stems + optional vocals backing track.
+   * One song decodes at a time and a superseded one is abandoned, so rapid switching across tracks
+   * stays responsive; repeat requests share the in-flight promise or the cache.
    */
   async decodeRealStems(bundle: RealStemSongBundle): Promise<void> {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const myToken = this.decodeToken;
-    const entries = SPATIAL_STEM_ORDER
-      .map((stem) => ({ stem, buf: bundle.audioBuffers[stem] }))
-      .filter((e): e is { stem: StemId; buf: AudioSourceData } => Boolean(e.buf));
+    const songId = bundle.song.id;
 
-    const [decoded, backingBuffer] = await Promise.all([
-      Promise.all(
-        entries.map(async ({ stem, buf }) => {
-          const raw = await readAudioSourceBytes(buf);
-          const audioBuffer = await ctx.decodeAudioData(raw);
-          return { stem, audioBuffer };
-        })
-      ),
-      bundle.backingAudio
-        ? readAudioSourceBytes(bundle.backingAudio).then((raw) => ctx.decodeAudioData(raw))
-        : Promise.resolve(null),
-    ]);
+    StemAudioEngine.wantedId = songId;
+    let res = StemAudioEngine.getCached(songId);
+    while (!res) {
+      try {
+        res = await StemAudioEngine.requestDecode(ctx, bundle);
+      } catch (err) {
+        if (!(err instanceof DecodeSuperseded)) throw err;
+        // Another song was picked. Retry only if this one was picked again meanwhile.
+        if (StemAudioEngine.wantedId !== songId) return;
+      }
+    }
 
     if (myToken !== this.decodeToken) return;
-    const nextMap: Partial<Record<StemId, AudioBuffer>> = {};
-    for (const item of decoded) {
-      nextMap[item.stem] = item.audioBuffer;
-    }
-    this.decodedStems = nextMap;
-    this.decodedBacking = backingBuffer;
+    this.decodedStems = res.stems;
+    this.decodedBacking = res.backing;
 
     if (this.running && ctx.state === 'running') {
       const songTime = Math.max(0, Math.min(bundle.song.duration, this.pausedSongTime));
@@ -326,23 +438,69 @@ export class StemAudioEngine {
     }
   }
 
-  setStemDucked(stem: StemId, ducked: boolean): void {
-    this.duckedState[stem] = ducked;
-    if (!this.ctx) return;
-    const target = ducked ? DUCKED_GAIN : this.getTargetStemGain(stem);
-    const ramp = ducked ? DUCK_RAMP_SEC : RESTORE_RAMP_SEC;
-    this.rampNode(this.stemGains[stem], target, ramp);
+  setStemMuted(stem: StemId, muted: boolean): void {
+    if (this.stemMuted[stem] === muted) return;
+    this.stemMuted[stem] = muted;
+    this.rampNode(this.stemGains[stem], this.getTargetStemGain(stem), muted ? MISS_MUTE_SEC : RESTORE_RAMP_SEC);
   }
 
   resetStemGains(): void {
     for (const stem of SPATIAL_STEM_ORDER) {
-      this.duckedState[stem] = false;
-    }
-    if (!this.ctx) return;
-    for (const stem of SPATIAL_STEM_ORDER) {
+      this.stemMuted[stem] = false;
       this.rampNode(this.stemGains[stem], this.getTargetStemGain(stem), RESTORE_RAMP_SEC);
     }
     this.rampNode(this.backingGain, this.getTargetBackingGain(), RESTORE_RAMP_SEC);
+  }
+
+  /**
+   * Bad-strum "clank": a short, choked string scrape. Played only for a wrong
+   * tap; a note that simply goes by is silent, as in Guitar Hero.
+   */
+  playOverstrum(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || !this.masterGain || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    if (now - this.lastOverstrumAt < 0.09) return; // two thumbs = one clank
+    this.lastOverstrumAt = now;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(OVERSTRUM_LEVEL, now + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    env.connect(this.masterGain);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 900;
+    filter.Q.value = 0.9;
+    filter.connect(env);
+
+    const scrape = ctx.createBufferSource();
+    scrape.buffer = this.noiseBuffer;
+    scrape.connect(filter);
+
+    // Two clashing low notes give the sour, muted-string character.
+    const sources: AudioScheduledSourceNode[] = [scrape];
+    for (const hz of [98, 139]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(hz, now);
+      osc.frequency.exponentialRampToValueAtTime(hz * 0.85, now + 0.1);
+      osc.connect(filter);
+      sources.push(osc);
+    }
+    for (const source of sources) {
+      source.start(now);
+      source.stop(now + 0.12);
+    }
+  }
+
+  /** Live song position for judging a tap (no side effects, unlike tick()). */
+  getSongTime(): number {
+    if (!this.running) return this.pausedSongTime;
+    return this.usingCtxClock && this.ctx
+      ? this.ctx.currentTime - this.anchorCtxTime
+      : performance.now() / 1000 - this.anchorPerfTime;
   }
 
   /**

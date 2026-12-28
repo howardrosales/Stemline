@@ -55,6 +55,8 @@ export interface HighwaySong {
   bpm: number;
   duration: number; // seconds per seamless loop
   nativeLaneCount?: LaneCount;
+  /** Set when the chart came from the audio-driven engines. */
+  charterVersion?: number;
   beats: number[];
   downbeats: number[];
   sections: SongSection[];
@@ -68,9 +70,12 @@ export interface ActiveHold {
   chordId?: string;
   endTime: number;
   triggerLane: number;
+  /** Charted sustain length in seconds (scoring only). */
+  lengthSec?: number;
 }
 
 export interface StemRuntimeState {
+  /** The part is cut out of the mix until the next hit. Only the active stem can be ducked. */
   ducked: boolean;
   noteStatus: Record<string, NoteStatus>;
   activeHolds: ActiveHold[];
@@ -91,6 +96,16 @@ export interface EngineFeedbackEvent {
   chord: boolean;
   /** Signed offset in seconds (songTime - spotTime): negative = early, positive = late. */
   timingDelta?: number;
+  /** Set on an 'empty_tap' that counts as a bad strum: clank and cut the part. */
+  overstrum?: boolean;
+  /** Charted time of the target that was hit or missed. */
+  noteTime?: number;
+  /** Sustain length on 'hold_complete' / 'hold_fail'. */
+  holdSec?: number;
+  /** A 'miss' that went by before the player could react to a stem switch: no penalty. */
+  stale?: boolean;
+  /** A 'hold_fail' caused by leaving the stem rather than letting go. */
+  bySwitch?: boolean;
   /** Exact notes whose status changed on this event for O(1) renderer delta sync. */
   changedNotes?: NoteStatusDelta[];
 }
@@ -105,6 +120,10 @@ export interface EngineState {
   pressedLanes: boolean[];
   stems: Record<StemId, StemRuntimeState>;
   songTime: number;
+  /** Song time of the last stem switch; notes that expired before it cannot cut the audio. */
+  activeSince?: number;
+  /** Player's timing calibration (s). Positive = their taps arrive late. Judging only. */
+  inputOffsetSec?: number;
   muted: boolean;
   loopCount: number;
 }
@@ -123,4 +142,6 @@ export const LANE_KEYS_4: readonly string[] = ['D', 'F', 'J', 'K'] as const;
 export const HIT_WINDOW_EARLY = 0.101; // seconds before spotTime (75% of 0.135s)
 export const HIT_WINDOW_LATE = 0.101; // seconds after spotTime (75% of 0.135s)
 export const HOLD_TAIL_GRACE = 0.071; // seconds forgiveness right before tail ends (75% of 0.095s)
+/** After a stem switch, notes this close cannot be penalised (they can still be hit). */
+export const SWITCH_GRACE_SEC = 0.25;
 export const BASE_LOOKAHEAD_SEC = 1.9; // at scrollSpeed = 1.0

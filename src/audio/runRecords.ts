@@ -1,0 +1,122 @@
+/** Per-song records kept in localStorage: best score, pace to race, stem mastery. */
+import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
+import { RECORD_COVERAGE, RunReport } from '../game/scoring/report';
+import { PACE_STEP_SEC } from '../game/scoring/scorer';
+
+const KEY = 'stemline-records-v1';
+
+export interface SongRecord {
+  /** Note counts per stem; a re-charted song starts a fresh record. */
+  chart: string;
+  plays: number;
+  bestScore: number;
+  bestAccuracy: number;
+  bestStreak: number;
+  bestLayers: number;
+  pace: number[];
+  mastered: StemId[];
+  stemAccuracy: Partial<Record<StemId, number>>;
+  recent: number[];
+}
+
+export type RecordsMap = Record<string, SongRecord>;
+
+export function chartSignature(song: HighwaySong): string {
+  return SPATIAL_STEM_ORDER.map((s) => song.stems[s].length).join('.');
+}
+
+export function loadRecords(): RecordsMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(KEY) ?? '{}') as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: RecordsMap = {};
+    for (const [id, rec] of Object.entries(parsed as RecordsMap)) {
+      if (
+        rec &&
+        typeof rec.chart === 'string' &&
+        Number.isFinite(rec.bestScore) &&
+        Array.isArray(rec.pace) &&
+        Array.isArray(rec.mastered) &&
+        Array.isArray(rec.recent) &&
+        rec.stemAccuracy
+      ) {
+        out[id] = rec;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeRecords(map: RecordsMap): void {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(map));
+  } catch {
+    // Storage unavailable (private mode / quota): records just do not persist.
+  }
+}
+
+/** The record for this exact chart, if there is one. */
+export function recordFor(records: RecordsMap, song: HighwaySong): SongRecord | null {
+  const rec = records[song.id];
+  return rec && rec.chart === chartSignature(song) ? rec : null;
+}
+
+/** Saves a completed run. `previous` is the record as it stood before this run. */
+export function commitRun(
+  song: HighwaySong,
+  report: RunReport
+): { previous: SongRecord | null; record: SongRecord } {
+  const records = loadRecords();
+  const previous = recordFor(records, song);
+  const isBest = !previous || report.score > previous.bestScore;
+
+  const mastered = new Set<StemId>(previous?.mastered ?? []);
+  const stemAccuracy = { ...previous?.stemAccuracy };
+  for (const s of report.stems) {
+    if (s.mastered) mastered.add(s.stem);
+    if (s.accuracy !== null && s.coverage >= RECORD_COVERAGE) {
+      stemAccuracy[s.stem] = Math.max(stemAccuracy[s.stem] ?? 0, s.accuracy);
+    }
+  }
+
+  const record: SongRecord = {
+    chart: chartSignature(song),
+    plays: (previous?.plays ?? 0) + 1,
+    bestScore: isBest ? report.score : previous.bestScore,
+    // Accuracy on a handful of notes is not a record worth keeping.
+    bestAccuracy:
+      report.totalHits >= 20
+        ? Math.max(previous?.bestAccuracy ?? 0, report.accuracy)
+        : (previous?.bestAccuracy ?? 0),
+    bestStreak: Math.max(previous?.bestStreak ?? 0, report.bestStreak),
+    bestLayers: Math.max(previous?.bestLayers ?? 0, report.maxLayers),
+    pace: isBest ? report.pace : previous.pace,
+    mastered: SPATIAL_STEM_ORDER.filter((s) => mastered.has(s)),
+    stemAccuracy,
+    recent: [...(previous?.recent ?? []), report.score].slice(-8),
+  };
+  records[song.id] = record;
+  writeRecords(records);
+  return { previous, record };
+}
+
+export function deleteRecord(songId: string): void {
+  if (typeof window === 'undefined') return;
+  const records = loadRecords();
+  if (!records[songId]) return;
+  delete records[songId];
+  writeRecords(records);
+}
+
+/** Score the best run had at `time`, interpolated between samples. */
+export function paceAt(pace: readonly number[], time: number): number | null {
+  if (pace.length === 0 || time <= 0) return null;
+  const x = time / PACE_STEP_SEC - 1; // pace[i] is the score at (i + 1) * step
+  if (x < 0) return Math.round(pace[0] * (x + 1));
+  const i = Math.floor(x);
+  if (i >= pace.length - 1) return pace[pace.length - 1];
+  return Math.round(pace[i] + (pace[i + 1] - pace[i]) * (x - i));
+}

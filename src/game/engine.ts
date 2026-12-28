@@ -13,7 +13,11 @@ import {
   SPATIAL_STEM_ORDER,
   StemId,
   StemRuntimeState,
+  SWITCH_GRACE_SEC,
 } from './types';
+
+/** Extra leniency (s) for a second finger landing on a chord that already triggered. */
+const CHORD_STRAGGLER_GRACE = 0.06;
 
 export function getAvailableStems(song: HighwaySong): StemId[] {
   return SPATIAL_STEM_ORDER.filter((stem) => song.stems[stem].length > 0);
@@ -347,6 +351,7 @@ export function resetSongRuntime(state: EngineState): EngineState {
     stems,
     pressedLanes: Array(state.laneCount).fill(false),
     songTime: 0,
+    activeSince: undefined,
   };
 }
 
@@ -384,12 +389,14 @@ export function advancePlayback(
   let nextActiveHolds = stemRuntime.activeHolds;
   let nextDucked = stemRuntime.ducked;
   let changed = false;
+  // Judging runs on the player's calibrated clock; drawing keeps the audio clock.
+  const judgeTime = songTime - (state.inputOffsetSec ?? 0);
 
   // 1. Complete active holds whose tail has passed the judgment line.
   if (nextActiveHolds.length > 0) {
     const remaining: typeof nextActiveHolds = [];
     for (const hold of nextActiveHolds) {
-      if (songTime >= hold.endTime) {
+      if (judgeTime >= hold.endTime) {
         if (nextNoteStatus === stemRuntime.noteStatus) {
           nextNoteStatus = { ...stemRuntime.noteStatus };
         }
@@ -401,6 +408,7 @@ export function advancePlayback(
           lanes: [hold.triggerLane],
           songTime,
           chord: Boolean(hold.chordId),
+          holdSec: hold.lengthSec,
           changedNotes: [{ id: hold.noteId, status: 'hit' }],
         });
       } else {
@@ -417,10 +425,14 @@ export function advancePlayback(
   let missedChords: Set<string> | null = null;
   for (const note of stemNotes) {
     if (nextNoteStatus[note.id] !== 'pending') continue;
-    if (songTime > note.spotTime + HIT_WINDOW_LATE) {
+    if (judgeTime > note.spotTime + HIT_WINDOW_LATE) {
       if (nextNoteStatus === stemRuntime.noteStatus) {
         nextNoteStatus = { ...stemRuntime.noteStatus };
       }
+      // Notes that went by before the player could react to a switch here are not
+      // mistakes: they never cut the audio and never count against the run.
+      const wasPlayable =
+        state.activeSince === undefined || note.spotTime >= state.activeSince + SWITCH_GRACE_SEC;
       if (note.chordId) {
         if (!missedChords) missedChords = new Set<string>();
         if (missedChords.has(note.chordId)) continue;
@@ -435,7 +447,7 @@ export function advancePlayback(
             changedNotes.push({ id: m.id, status: 'missed' });
           }
         }
-        nextDucked = true;
+        if (wasPlayable) nextDucked = true;
         changed = true;
         events.push({
           type: 'miss',
@@ -443,12 +455,14 @@ export function advancePlayback(
           lanes: Array.from(new Set(lanes)),
           songTime,
           chord: true,
-          timingDelta: songTime - note.spotTime,
+          timingDelta: judgeTime - note.spotTime,
+          noteTime: note.spotTime,
+          stale: !wasPlayable,
           changedNotes,
         });
       } else {
         nextNoteStatus[note.id] = 'missed';
-        nextDucked = true;
+        if (wasPlayable) nextDucked = true;
         changed = true;
         events.push({
           type: 'miss',
@@ -456,7 +470,9 @@ export function advancePlayback(
           lanes: [getEffectiveLane(note.lane, state.laneCount, state.song.nativeLaneCount)],
           songTime,
           chord: false,
-          timingDelta: songTime - note.spotTime,
+          timingDelta: judgeTime - note.spotTime,
+          noteTime: note.spotTime,
+          stale: !wasPlayable,
           changedNotes: [{ id: note.id, status: 'missed' }],
         });
       }
@@ -486,11 +502,31 @@ export function advancePlayback(
 }
 
 /**
+ * A press that found no pending note is a bad strum, except when it cannot be a
+ * mistake: the lead-in countdown, while a sustain is held, or an extra finger on
+ * a note or chord that has just been hit.
+ */
+function isOverstrum(state: EngineState, lane: number, songTime: number): boolean {
+  const runtime = state.stems[state.activeStem];
+  if (songTime < 0 || runtime.activeHolds.length > 0) return false;
+  return !state.song.stems[state.activeStem].some((note) => {
+    const status = runtime.noteStatus[note.id];
+    if (status !== 'hit' && status !== 'holding') return false;
+    const delta = songTime - note.spotTime;
+    return (
+      delta >= -HIT_WINDOW_EARLY &&
+      delta <= HIT_WINDOW_LATE + CHORD_STRAGGLER_GRACE &&
+      getEffectiveLane(note.lane, state.laneCount, state.song.nativeLaneCount) === lane
+    );
+  });
+}
+
+/**
  * Whole-column press handler (game-rules.md):
  * - Press anywhere in lane; timing decides.
  * - Chords: pressing ANY member triggers the entire chord at this press's timing.
- * - Empty taps are harmless silence (never duck).
- * - Hitting restores a ducked stem.
+ * - A tap with no note to hit is a bad strum: it cuts the part (see isOverstrum).
+ * - One hit brings a cut part straight back.
  */
 export function handleLanePress(
   state: EngineState,
@@ -513,6 +549,7 @@ export function handleLanePress(
   const stemRuntime = state.stems[activeId];
 
   // Find closest pending note whose effective lane matches OR belongs to a chord with a member in this lane.
+  const judgeTime = songTime - (state.inputOffsetSec ?? 0);
   let bestNote: ChartNote | null = null;
   let bestDist = Infinity;
 
@@ -521,7 +558,7 @@ export function handleLanePress(
     const effLane = getEffectiveLane(note.lane, state.laneCount, state.song.nativeLaneCount);
     if (effLane !== lane) continue;
 
-    const delta = songTime - note.spotTime;
+    const delta = judgeTime - note.spotTime;
     if (delta < -HIT_WINDOW_EARLY || delta > HIT_WINDOW_LATE) continue;
     const absDelta = Math.abs(delta);
     if (absDelta < bestDist) {
@@ -531,9 +568,15 @@ export function handleLanePress(
   }
 
   if (!bestNote) {
-    // Rule 4: Empty taps are harmless silence.
+    const overstrum = isOverstrum(state, lane, judgeTime);
     return {
-      state: { ...state, pressedLanes },
+      state: {
+        ...state,
+        pressedLanes,
+        stems: overstrum
+          ? { ...state.stems, [activeId]: { ...stemRuntime, ducked: true } }
+          : state.stems,
+      },
       events: [
         {
           type: 'empty_tap',
@@ -541,13 +584,21 @@ export function handleLanePress(
           lanes: [lane],
           songTime,
           chord: false,
+          overstrum,
         },
       ],
     };
   }
 
-  // Trigger full chord group if chordId is present (Rule 3).
-  const members = getChordMembers(stemNotes, bestNote);
+  // Trigger full chord group if chordId is present (Rule 3). Notes on the same
+  // beat line that share an on-screen lane (5 lanes shown as 4) are one target too.
+  const members = [...getChordMembers(stemNotes, bestNote)];
+  const stackedTime = bestNote.spotTime;
+  for (const note of stemNotes) {
+    if (Math.abs(note.spotTime - stackedTime) > 0.005 || members.includes(note)) continue;
+    if (getEffectiveLane(note.lane, state.laneCount, state.song.nativeLaneCount) !== lane) continue;
+    for (const m of getChordMembers(stemNotes, note)) if (!members.includes(m)) members.push(m);
+  }
   const nextNoteStatus = { ...stemRuntime.noteStatus };
   const nextActiveHolds = stemRuntime.activeHolds.slice();
   const hitLanes: number[] = [];
@@ -566,6 +617,7 @@ export function handleLanePress(
         chordId: m.chordId,
         endTime: m.spotTime + m.length,
         triggerLane: lane,
+        lengthSec: m.length,
       });
       changedNotes.push({ id: m.id, status: 'holding' });
       startedHold = true;
@@ -575,22 +627,15 @@ export function handleLanePress(
     }
   }
 
-  // Rule 5: Hitting restores all ducked stems (shared recovery across stems; ducking remains per-stem).
-  const nextActiveStemRuntime: StemRuntimeState = {
-    ducked: false,
-    noteStatus: nextNoteStatus,
-    activeHolds: nextActiveHolds,
-  };
-
+  // Guitar Hero recovery: a single hit restores the part at once.
   const nextStems: Record<StemId, StemRuntimeState> = {
     ...state.stems,
-    [activeId]: nextActiveStemRuntime,
+    [activeId]: {
+      ducked: false,
+      noteStatus: nextNoteStatus,
+      activeHolds: nextActiveHolds,
+    },
   };
-  for (const stemId of SPATIAL_STEM_ORDER) {
-    if (stemId !== activeId && nextStems[stemId].ducked) {
-      nextStems[stemId] = { ...nextStems[stemId], ducked: false };
-    }
-  }
 
   return {
     state: {
@@ -604,8 +649,9 @@ export function handleLanePress(
         stem: activeId,
         lanes: Array.from(new Set(hitLanes)),
         songTime,
-        chord: members.length > 1,
-        timingDelta: songTime - bestNote.spotTime,
+        chord: new Set(hitLanes).size > 1,
+        timingDelta: judgeTime - bestNote.spotTime,
+        noteTime: bestNote.spotTime,
         changedNotes,
       },
     ],
@@ -645,6 +691,8 @@ export function handleLaneRelease(
   let completedAny = false;
   let completedChord = false;
   let failedChord = false;
+  let completedSec = 0;
+  let failedSec = 0;
   let nextDucked = stemRuntime.ducked;
   const events: EngineFeedbackEvent[] = [];
 
@@ -656,14 +704,16 @@ export function handleLaneRelease(
       remaining.push(hold);
       continue;
     }
-    if (songTime >= hold.endTime - HOLD_TAIL_GRACE) {
+    if (songTime - (state.inputOffsetSec ?? 0) >= hold.endTime - HOLD_TAIL_GRACE) {
       nextNoteStatus[hold.noteId] = 'hit';
       completedAny = true;
+      completedSec += hold.lengthSec ?? 0;
       completedNotes.push({ id: hold.noteId, status: 'hit' });
       if (hold.chordId) completedChord = true;
     } else {
       nextNoteStatus[hold.noteId] = 'missed';
       failedAny = true;
+      failedSec += hold.lengthSec ?? 0;
       failedNotes.push({ id: hold.noteId, status: 'missed' });
       if (hold.chordId) failedChord = true;
       nextDucked = true;
@@ -681,6 +731,7 @@ export function handleLaneRelease(
       lanes: [lane],
       songTime,
       chord: completedChord,
+      holdSec: completedSec,
       changedNotes: completedNotes,
     });
   }
@@ -691,6 +742,7 @@ export function handleLaneRelease(
       lanes: [lane],
       songTime,
       chord: failedChord,
+      holdSec: failedSec,
       changedNotes: failedNotes,
     });
   }
@@ -744,11 +796,7 @@ export function switchStem(
     }
     nextStems = {
       ...state.stems,
-      [prevId]: {
-        ducked: true,
-        noteStatus: nextNoteStatus,
-        activeHolds: [],
-      },
+      [prevId]: { ducked: false, noteStatus: nextNoteStatus, activeHolds: [] },
     };
     events.push({
       type: 'hold_fail',
@@ -756,8 +804,15 @@ export function switchStem(
       lanes: Array.from(new Set(abandonedLanes)),
       songTime: state.songTime,
       chord: false,
+      holdSec: prevRuntime.activeHolds.reduce((sum, h) => sum + (h.lengthSec ?? 0), 0),
       changedNotes: failedNotes,
+      bySwitch: true,
     });
+  }
+
+  // Only the part you are playing can be cut out; the one you leave rejoins the band.
+  if (nextStems[prevId].ducked) {
+    nextStems = { ...nextStems, [prevId]: { ...nextStems[prevId], ducked: false } };
   }
 
   events.push({
@@ -772,6 +827,7 @@ export function switchStem(
     state: {
       ...state,
       activeStem: targetStem,
+      activeSince: state.songTime,
       stems: nextStems,
     },
     events,

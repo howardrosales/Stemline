@@ -39,6 +39,10 @@ export interface RenderFrameSnapshot {
   songTime: number;
   ducked: boolean;
   pressedMask: number; // bit i = lane i pressed
+  /** 0..1 venue intensity from the current run. */
+  energy?: number;
+  /** false = hold the venue still. */
+  motion?: boolean;
   /** 1 when songTime is actively advancing, 0 when frozen (pause, countdown hold, ended, title). */
   clockRate?: number;
   /** Compact delta pairs [noteIdx, statusCode, ...] for activeStem only (empty on steady frames). */
@@ -60,4 +64,5 @@ export type WorkerInMessage =
   | { type: 'frame'; snapshot: RenderFrameSnapshot }
   | { type: 'burst'; lane: number; laneCount: number; isChord: boolean }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }
+  | { type: 'flare' }
   | { type: 'dispose' };

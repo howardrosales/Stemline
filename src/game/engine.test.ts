@@ -72,14 +72,16 @@ test('presence rule only includes stems with notes and spawns on busiest stem in
   assert.equal(getSpawnStem(song), 'guitar');
 });
 
-test('empty tap is harmless silence and never ducks the stem', () => {
+test('a tap with no note is a bad strum that cuts the part but counts no miss', () => {
   const song = makeFixtureSong();
   let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
 
   const { state: next, events } = handleLanePress(state, 3, 1.0);
   assert.equal(events[0].type, 'empty_tap');
-  assert.equal(next.stems.drums.ducked, false);
+  assert.equal(events[0].overstrum, true);
+  assert.equal(next.stems.drums.ducked, true);
+  assert.equal(computeSongSummary(next).totalMissed, 0);
 });
 
 test('missing a note ducks the active stem and hitting the next note restores it', () => {
@@ -100,43 +102,41 @@ test('missing a note ducks the active stem and hitting the next note restores it
   assert.equal(restored.events[0].type, 'hit');
 });
 
-test('ducking is isolated per stem, while recovering on the active stem recovers all previously ducked stems', () => {
+test('only the part being played can be cut; a part you leave rejoins the mix', () => {
   const song = makeFixtureSong();
   let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
-
-  // Miss d1 on drums (at 1.0s) -> ONLY drums is ducked
   state = advancePlayback(state, 1.25).state;
   assert.equal(state.stems.drums.ducked, true);
-  assert.equal(state.stems.bass.ducked, false);
-  assert.equal(state.stems.guitar.ducked, false);
 
-  // Switch to guitar -> drums remains ducked; switching alone does not recover it
   state = switchStem(state, 'guitar').state;
-  assert.equal(state.stems.drums.ducked, true);
+  assert.equal(state.stems.drums.ducked, false);
+
+  // c1 expired before the switch: still counted missed, but the guitar is not cut.
+  state = advancePlayback(state, 1.3).state;
+  assert.equal(state.stems.guitar.noteStatus.g1, 'missed');
   assert.equal(state.stems.guitar.ducked, false);
 
-  // Miss chord c1 on guitar (at 1.0s, already past late window) -> guitar ducks without affecting bass
-  state = advancePlayback(state, 1.25).state;
-  assert.equal(state.stems.drums.ducked, true);
+  // c2 is missed while playing guitar, so it is cut.
+  state = advancePlayback(state, 2.2).state;
   assert.equal(state.stems.guitar.ducked, true);
-  assert.equal(state.stems.bass.ducked, false);
+});
 
-  // Hit guitar hold c2 (at 2.0s) -> recovers guitar AND recovers drums together
-  state = handleLanePress(state, 2, 2.0).state;
-  assert.equal(state.stems.guitar.ducked, false);
-  assert.equal(state.stems.drums.ducked, false);
-  assert.equal(state.stems.bass.ducked, false);
+test('extra fingers and taps during a sustain are not bad strums', () => {
+  const song = makeFixtureSong();
+  const start: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
 
-  // Also test clean switch + hit directly restoring an earlier ducked stem
-  state = switchStem(state, 'drums').state;
-  state = advancePlayback(state, 2.25).state; // miss d3 -> drums ducks
-  assert.equal(state.stems.drums.ducked, true);
-  state = switchStem(state, 'bass').state; // bass starts unducked
-  assert.equal(state.stems.bass.ducked, false);
-  state = handleLanePress(state, 0, 2.5).state; // hit b2 on bass -> recovers drums too
-  assert.equal(state.stems.drums.ducked, false);
-  assert.equal(state.stems.bass.ducked, false);
+  const chord = handleLanePress(start, 1, 1.0);
+  const second = handleLanePress(chord.state, 3, 1.02);
+  assert.equal(second.events[0].overstrum, false);
+  assert.equal(second.state.stems.guitar.ducked, false);
+
+  const holding = handleLanePress(switchStem(start, 'bass').state, 1, 1.0);
+  const stray = handleLanePress(holding.state, 3, 1.3);
+  assert.equal(stray.events[0].overstrum, false);
+
+  const countdown = handleLanePress(start, 0, -1);
+  assert.equal(countdown.events[0].overstrum, false);
 });
 
 test('chord triggers entire group when pressing any member lane', () => {
@@ -175,7 +175,7 @@ test('holds complete when held through tail and fail + duck when released early'
   assert.equal(afterRelease.state.stems.bass.ducked, false);
 });
 
-test('switching stem mid-hold abandons the hold, fails it, and ducks previous stem', () => {
+test('switching stem mid-hold fails the hold but the part left behind keeps playing', () => {
   const song = makeFixtureSong();
   let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
   state = switchStem(state, 'bass').state;
@@ -185,7 +185,7 @@ test('switching stem mid-hold abandons the hold, fails it, and ducks previous st
 
   assert.equal(switched.state.activeStem, 'drums');
   assert.equal(switched.state.stems.bass.noteStatus.b1, 'missed');
-  assert.equal(switched.state.stems.bass.ducked, true);
+  assert.equal(switched.state.stems.bass.ducked, false);
   assert.equal(switched.state.stems.bass.activeHolds.length, 0);
   assert.equal(switched.state.stems.drums.ducked, false);
 });
@@ -434,3 +434,21 @@ test('events emit signed timingDelta and exact changedNotes deltas for O(1) rend
 });
 
 
+
+test('one hit restores a cut part, and a rest alone does not', () => {
+  const song = makeFixtureSong();
+  Object.assign(song.stems, {
+    drums: [1, 2, 6].map((t, i) => ({
+      id: `r${i}`, stem: 'drums' as const, spotTime: t, lane: 0, type: 'tap' as const, length: 0,
+    })),
+  });
+  let state: ReturnType<typeof createInitialState> = { ...createInitialState(song, 4), phase: 'playing', activeStem: 'drums' };
+  state = advancePlayback(state, 1.3).state;
+  assert.equal(state.stems.drums.ducked, true);
+  state = handleLanePress(state, 0, 2).state;
+  assert.equal(state.stems.drums.ducked, false);
+  state = advancePlayback(state, 6.3).state;
+  assert.equal(state.stems.drums.ducked, true);
+  state = advancePlayback(state, 7.9).state;
+  assert.equal(state.stems.drums.ducked, true);
+});

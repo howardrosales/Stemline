@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ImportProgress, importStemlineBatch } from '../audio/bundleImport';
 import { PlayableSongBundle, RealStemSongBundle, StemAudioEngine } from '../audio/stemSynth';
+import { CHARTER_VERSION, applyAudioCharts } from '../audio/audioCharting';
 import {
   BestMissesResult,
   deleteBestMisses,
@@ -25,15 +26,21 @@ import {
   saveBestMisses,
   saveStoredTracks,
   saveUserPrefs,
+  updateStoredSong,
 } from '../audio/trackLibraryStorage';
+import { commitRun, deleteRecord, loadRecords, recordFor, RecordsMap } from '../audio/runRecords';
+import { STEM_THEMES } from '../game/rendering/atmosphere';
+import { buildReport } from '../game/scoring/report';
+import { RunScorer, ScoreCallout } from '../game/scoring/scorer';
 import { BackendFilesModal } from './BackendFilesModal';
+import { ResultsScreen, RunResult } from './ResultsScreen';
+import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
+import { SongRecordLine } from './SongRecordLine';
 import { DEMO_SONGS } from '../game/demoSongs';
 import {
   COUNTDOWN_SECONDS,
-  SongSummary,
   advancePlayback,
   clearAllPressedLanes,
-  computeSongSummary,
   createInitialState,
   finalizeSongEnd,
   handleLanePress,
@@ -45,6 +52,7 @@ import {
   shouldStartWithCountdown,
   switchStem as applySwitchStem,
 } from '../game/engine';
+import { makeTwoThumbPlayable } from '../game/twoThumbs';
 import { HighwayRenderer } from '../game/renderer';
 import {
   EngineFeedbackEvent,
@@ -114,7 +122,20 @@ export function HighwayGame() {
   const [muted, setMuted] = useState<boolean>(false);
   const [previewPaused, setPreviewPaused] = useState<boolean>(false);
   const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null);
-  const [songSummary, setSongSummary] = useState<SongSummary | null>(null);
+  const [runResult, setRunResult] = useState<RunResult | null>(null);
+  const [records, setRecords] = useState<RecordsMap>(() => loadRecords());
+  const [inputOffsetMs, setInputOffsetMs] = useState<number>(initialPrefs.inputOffsetMs ?? 0);
+  const [venueMotion, setVenueMotion] = useState<boolean>(
+    () =>
+      initialPrefs.venueMotion ??
+      !(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+  const inputOffsetRef = useRef<number>(inputOffsetMs);
+  const venueMotionRef = useRef<boolean>(venueMotion);
+  const scorerRef = useRef<RunScorer | null>(null);
+  const bestPaceRef = useRef<number[] | null>(null);
+  const hudRef = useRef<RunHudHandle | null>(null);
+  const meterRefs = useRef<Partial<Record<StemId, HTMLSpanElement | null>>>({});
   const [summaryBest, setSummaryBest] = useState<BestMissesResult | null>(null);
   const [bestMissesMap, setBestMissesMap] = useState<Record<string, number>>(() =>
     loadBestMissesMap()
@@ -134,6 +155,7 @@ export function HighwayGame() {
   const resumeAfterSettingsRef = useRef<boolean>(false);
   const showBackendFilesRef = useRef<boolean>(false);
   showBackendFilesRef.current = showBackendFiles;
+  const previewDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Saved user tracks come first so uploaded music is immediately at hand
   const allBundles = useMemo<PlayableSongBundle[]>(
@@ -183,6 +205,49 @@ export function HighwayGame() {
     }
   }, []);
 
+  /** Redraws score, stem meters and venue intensity from the current run. */
+  const refreshRunUi = useCallback(() => {
+    const scorer = scorerRef.current;
+    const time = Math.max(0, stateRef.current.songTime);
+    if (scorer) {
+      hudRef.current?.update(scorer, time, bestPaceRef.current);
+      rendererRef.current?.setEnergy(scorer.layers(time) * 0.2 + Math.min(1, scorer.streak / 50) * 0.4);
+    } else {
+      rendererRef.current?.setEnergy(0);
+    }
+    for (const stem of SPATIAL_STEM_ORDER) {
+      paintStemMeter(meterRefs.current[stem], scorer, stem, time);
+    }
+  }, []);
+
+  /** Fresh scorer for a run that starts from the top. */
+  const startRun = useCallback(() => {
+    stateRef.current = { ...stateRef.current, inputOffsetSec: inputOffsetRef.current / 1000 };
+    const { song, activeStem: stem } = stateRef.current;
+    scorerRef.current = new RunScorer(song, stem);
+    bestPaceRef.current = recordFor(loadRecords(), song)?.pace ?? null;
+    refreshRunUi();
+  }, [refreshRunUi]);
+
+  const celebrate = useCallback((callout: ScoreCallout) => {
+    const theme = STEM_THEMES[callout.stem];
+    if (callout.kind === 'fullband') {
+      hudRef.current?.callout('Full band!', '#FFD86B');
+    } else if (callout.kind === 'lock') {
+      hudRef.current?.callout(`${STEM_LABELS[callout.stem]} locked · +1×`, theme.accent);
+    } else {
+      hudRef.current?.callout(`${STEM_LABELS[callout.stem]} lock lost`, '#FF8A7C');
+    }
+    if (callout.kind !== 'break') rendererRef.current?.flare();
+  }, []);
+
+  /** Tap time straight from the audio clock, not the last animation frame. */
+  const liveSongTime = useCallback((s: EngineState) => {
+    const now = audioRef.current?.getSongTime();
+    if (s.songTime < 0 || resumeCountdownRef.current > 0 || now === undefined) return s.songTime;
+    return now > s.songTime && now - s.songTime < 0.1 ? now : s.songTime;
+  }, []);
+
   const applyFeedbackEffects = useCallback(
     (events: EngineFeedbackEvent[], flushNow = false) => {
       const audio = audioRef.current;
@@ -195,7 +260,6 @@ export function HighwayGame() {
         for (let i = 0; i < events.length; i++) {
           const ev = events[i];
           if (ev.changedNotes && ev.changedNotes.length > 0) {
-            renderer.applyNoteDeltas(ev.stem, ev.changedNotes, s.stems[ev.stem].noteStatus);
             hasDelta = true;
           }
         }
@@ -205,8 +269,16 @@ export function HighwayGame() {
         }
       }
 
+      const callouts = scorerRef.current?.apply(events) ?? [];
+      for (const callout of callouts) celebrate(callout);
+      if (events.length > 0) refreshRunUi();
+
       for (let i = 0; i < events.length; i++) {
         const ev = events[i];
+        if (ev.type === 'miss' && !ev.stale) renderer?.showTimingFeedback(ev.timingDelta ?? 0, true);
+        if (ev.type === 'switch' && s.phase === 'playing') {
+          hudRef.current?.callout(STEM_THEMES[ev.stem].venue, STEM_THEMES[ev.stem].accent);
+        }
         if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
           if (renderer) {
             for (const lane of ev.lanes) {
@@ -216,14 +288,12 @@ export function HighwayGame() {
               renderer.showTimingFeedback(ev.timingDelta, false);
             }
           }
-          if (ev.type === 'hit' || ev.type === 'hold_start') {
-            audio?.resetStemGains();
-          } else {
-            audio?.setStemDucked(ev.stem, false);
-          }
+          // No sound of its own on a hit: as in Guitar Hero, hearing your part is the reward.
           duckDirty = true;
         } else if (ev.type === 'miss' || ev.type === 'hold_fail') {
-          audio?.setStemDucked(ev.stem, true);
+          duckDirty = true;
+        } else if (ev.type === 'empty_tap' && ev.overstrum) {
+          audio?.playOverstrum();
           duckDirty = true;
         } else if (ev.type === 'switch') {
           audio?.setActiveStem(ev.stem);
@@ -232,10 +302,14 @@ export function HighwayGame() {
       }
 
       if (duckDirty) {
+        // The mix always mirrors engine state: cut on a mistake, back on the next hit.
+        for (const stem of SPATIAL_STEM_ORDER) {
+          audio?.setStemMuted(stem, s.stems[stem].ducked);
+        }
         syncStemUi();
       }
     },
-    [syncStemUi]
+    [celebrate, refreshRunUi, syncStemUi]
   );
 
   const pauseGame = useCallback(() => {
@@ -312,8 +386,9 @@ export function HighwayGame() {
     const next = { ...base, phase: 'playing' as const, songTime: startTime };
     activePointersRef.current.clear();
     stateRef.current = next;
+    startRun();
     setSettingsOpen(false);
-    setSongSummary(null);
+    setRunResult(null);
     setSummaryBest(null);
     resumeAfterSettingsRef.current = false;
     setPhase('playing');
@@ -329,10 +404,15 @@ export function HighwayGame() {
     syncBodyState('playing');
     wakeRenderRef.current();
     (document.activeElement as HTMLElement | null)?.blur?.();
-  }, [syncBodyState, syncStemUi]);
+  }, [startRun, syncBodyState, syncStemUi]);
 
   const selectAndPreviewBundle = useCallback(
     async (bundle: PlayableSongBundle, fromGesture = true) => {
+      if (previewDebounceTimerRef.current) {
+        clearTimeout(previewDebounceTimerRef.current);
+        previewDebounceTimerRef.current = null;
+      }
+
       const seq = ++decodeSeqRef.current;
       resumeCountdownRef.current = 0;
       previewPausedRef.current = false;
@@ -341,6 +421,9 @@ export function HighwayGame() {
       setSongId(bundle.song.id);
       saveUserPrefs({ lastSongId: bundle.song.id });
       setBundleError(null);
+      setDecodingId(null);
+      setDecodingTitle(null);
+      setBundleLoading(false);
       activePointersRef.current.clear();
 
       const next = createInitialState(
@@ -351,7 +434,9 @@ export function HighwayGame() {
       next.muted = stateRef.current.muted;
       next.phase = 'title';
       stateRef.current = next;
-      setSongSummary(null);
+      scorerRef.current = null;
+      refreshRunUi();
+      setRunResult(null);
       setSummaryBest(null);
       setCountdownDisplay(null);
       syncStemUi();
@@ -372,7 +457,20 @@ export function HighwayGame() {
         'audioBuffers' in bundle &&
         (Object.keys(bundle.audioBuffers).length > 0 || Boolean(bundle.backingAudio));
 
-      if (needsDecode) {
+      if (!needsDecode || audio.isBundleReady(bundle)) {
+        setDecodingId(null);
+        setDecodingTitle(null);
+        if (stateRef.current.phase === 'title' && !previewPausedRef.current) {
+          audio.start(0);
+        }
+        return;
+      }
+
+      // Debounce the heavy audio stem decode so rapidly navigating tracks remains instant and lightweight
+      previewDebounceTimerRef.current = setTimeout(async () => {
+        previewDebounceTimerRef.current = null;
+        if (seq !== decodeSeqRef.current) return;
+
         setDecodingId(bundle.song.id);
         setDecodingTitle(bundle.song.title);
         try {
@@ -385,19 +483,17 @@ export function HighwayGame() {
           }
           return;
         }
+
         if (seq !== decodeSeqRef.current) return;
         setDecodingId(null);
         setDecodingTitle(null);
-      } else {
-        setDecodingId(null);
-        setDecodingTitle(null);
-      }
 
-      if (stateRef.current.phase === 'title' && !previewPausedRef.current) {
-        audio.start(0);
-      }
+        if (stateRef.current.phase === 'title' && !previewPausedRef.current) {
+          audio.start(0);
+        }
+      }, 250);
     },
-    [syncBodyState, syncStemUi]
+    [refreshRunUi, syncBodyState, syncStemUi]
   );
 
   const handlePreviewIconClick = useCallback(
@@ -443,6 +539,10 @@ export function HighwayGame() {
   );
 
   const goToMenu = useCallback(() => {
+    if (previewDebounceTimerRef.current) {
+      clearTimeout(previewDebounceTimerRef.current);
+      previewDebounceTimerRef.current = null;
+    }
     decodeSeqRef.current += 1;
     resumeCountdownRef.current = 0;
     previewPausedRef.current = false;
@@ -455,8 +555,10 @@ export function HighwayGame() {
     );
     next.muted = stateRef.current.muted;
     stateRef.current = next;
+    scorerRef.current = null;
+    refreshRunUi();
     setSettingsOpen(false);
-    setSongSummary(null);
+    setRunResult(null);
     setSummaryBest(null);
     resumeAfterSettingsRef.current = false;
     setDecodingId(null);
@@ -475,14 +577,21 @@ export function HighwayGame() {
       audio.setFocusMix(false, next.activeStem);
       audio.start(0);
     }
-  }, [syncBodyState, syncStemUi]);
+  }, [refreshRunUi, syncBodyState, syncStemUi]);
 
   /**
    * Launches the playable chart for `bundle`. Reuses already-decoded menu preview
    * buffers when available so hitting Play is instantaneous.
    */
   const playBundle = useCallback(
-    async (bundle: PlayableSongBundle) => {
+    async (requested: PlayableSongBundle) => {
+      // A saved track may have been re-charted since this button's bundle was captured.
+      const bundle =
+        allBundlesRef.current.find((b) => b.song.id === requested.song.id) ?? requested;
+      if (previewDebounceTimerRef.current) {
+        clearTimeout(previewDebounceTimerRef.current);
+        previewDebounceTimerRef.current = null;
+      }
       const seq = ++decodeSeqRef.current;
       resumeCountdownRef.current = 0;
       bundleRef.current = bundle;
@@ -504,16 +613,15 @@ export function HighwayGame() {
       );
       base.muted = stateRef.current.muted;
 
-      if (alreadyReady && audio) {
-        audio.pause();
-        audio.restart();
-        audio.unlockFromGesture();
-      } else if (audio) {
+      if (audio) {
+        // Always load: Play can be pressed on a song that was never previewed, while
+        // the engine still holds whichever song was previewed last.
         audio.pause();
         audio.load(bundle);
-        audio.ensureContext();
+        audio.unlockFromGesture();
 
         const needsDecode =
+          !alreadyReady &&
           'audioBuffers' in bundle &&
           (Object.keys(bundle.audioBuffers).length > 0 || Boolean(bundle.backingAudio));
 
@@ -553,9 +661,12 @@ export function HighwayGame() {
       const startTime = useCountdown ? -COUNTDOWN_SECONDS : 0;
       previewPausedRef.current = false;
       setPreviewPaused(false);
-      setSongSummary(null);
+      setRunResult(null);
       setSummaryBest(null);
       stateRef.current = { ...base, phase: 'playing', songTime: startTime };
+      // Returning to the tab mid-decode can restart the preview; silence it first.
+      audio?.pause();
+      startRun();
       setPhase('playing');
       setCountdownDisplay(useCountdown ? COUNTDOWN_SECONDS : null);
       if (useCountdown) {
@@ -570,7 +681,7 @@ export function HighwayGame() {
       wakeRenderRef.current();
       (document.activeElement as HTMLElement | null)?.blur?.();
     },
-    [syncBodyState, syncStemUi]
+    [startRun, syncBodyState, syncStemUi]
   );
 
   const openSettings = useCallback(() => {
@@ -691,7 +802,10 @@ export function HighwayGame() {
       } catch {
         // Non-fatal if browser storage refused deletion
       }
+      StemAudioEngine.evictTrack(targetId);
       deleteBestMisses(targetId);
+      deleteRecord(targetId);
+      setRecords(loadRecords());
       setBestMissesMap((prev) => {
         if (!Object.prototype.hasOwnProperty.call(prev, targetId)) return prev;
         const next = { ...prev };
@@ -741,17 +855,65 @@ export function HighwayGame() {
     wakeRenderRef.current();
   }, []);
 
+  const handleChangeInputOffset = useCallback((ms: number) => {
+    inputOffsetRef.current = ms;
+    setInputOffsetMs(ms);
+    stateRef.current = { ...stateRef.current, inputOffsetSec: ms / 1000 };
+    saveUserPrefs({ inputOffsetMs: ms });
+  }, []);
+
+  const handleToggleVenueMotion = useCallback(() => {
+    const next = !venueMotionRef.current;
+    venueMotionRef.current = next;
+    setVenueMotion(next);
+    rendererRef.current?.setMotion(next);
+    saveUserPrefs({ venueMotion: next });
+    wakeRenderRef.current();
+  }, []);
+
+  // Re-chart tracks saved before the audio-driven engines, one at a time in the background.
+  const importedRef = useRef<RealStemSongBundle[]>([]);
+  importedRef.current = importedBundles;
+  const upgradeSavedCharts = useCallback(async (stored: RealStemSongBundle[], cancelled: () => boolean) => {
+    for (const bundle of stored) {
+      if (cancelled()) return;
+      if (bundle.song.charterVersion === CHARTER_VERSION) continue;
+      // Decoding and charting would cause frame drops mid-song, so wait for a break.
+      while (stateRef.current.phase === 'playing' && !cancelled()) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      if (cancelled()) return;
+      const song = await applyAudioCharts(bundle.song, bundle.audioBuffers, {}, stateRef.current.laneCount);
+      if (cancelled()) return;
+      if (song === bundle.song) continue;
+      const next = importedRef.current.map((b) => (b.song.id === song.id ? { ...b, song } : b));
+      importedRef.current = next;
+      setImportedBundles(next);
+      // Old best scores belong to the old chart.
+      deleteBestMisses(song.id);
+      deleteRecord(song.id);
+      setRecords(loadRecords());
+      setBestMissesMap(loadBestMissesMap());
+      await updateStoredSong(song);
+    }
+  }, []);
+
   // Load persisted user tracks from IndexedDB on mount
   useEffect(() => {
     let cancelled = false;
     void loadStoredTracks()
-      .then((stored) => {
+      .then((saved) => {
         if (cancelled) return;
+        // Charts saved by earlier versions get the two-thumb rule as they load.
+        const stored = saved.map((b) => ({ ...b, song: makeTwoThumbPlayable(b.song) }));
         setImportedBundles(stored);
+        importedRef.current = stored;
         setLibraryReady(true);
+        upgradeSavedCharts(stored, () => cancelled).catch(() => {});
 
         const lastId = initialPrefs.lastSongId;
-        if (lastId && stateRef.current.phase === 'title') {
+        // Skip if the player already picked something while the library was loading.
+        if (lastId && stateRef.current.phase === 'title' && bundleRef.current === initialBundle) {
           const matched = stored.find((b) => b.song.id === lastId);
           if (matched) {
             void selectAndPreviewBundle(matched, false);
@@ -765,7 +927,7 @@ export function HighwayGame() {
     return () => {
       cancelled = true;
     };
-  }, [initialPrefs.lastSongId, selectAndPreviewBundle]);
+  }, [initialBundle, initialPrefs.lastSongId, selectAndPreviewBundle, upgradeSavedCharts]);
 
   // Mount Canvas renderer, Web Audio engine, and 60fps loop once
   useEffect(() => {
@@ -778,6 +940,7 @@ export function HighwayGame() {
 
     rendererRef.current = renderer;
     audioRef.current = audio;
+    renderer.setMotion(venueMotionRef.current);
 
     document.body.dataset.lanes = String(stateRef.current.laneCount);
     syncBodyState(stateRef.current.phase);
@@ -799,6 +962,7 @@ export function HighwayGame() {
         phase: 'playing',
         songTime: useCountdown ? -COUNTDOWN_SECONDS : 0,
       };
+      startRun();
       setPhase('playing');
       audio.setFocusMix(true, initS.activeStem);
       if (useCountdown) {
@@ -901,14 +1065,39 @@ export function HighwayGame() {
             resumeCountdownRef.current = 0;
             activePointersRef.current.clear();
             const ended = finalizeSongEnd(s);
-            const summary = computeSongSummary(ended);
-            const bestResult = saveBestMisses(ended.song.id, summary.totalMissed);
             stateRef.current = ended;
             setCountdownDisplay(null);
-            setSongSummary(summary);
-            setSummaryBest(bestResult);
-            if (bestResult.isNewBest) {
-              setBestMissesMap((prev) => ({ ...prev, [ended.song.id]: bestResult.best }));
+            const scorer = scorerRef.current;
+            if (scorer) {
+              // Sustains still held when the song ends count as carried.
+              applyFeedbackEffects(
+                s.stems[s.activeStem].activeHolds.map((hold) => ({
+                  type: 'hold_complete' as const,
+                  stem: s.activeStem,
+                  lanes: [],
+                  songTime: ended.song.duration,
+                  chord: false,
+                  holdSec: hold.lengthSec,
+                }))
+              );
+              scorer.finish(ended.song.duration);
+              const report = buildReport(scorer);
+              // A run with nothing played is not worth recording.
+              const saved = report.totalHits > 0 ? commitRun(ended.song, report) : null;
+              if (saved) {
+                const bestResult = saveBestMisses(ended.song.id, report.totalMissed);
+                setSummaryBest(bestResult);
+                if (bestResult.isNewBest) {
+                  setBestMissesMap((prev) => ({ ...prev, [ended.song.id]: bestResult.best }));
+                }
+                setRecords(loadRecords());
+              }
+              setRunResult({
+                report,
+                previous: saved ? saved.previous : recordFor(loadRecords(), ended.song),
+                record: saved ? saved.record : recordFor(loadRecords(), ended.song),
+                duration: ended.song.duration,
+              });
             }
             setPhase('ended');
             syncStemUi();
@@ -924,6 +1113,11 @@ export function HighwayGame() {
               applyFeedbackEffects(events);
             }
           }
+        }
+
+        if (stateRef.current.phase === 'playing') {
+          scorerRef.current?.advance(Math.max(0, stateRef.current.songTime));
+          refreshRunUi();
         }
 
         if (timeDisplayRef.current) {
@@ -990,6 +1184,10 @@ export function HighwayGame() {
       disposed = true;
       loopActive = false;
       wakeRenderRef.current = () => {};
+      if (previewDebounceTimerRef.current) {
+        clearTimeout(previewDebounceTimerRef.current);
+        previewDebounceTimerRef.current = null;
+      }
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('blur', releaseAll);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -998,7 +1196,7 @@ export function HighwayGame() {
       rendererRef.current = null;
       audioRef.current = null;
     };
-  }, [applyFeedbackEffects, syncBodyState]);
+  }, [applyFeedbackEffects, refreshRunUi, startRun, syncBodyState]);
 
   // Keyboard bindings: osu!mania 4K (D F J K) & 5K (D F Space J K), 1-5 stem switch, Esc/P/Space(4K) pause toggle, M mute, R restart
   useEffect(() => {
@@ -1036,6 +1234,12 @@ export function HighwayGame() {
       }
 
       const s = stateRef.current;
+
+      // A keyboard-focused button keeps its own action (another row's Play, "Song menu"...).
+      if ((s.phase === 'title' || s.phase === 'ended') && (e.code === 'Enter' || e.code === 'Space')) {
+        const control = (e.target as HTMLElement | null)?.closest?.('button, input, summary, a');
+        if (control && control.getAttribute('data-select-song') !== bundleRef.current.song.id) return;
+      }
 
       if (s.phase === 'title') {
         if (e.code === 'Enter' || e.code === 'Space') {
@@ -1092,7 +1296,7 @@ export function HighwayGame() {
       const lane = laneMap[e.code];
       if (lane !== undefined && lane < s.laneCount && s.phase === 'playing' && resumeCountdownRef.current <= 0) {
         e.preventDefault();
-        const { state: next, events } = handleLanePress(s, lane, s.songTime);
+        const { state: next, events } = handleLanePress(s, lane, liveSongTime(s));
         stateRef.current = next;
         applyFeedbackEffects(events, true);
       }
@@ -1102,8 +1306,10 @@ export function HighwayGame() {
       const s = stateRef.current;
       const laneMap = s.laneCount === 4 ? keyMap4 : keyMap5;
       const lane = laneMap[e.code];
-      if (lane !== undefined && lane < s.laneCount) {
-        const { state: next, events } = handleLaneRelease(s, lane, s.songTime);
+      // Only release what was actually pressed: the Space that resumes a paused
+      // 5-lane run must not drop the sustain waiting in the middle lane.
+      if (lane !== undefined && lane < s.laneCount && s.pressedLanes[lane]) {
+        const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s));
         stateRef.current = next;
         applyFeedbackEffects(events, true);
       }
@@ -1121,6 +1327,7 @@ export function HighwayGame() {
     goToMenu,
     handleSwitchStem,
     handleToggleMute,
+    liveSongTime,
     playBundle,
     restartGame,
     togglePauseResume,
@@ -1146,11 +1353,11 @@ export function HighwayGame() {
       }
       activePointersRef.current.set(e.pointerId, lane);
 
-      const { state: next, events } = handleLanePress(s, lane, s.songTime);
+      const { state: next, events } = handleLanePress(s, lane, liveSongTime(s));
       stateRef.current = next;
       applyFeedbackEffects(events, true);
     },
-    [applyFeedbackEffects]
+    [applyFeedbackEffects, liveSongTime]
   );
 
   const handlePointerUpOrCancel = useCallback(
@@ -1164,11 +1371,11 @@ export function HighwayGame() {
       }
 
       const s = stateRef.current;
-      const { state: next, events } = handleLaneRelease(s, lane, s.songTime);
+      const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s));
       stateRef.current = next;
       applyFeedbackEffects(events, true);
     },
-    [applyFeedbackEffects]
+    [applyFeedbackEffects, liveSongTime]
   );
 
   const currentSong = bundleRef.current.song;
@@ -1198,7 +1405,7 @@ export function HighwayGame() {
       {/* PAGE 1: STREAMLINED SONG MENU (SELECT + BACKGROUND PREVIEW + PLAY) */}
       {phase === 'title' && (
         <div
-          className="fixed inset-0 z-20 flex flex-col bg-[#0B0D10]/72 backdrop-blur-[2px]"
+          className="fixed inset-0 z-20 flex flex-col bg-[#0B0D10]/80"
           onPointerDown={() => {
             audioRef.current?.unlockFromGesture();
           }}
@@ -1398,24 +1605,33 @@ export function HighwayGame() {
                               data-select-song={b.song.id}
                               aria-pressed={isCurrent}
                               onClick={() => handleRowSelectClick(b)}
-                              className="flex min-h-[56px] min-w-0 flex-1 items-center px-2.5 py-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
+                              className="flex min-h-[58px] min-w-0 flex-1 items-center px-2.5 py-2 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-sm font-semibold text-[#F4F2ED]">
-                                  {b.song.title}
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="truncate text-sm font-semibold text-[#F4F2ED]">
+                                    {b.song.title}
+                                  </span>
+                                  {isCurrent && (
+                                    <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C]">
+                                      {isDecodingThis
+                                        ? 'Loading…'
+                                        : previewPaused
+                                          ? 'Paused'
+                                          : muted
+                                            ? 'Muted'
+                                            : 'Preview'}
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="truncate font-mono text-[11px] tabular-nums text-[#F4F2ED]/50">
-                                  {isDecodingThis
-                                    ? 'Loading audio…'
-                                    : (() => {
-                                        const best = bestMissesMap[b.song.id];
-                                        const bestSuffix =
-                                          best !== undefined ? ` · Best ${best} missed` : '';
-                                        return isCurrent
-                                          ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`
-                                          : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`;
-                                      })()}
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
+                                  <span>{stemCount} stems</span>
+                                  <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
+                                  <span>{Math.round(b.song.bpm)} bpm</span>
+                                  <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
+                                  <span>{formatClock(b.song.duration)}</span>
                                 </div>
+                                <SongRecordLine song={b.song} records={records} bestMissed={bestMissesMap[b.song.id]} />
                               </div>
                             </button>
 
@@ -1505,22 +1721,31 @@ export function HighwayGame() {
                             data-select-song={b.song.id}
                             aria-pressed={isCurrent}
                             onClick={() => handleRowSelectClick(b)}
-                            className="flex min-h-[56px] min-w-0 flex-1 items-center px-2.5 py-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
+                            className="flex min-h-[58px] min-w-0 flex-1 items-center px-2.5 py-2 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-semibold text-[#F4F2ED]">
-                                {b.song.title}
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="truncate text-sm font-semibold text-[#F4F2ED]">
+                                  {b.song.title}
+                                </span>
+                                {isCurrent && (
+                                  <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C]">
+                                    {previewPaused
+                                      ? 'Paused'
+                                      : muted
+                                        ? 'Muted'
+                                        : 'Preview'}
+                                  </span>
+                                )}
                               </div>
-                              <div className="truncate font-mono text-[11px] tabular-nums text-[#F4F2ED]/50">
-                                {(() => {
-                                  const best = bestMissesMap[b.song.id];
-                                  const bestSuffix =
-                                    best !== undefined ? ` · Best ${best} missed` : '';
-                                  return isCurrent
-                                    ? `${previewPaused ? 'Paused' : muted ? 'Muted' : 'Playing'} · ${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`
-                                    : `${stemCount} stems · ${Math.round(b.song.bpm)} bpm · ${formatClock(b.song.duration)}${bestSuffix}`;
-                                })()}
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
+                                <span>{stemCount} stems</span>
+                                <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
+                                <span>{Math.round(b.song.bpm)} bpm</span>
+                                <span aria-hidden="true" className="text-[#F4F2ED]/25">·</span>
+                                <span>{formatClock(b.song.duration)}</span>
                               </div>
+                              <SongRecordLine song={b.song} records={records} bestMissed={bestMissesMap[b.song.id]} />
                             </div>
                           </button>
 
@@ -1565,6 +1790,9 @@ export function HighwayGame() {
           </main>
 
           <footer className="mx-auto w-full max-w-2xl shrink-0 px-4 pb-4 text-center sm:px-6">
+            <p className="mb-1 text-[11px] text-[#E5A93C]/80">
+              Switch stems, fill their meters, stack locks to multiply your score.
+            </p>
             <p className="truncate font-mono text-[11px] text-[#F4F2ED]/48">
               <span className="sm:hidden">Tap any track to preview · Tap Play to start</span>
               <span className="hidden sm:inline">
@@ -1736,9 +1964,30 @@ export function HighwayGame() {
                   >
                     {idx + 1}
                   </span>
+                  <span className="mt-0.5 block h-[3px] w-4/5 rounded-full bg-[#808890]/35">
+                    <span
+                      ref={(el) => {
+                        meterRefs.current[stem] = el;
+                        paintStemMeter(el, scorerRef.current, stem, Math.max(0, stateRef.current.songTime));
+                      }}
+                      className="block h-full w-0 rounded-full"
+                    />
+                  </span>
                 </button>
               );
             })}
+          </div>
+
+          {/* Row 3: live score (hidden behind the results card once the song ends) */}
+          <div className={phase === 'ended' ? 'hidden' : 'contents'}>
+            <RunHud
+              ref={(handle) => {
+                hudRef.current = handle;
+                if (handle && scorerRef.current) {
+                  handle.update(scorerRef.current, Math.max(0, stateRef.current.songTime), bestPaceRef.current);
+                }
+              }}
+            />
           </div>
         </div>
       )}
@@ -1757,6 +2006,9 @@ export function HighwayGame() {
             </span>
             <span className="font-display text-6xl font-bold leading-none tabular-nums text-[#F4F2ED] sm:text-7xl">
               {countdownDisplay}
+            </span>
+            <span className="mt-1 max-w-[15rem] text-center text-xs text-[#F4F2ED]/65">
+              Fill a stem&apos;s meter to lock it. Every lock adds 1×.
             </span>
           </div>
         </div>
@@ -1786,116 +2038,17 @@ export function HighwayGame() {
         </div>
       )}
 
-      {/* END-OF-SONG SUMMARY OVERLAY — missed hits across each stem present in the track */}
-      {phase === 'ended' && songSummary && !settingsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Track summary"
-          data-testid="song-summary"
-          className="fixed inset-0 z-20 flex items-center justify-center bg-[#0B0D10]/70 px-5 backdrop-blur-[3px]"
-        >
-          <div className="w-full max-w-sm rounded-2xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12">
-            <div className="mb-5">
-              <div className="font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-[#E5A93C]">
-                Track complete
-              </div>
-              <h2 className="mt-1 truncate text-xl font-semibold tracking-tight text-[#F4F2ED]">
-                {currentSong.title}
-              </h2>
-            </div>
-
-            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl bg-[#0B0D10]/80 px-4 py-3.5 ring-1 ring-[#F4F2ED]/6">
-              <div>
-                <div className="text-xs font-medium text-[#F4F2ED]/65">Total missed</div>
-                {summaryBest && (
-                  <div
-                    data-testid="summary-best"
-                    className="mt-1 font-mono text-[11px] tabular-nums"
-                  >
-                    {summaryBest.isNewBest ? (
-                      <span className="text-[#E5A93C]">
-                        New best
-                        {summaryBest.previousBest !== null
-                          ? ` · prev ${summaryBest.previousBest}`
-                          : ''}
-                      </span>
-                    ) : (
-                      <span className="text-[#F4F2ED]/48">
-                        Best {summaryBest.best} missed
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-              <span
-                data-testid="summary-total-missed"
-                className={`font-display text-3xl font-bold leading-none tabular-nums ${
-                  songSummary.totalMissed === 0 ? 'text-[#38B2AC]' : 'text-[#F4F2ED]'
-                }`}
-              >
-                {songSummary.totalMissed}
-              </span>
-            </div>
-
-            <div className="space-y-2.5" aria-label="Missed hits by stem">
-              {songSummary.stems.map((row) => {
-                const missRatio =
-                  row.total > 0 ? Math.min(1, row.missed / row.total) : 0;
-                const isClean = row.missed === 0;
-                return (
-                  <div
-                    key={row.stem}
-                    data-summary-stem={row.stem}
-                    className="rounded-lg bg-[#0B0D10]/50 px-3.5 py-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-sm font-medium text-[#F4F2ED]">
-                        {STEM_LABELS[row.stem]}
-                      </span>
-                      <span
-                        className={`font-mono text-xs font-semibold tabular-nums ${
-                          isClean ? 'text-[#38B2AC]' : 'text-[#E05A47]'
-                        }`}
-                      >
-                        {row.missed} missed
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#1E242E]">
-                      <div
-                        className={`h-full rounded-full transition-[width] duration-300 ${
-                          isClean ? 'bg-[#38B2AC]/70' : 'bg-[#E05A47]'
-                        }`}
-                        style={{
-                          width: isClean ? '100%' : `${Math.max(6, Math.round(missRatio * 100))}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-6 grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={goToMenu}
-                className="flex min-h-[46px] items-center justify-center rounded-xl bg-[#1D222B] px-4 py-2.5 text-sm font-semibold text-[#F4F2ED]/85 transition-colors hover:bg-[#252C37] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                Song menu
-              </button>
-              <button
-                type="button"
-                data-testid="summary-replay"
-                onClick={restartGame}
-                className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#F4F2ED] px-4 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform duration-150 hover:bg-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Replay
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* END-OF-SONG RESULTS */}
+      {phase === 'ended' && runResult && !settingsOpen && (
+        <ResultsScreen
+          title={currentSong.title}
+          result={runResult}
+          bestMissed={summaryBest}
+          inputOffsetMs={inputOffsetMs}
+          onApplyOffset={handleChangeInputOffset}
+          onMenu={goToMenu}
+          onReplay={restartGame}
+        />
       )}
 
       {/* SETTINGS MODAL — shared across Song Menu and Gameplay */}
@@ -1908,7 +2061,7 @@ export function HighwayGame() {
           onClick={closeSettings}
         >
           <div
-            className="w-full max-w-sm rounded-xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12"
+            className="max-h-full w-full max-w-sm overflow-y-auto rounded-xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-5 flex items-center justify-between gap-3">
@@ -1967,6 +2120,58 @@ export function HighwayGame() {
                   })}
                 </div>
               </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <label htmlFor="input-offset-input" className="font-medium text-[#F4F2ED]/85">
+                    Timing offset
+                  </label>
+                  <span className="font-mono tabular-nums text-[#E5A93C]">{inputOffsetMs} ms</span>
+                </div>
+                <input
+                  id="input-offset-input"
+                  type="range"
+                  min="-150"
+                  max="150"
+                  step="5"
+                  value={inputOffsetMs}
+                  onChange={(e) => handleChangeInputOffset(parseInt(e.target.value, 10))}
+                  className="console-slider"
+                />
+                <p className="text-[11px] text-[#F4F2ED]/45">
+                  Raise it if you keep reading LATE (common with Bluetooth audio).
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={venueMotion}
+                onClick={handleToggleVenueMotion}
+                className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85"
+              >
+                Venue animation
+                <span
+                  className={`rounded-md px-3 py-1.5 font-semibold ${venueMotion ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
+                >
+                  {venueMotion ? 'On' : 'Off'}
+                </span>
+              </button>
+
+              <details className="text-[11px] leading-relaxed text-[#F4F2ED]/60">
+                <summary className="cursor-pointer text-xs font-medium text-[#F4F2ED]/85">
+                  How scoring works
+                </summary>
+                <p className="mt-1.5">
+                  Pocket (±35 ms) 100 · Tight (±65 ms) 80 · Early or Late 50. Chords and sustains
+                  pay extra.
+                </p>
+                <p className="mt-1">Streaks of 10, 25 and 50 raise the multiplier to ×4.</p>
+                <p className="mt-1">
+                  Clean hits fill a stem&apos;s meter and lock it for a while: +1× per locked stem,
+                  and +2× more for the full band. A miss drops that stem&apos;s lock.
+                </p>
+              </details>
             </div>
 
             <div className="mt-6 flex flex-col gap-2">

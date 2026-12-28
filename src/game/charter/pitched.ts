@@ -1,0 +1,381 @@
+/**
+ * Chart engine for pitched instruments (guitar, bass, piano, other).
+ *
+ * One pipeline, one profile per instrument:
+ *   1. find real attacks in the stem on a shared 16th-note grid,
+ *   2. decide single note vs chord from the transcription,
+ *   3. make repeated bars chart identically,
+ *   4. give notes readable lane shapes that follow the melody contour,
+ *   5. add sustains only where the stem really keeps ringing.
+ *
+ * The guitar profile is the tuned "charter v2" behaviour.
+ */
+import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
+import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
+
+export type PitchedStem = 'guitar' | 'bass' | 'piano' | 'other';
+
+export interface Profile {
+  band: Band;
+  threshold: number;
+  minAttack: number;
+  /** Weight of the attack band vs broadband flux (0..1). */
+  attackMix: number;
+  sixteenthPenalty: number;
+  sixteenthFloor: number;
+  ringStrength: number;
+  gate: number;
+  consensus: number;
+  chords: 'power' | 'poly' | 'none';
+  /** Which voice of a cluster drives the lane: the bass note or the melody on top. */
+  voice: 'low' | 'high';
+  /** Let a transcribed onset confirm a soft attack (legato / slow envelopes). */
+  eventAssist: boolean;
+  /** Soft-attack instruments: trust a weak or unclear peak only with a transcribed note. */
+  requireEvent?: boolean;
+  /** Smallest distance between notes, in 16ths. */
+  minSlotGap: number;
+  /** Hold rules: minimum ring, minimum gap to the next note (beats), ring floor (of attack level). */
+  holdMinBeats: number;
+  holdGapBeats: number;
+  ringFloor: number;
+}
+
+export const PROFILES: Record<PitchedStem, Profile> = {
+  // Pick strokes, power chords. Values tuned against a real separated stem.
+  guitar: {
+    band: { lo: 70, hi: 8000, pick: 2000 },
+    threshold: 0.1, minAttack: 1.3, attackMix: 0.6, sixteenthPenalty: 0.6, sixteenthFloor: 0.4,
+    ringStrength: 2.2, gate: 0.4, consensus: 0.35,
+    chords: 'power', voice: 'low', eventAssist: false, minSlotGap: 1,
+    holdMinBeats: 0.65, holdGapBeats: 0.7, ringFloor: 0.3,
+  },
+  // Monophonic driving line: low-band onsets, legato slides confirmed by pitch events.
+  bass: {
+    band: { lo: 30, hi: 2500, pick: 600 },
+    threshold: 0.1, minAttack: 1.2, attackMix: 0.35, sixteenthPenalty: 0.8, sixteenthFloor: 0.6,
+    ringStrength: 2.2, gate: 0.35, consensus: 0.35,
+    chords: 'none', voice: 'low', eventAssist: true, minSlotGap: 1,
+    holdMinBeats: 1, holdGapBeats: 1.4, ringFloor: 0.4,
+  },
+  // Hammered and decaying: melody on top, real chords as two-lane bars.
+  piano: {
+    band: { lo: 55, hi: 8000, pick: 1800 },
+    threshold: 0.1, minAttack: 1.2, attackMix: 0.4, sixteenthPenalty: 0.6, sixteenthFloor: 0.4,
+    ringStrength: 2.2, gate: 0.25, consensus: 0.4,
+    chords: 'poly', voice: 'high', eventAssist: true, minSlotGap: 1,
+    holdMinBeats: 0.9, holdGapBeats: 1, ringFloor: 0.2,
+  },
+  // Synths / strings / pads: soft attacks, long notes, never busier than 8ths.
+  other: {
+    band: { lo: 100, hi: 8000, pick: 1500 },
+    threshold: 0.15, minAttack: 1.0, attackMix: 0.2, sixteenthPenalty: 1, sixteenthFloor: 0.8,
+    ringStrength: 2.4, gate: 0.3, consensus: 0.4,
+    chords: 'none', voice: 'high', eventAssist: true, requireEvent: true, minSlotGap: 2,
+    holdMinBeats: 0.6, holdGapBeats: 0.7, ringFloor: 0.35,
+  },
+};
+
+export interface Slot {
+  i: number;
+  t: number;
+  strength: number;
+  level: number;
+  on: boolean;
+  chord: boolean;
+  /** midi pitch, -1 unknown */
+  root: number;
+}
+
+/** What is sounding at time t according to the transcription. */
+function harmony(events: SourceEvent[], t: number, profile: Profile): { root: number; chord: boolean } {
+  let near = events.filter((e) => Math.abs(e.onset - t) <= 0.07);
+  if (!near.length) near = events.filter((e) => e.onset <= t + 0.02 && (e.offset ?? e.onset) >= t + 0.04);
+  if (!near.length) return { root: -1, chord: false };
+  const pitches = [...new Set(near.map((e) => e.pitch ?? -1))].filter((p) => p >= 0).sort((a, b) => a - b);
+  if (!pitches.length) return { root: -1, chord: false };
+  const low = pitches[0];
+  const high = pitches[pitches.length - 1];
+  let chord = false;
+  if (profile.chords === 'power') chord = high - low >= 3;
+  // Piano: a triad, or two hands far apart. Octave doubling alone is one note.
+  else if (profile.chords === 'poly') {
+    const classes = new Set(pitches.map((p) => p % 12)).size;
+    chord = classes >= 3 || (classes === 2 && high - low >= 7);
+  }
+  return { root: profile.voice === 'low' ? low : high, chord };
+}
+
+/** Autocorrelation pitch estimate, used when the transcription has nothing for a note. */
+export function estimatePitch(pcm: Float32Array, t: number): number {
+  const N = 4096;
+  const start = Math.round((t + 0.02) * SR);
+  const re = new Float32Array(N);
+  const im = new Float32Array(N);
+  let energy = 0;
+  for (let i = 0; i < N / 2; i++) {
+    re[i] = pcm[start + i] ?? 0;
+    energy += re[i] * re[i];
+  }
+  if (Math.sqrt(energy / (N / 2)) < SILENCE_RMS) return -1;
+  fft(re, im);
+  for (let i = 0; i < N; i++) {
+    re[i] = re[i] * re[i] + im[i] * im[i];
+    im[i] = 0;
+  }
+  fft(re, im);
+  const min = Math.floor(SR / 1000);
+  const max = Math.ceil(SR / 40);
+  let best = 0;
+  for (let l = min; l <= max; l++) if (re[l] > re[l - 1] && re[l] >= re[l + 1]) best = Math.max(best, re[l]);
+  if (best < re[0] * 0.3) return -1;
+  // Shortest lag close to the strongest peak avoids octave-down errors.
+  for (let l = min; l <= max; l++) {
+    if (re[l] > re[l - 1] && re[l] >= re[l + 1] && re[l] >= best * 0.85) {
+      return Math.round(69 + 12 * Math.log2(SR / l / 440));
+    }
+  }
+  return -1;
+}
+
+/** Step 1: one slot per 16th, switched on where the stem has a real attack. */
+export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, profile: Profile): Slot[] {
+  const novelty = f.flux.map((v, i) => (1 - profile.attackMix) * v + profile.attackMix * f.attack[i]);
+  const floor = localThreshold(novelty);
+  const sorted = [...events].sort((a, b) => a.onset - b.onset);
+  const reach = Math.max(1, Math.floor(Math.min(0.06, grid.period / 8) * FPS));
+
+  const slots: Slot[] = grid.lines.map((t, i) => {
+    const c = Math.round(t * FPS);
+    const peak = maxIn(novelty, c - reach, c + reach);
+    const isPeak = peak.v > 0 && maxIn(novelty, peak.i - 4, peak.i + 4).v <= peak.v;
+    const rms = maxIn(f.rms, c, c + 8).v;
+    const level = rms / f.loud;
+    const audible = t >= 0 && level > profile.gate && rms > SILENCE_RMS;
+    const need = profile.threshold + (i % 2 ? profile.sixteenthPenalty : 0);
+    const strength = peak.v - (floor[peak.i] || 0);
+    let on = audible && isPeak && peak.v > profile.minAttack + (i % 2 ? profile.sixteenthFloor : 0) && strength > need;
+    if (!on && audible && profile.eventAssist && i % 2 === 0 && peak.v > profile.minAttack * 0.45) {
+      on = sorted.some((e) => Math.abs(e.onset - t) <= 0.05);
+    }
+    if (on && profile.requireEvent && sorted.length) on = sorted.some((e) => Math.abs(e.onset - t) <= 0.07);
+    const h = on ? harmony(sorted, t, profile) : { root: -1, chord: false };
+    return { i, t, strength, level, on, chord: h.chord, root: h.root };
+  });
+
+  muteRinging(slots, novelty, f, profile.ringStrength);
+  return slots;
+}
+
+/** Long stretches of weak peaks with no level drop are one ringing note, not strumming. */
+function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, strong: number): void {
+  const hard = (s: Slot) => {
+    const c = Math.round(s.t * FPS);
+    return maxIn(novelty, c - 4, c + 4).v >= strong;
+  };
+  const on = slots.filter((s) => s.on);
+  let a = 0;
+  for (let b = 1; b <= on.length; b++) {
+    if (b < on.length && !hard(on[b])) continue;
+    const start = Math.round(on[a].t * FPS) + 8;
+    const end = b < on.length ? Math.round(on[b].t * FPS) - 6 : Math.round(on[b - 1].t * FPS);
+    if (b - a > 3 && on[b - 1].i - on[a].i >= 8) {
+      const level = maxIn(f.rms, start - 8, start + 8).v;
+      let low = Infinity;
+      for (let i = start; i < Math.min(end, start + Math.round(2 * FPS)); i++) low = Math.min(low, f.rms[i]);
+      if (low > level * 0.55) for (let k = a + 1; k < b; k++) on[k].on = false;
+    }
+    a = b;
+  }
+}
+
+/** Repeated bars must look identical on the highway: apply each cluster's majority. */
+function unifyRepeats(slots: Slot[], phase: number, profile: Profile): void {
+  const { consensus } = profile;
+  const bars = toBars(slots, phase);
+  const vec = bars.map((bar) => bar.map((s) => (s.on ? 1 : 0)));
+  const sim = (a: number, b: number): number => {
+    let inter = 0;
+    let uni = 0;
+    let same = 0;
+    let both = 0;
+    for (let k = 0; k < 16; k++) {
+      if (vec[a][k] || vec[b][k]) uni++;
+      if (vec[a][k] && vec[b][k]) {
+        inter++;
+        const x = bars[a][k].root;
+        const y = bars[b][k].root;
+        if (x >= 0 && y >= 0) {
+          both++;
+          if (x % 12 === y % 12) same++;
+        }
+      }
+    }
+    if (!uni) return 0;
+    return (inter / uni) * (both ? 0.4 + 0.6 * (same / both) : 0.8);
+  };
+
+  const groups = clusterBars(bars.length, (i) => vec[i].filter(Boolean).length >= 3, sim);
+  for (const group of groups) {
+    if (group.length < 2) continue;
+    for (let k = 0; k < 16; k++) {
+      const members = group.map((g) => bars[g][k]);
+      const onCount = members.filter((m) => m.on).length;
+      const keep = onCount / members.length > consensus || (onCount * 2 === members.length && k % 2 === 0);
+      const chordVotes = members.filter((m) => m.on && m.chord).length;
+      const roots = new Map<number, number>();
+      for (const m of members) if (m.on && m.root >= 0) roots.set(m.root, (roots.get(m.root) ?? 0) + 1);
+      const top = [...roots.entries()].sort((a, b) => b[1] - a[1])[0];
+      for (const m of members) {
+        // Never invent notes where this particular bar is silent.
+        // Soft-attack parts may not gain a note the transcription does not have.
+        const audible = m.level > 0.25 && !(profile.requireEvent && !m.on);
+        m.on = keep ? audible : false;
+        if (m.on) {
+          m.chord = chordVotes * 2 >= onCount;
+          if (top && top[1] * 2 >= onCount) m.root = top[0];
+        }
+      }
+    }
+  }
+}
+
+/** Low spaced stabs are power chords; quick runs are single notes. */
+function decidePowerChords(hits: Slot[]): void {
+  const roots = hits.filter((h) => h.root >= 0).map((h) => h.root).sort((a, b) => a - b);
+  if (!roots.length) return;
+  const low = roots[Math.floor(roots.length * 0.75)];
+  for (let k = 0; k < hits.length; k++) {
+    const h = hits[k];
+    const before = k ? h.i - hits[k - 1].i : 16;
+    h.chord = before > 1 && h.root >= 0 && (h.root <= low || (h.chord && h.root <= low + 4));
+  }
+}
+
+/** The most common chord roots get fixed shapes, so a chord always looks the same. */
+function chordShapes(hits: Slot[], laneCount: number): Map<number, number[]> {
+  const shapes = laneCount >= 5 ? [[0, 2], [1, 3], [2, 4]] : [[0, 1], [1, 2], [2, 3]];
+  const count = new Map<number, number>();
+  for (const s of hits) {
+    if (!s.chord || s.root < 0) continue;
+    count.set(s.root % 12, (count.get(s.root % 12) ?? 0) + 1);
+  }
+  const height = (pc: number) => (pc - 4 + 12) % 12;
+  const main = [...count.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([pc]) => pc)
+    .sort((a, b) => height(a) - height(b));
+  const map = new Map<number, number[]>();
+  main.forEach((pc, i) => map.set(pc, shapes[i]));
+  for (const pc of count.keys()) {
+    if (map.has(pc)) continue;
+    let best = main[0];
+    for (const m of main) if (Math.abs(height(m) - height(pc)) < Math.abs(height(best) - height(pc))) best = m;
+    map.set(pc, map.get(best)!);
+  }
+  return map;
+}
+
+/** Single-note lines follow the melodic contour: same pitch = same lane, up = right. */
+function assignLanes(hits: Slot[], laneCount: number): number[][] {
+  const shapes = chordShapes(hits, laneCount);
+  const sorted = hits.filter((s) => !s.chord && s.root >= 0).map((s) => s.root).sort((a, b) => a - b);
+  const top = laneCount - 1;
+  const home = (p: number): number => {
+    if (!sorted.length) return 1;
+    let r = 0;
+    while (r < sorted.length && sorted[r] < p) r++;
+    return Math.min(top, Math.floor((r / sorted.length) * laneCount));
+  };
+
+  const out: number[][] = [];
+  let lane = 1;
+  let pitch = -1;
+  let prevSlot = -99;
+  let lastShape = laneCount >= 5 ? [0, 2] : [0, 1];
+  for (const s of hits) {
+    if (s.chord) {
+      const shape = s.root >= 0 ? (shapes.get(s.root % 12) ?? lastShape) : lastShape;
+      lastShape = shape;
+      out.push([...shape]);
+      lane = shape[0];
+      pitch = s.root;
+    } else {
+      const rest = s.i - prevSlot > 6;
+      const p = s.root >= 0 ? s.root : pitch;
+      if (rest || pitch < 0) {
+        lane = p >= 0 ? home(p) : lane;
+      } else if (p !== pitch) {
+        const diff = p - pitch;
+        const step = Math.abs(diff) >= 7 ? 2 : 1;
+        let next = lane + Math.sign(diff) * step;
+        // Hit an edge: re-centre instead of repeating a lane for a new pitch.
+        if (next > top) next = lane === top ? top - 2 : top;
+        if (next < 0) next = lane === 0 ? 2 : 0;
+        lane = next;
+      }
+      pitch = p;
+      out.push([lane]);
+    }
+    prevSlot = s.i;
+  }
+  return out;
+}
+
+/** Steps 3-5: slots -> playable strikes. */
+export function finishPitched(
+  slots: Slot[],
+  f: Features,
+  pcm: Float32Array,
+  events: SourceEvent[],
+  grid: Grid,
+  profile: Profile,
+  phase: number,
+  laneCount: number,
+): Strike[] {
+  unifyRepeats(slots, phase, profile);
+
+  let last = -99;
+  for (const s of slots) {
+    if (!s.on) continue;
+    if (s.i - last < profile.minSlotGap) s.on = false;
+    else last = s.i;
+  }
+
+  const sorted = [...events].sort((a, b) => a.onset - b.onset);
+  const hits = slots.filter((s) => s.on);
+  for (const s of hits) {
+    if (s.root < 0) s.root = harmony(sorted, s.t, profile).root;
+    // No transcription at all for this stem: listen for the pitch instead.
+    if (s.root < 0 && !events.length) s.root = estimatePitch(pcm, s.t);
+  }
+  if (profile.chords === 'power') decidePowerChords(hits);
+  else if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
+  else hits.forEach((h, k) => (h.chord = h.chord && (k === 0 || h.i - hits[k - 1].i > 1)));
+  const lanes = assignLanes(hits, laneCount);
+  const { period } = grid;
+
+  return hits.map((s, k) => {
+    const next = hits[k + 1]?.t ?? s.t + 16 * period;
+    const gap = next - s.t;
+    let len = 0;
+    if (gap >= period * profile.holdGapBeats) {
+      const c = Math.round(s.t * FPS);
+      const ref = maxIn(f.rms, c, c + 10).v;
+      let j = c + 4;
+      let quiet = 0;
+      const stop = Math.min(f.rms.length, Math.round((s.t + Math.min(gap, 12 * period)) * FPS));
+      for (; j < stop; j++) {
+        quiet = f.rms[j] < ref * profile.ringFloor ? quiet + 1 : 0;
+        if (quiet > 5) break;
+      }
+      const ring = (j - quiet) / FPS - s.t;
+      const room = gap - period * 0.25;
+      const fillsGap = ring >= Math.min(gap * 0.85, period * 6);
+      if (fillsGap && ring >= period * profile.holdMinBeats) len = Math.min(ring, room, 11 * period);
+      if (len < period * 0.65) len = 0;
+    }
+    return { t: s.t, lanes: lanes[k], len, chord: lanes[k].length > 1 };
+  });
+}

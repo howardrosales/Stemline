@@ -1,4 +1,5 @@
-import { EngineState, LaneCount, NoteStatusDelta, SPATIAL_STEM_ORDER, StemId } from './types';
+import InlineRenderWorker from './rendering/worker.ts?worker&inline';
+import { EngineState, LaneCount, SPATIAL_STEM_ORDER, StemId } from './types';
 import {
   HighwayGeometry,
   computeGeometry,
@@ -35,7 +36,7 @@ function canUseOffscreenWorker(): boolean {
  * Decoupled highway renderer facade.
  * Automatically offloads Canvas2D rendering to a Dedicated Web Worker using OffscreenCanvas
  * when supported, with seamless fallback to the identical HighwayPainter on the main thread.
- * Tracks compact note-status deltas via object-reference checks (O(1) on steady frames).
+ * Sends compact note-status deltas; object-reference checks keep steady frames O(1).
  */
 export class HighwayRenderer {
   private canvas: HTMLCanvasElement;
@@ -46,7 +47,7 @@ export class HighwayRenderer {
   private painter: HighwayPainter | null = null;
 
   private songIndex: SongRenderIndex | null = null;
-  private lastSongId = '';
+  private lastSong: EngineState['song'] | null = null;
   private lastStatusRefs: Record<StemId, Record<string, string> | null> = {
     drums: null,
     bass: null,
@@ -62,15 +63,10 @@ export class HighwayRenderer {
     other: new Uint8Array(0),
   };
   private lastFrameSignature = '';
+  private energy = 0;
+  private motion = true;
   private needsWakeDraw = true;
   private mode: 'worker' | 'main';
-  private pendingDeltas: Record<StemId, number[]> = {
-    drums: [],
-    bass: [],
-    guitar: [],
-    piano: [],
-    other: [],
-  };
   private cachedRectLeft = 0;
   private cachedRectTop = 0;
   private rectDirty = true;
@@ -97,10 +93,11 @@ export class HighwayRenderer {
       try {
         // Instantiate Worker BEFORE transferControlToOffscreen so a blocked module worker
         // leaves the HTMLCanvasElement untouched for the main-thread fallback context.
-        worker = new Worker(
-          new URL('./rendering/worker.ts', import.meta.url),
-          { type: 'module' }
-        );
+        // Single-file preview builds (VITE_INLINE_WORKER=true) cannot load a separate worker file.
+        worker =
+          import.meta.env.VITE_INLINE_WORKER === 'true'
+            ? new InlineRenderWorker()
+            : new Worker(new URL('./rendering/worker.ts', import.meta.url), { type: 'module' });
         const offscreen = this.canvas.transferControlToOffscreen();
         const initMsg: WorkerInMessage = {
           type: 'init',
@@ -217,39 +214,32 @@ export class HighwayRenderer {
     }
   }
 
-  /**
-   * Applies exact O(1) note-status deltas emitted by the engine so buildSnapshot
-   * never has to scan the entire song on hit/miss frames.
-   */
-  applyNoteDeltas(
-    stem: StemId,
-    changedNotes: readonly NoteStatusDelta[],
-    nextStatusRef: Record<string, string>
-  ): void {
-    if (!this.songIndex || changedNotes.length === 0) return;
-    if (this.lastStatusRefs[stem] === null) {
-      // Wait for initial fullStatus sync
-      return;
+  /** Venue intensity (0..1); quantised so it only changes messages occasionally. */
+  setEnergy(energy: number): void {
+    this.energy = Math.round(Math.max(0, Math.min(1, energy)) * 20) / 20;
+  }
+
+  setMotion(motion: boolean): void {
+    if (this.motion === motion) return;
+    this.motion = motion;
+    this.needsWakeDraw = true;
+    this.lastFrameSignature = '';
+  }
+
+  flare(): void {
+    if (!this.motion) return;
+    this.needsWakeDraw = true;
+    if (this.worker) {
+      this.worker.postMessage({ type: 'flare' } satisfies WorkerInMessage);
+    } else {
+      this.painter?.flare();
     }
-    const stemIdx = this.songIndex.stems[stem];
-    const mirror = this.statusMirrors[stem];
-    const queue = this.pendingDeltas[stem];
-    for (let i = 0; i < changedNotes.length; i++) {
-      const delta = changedNotes[i];
-      const idx = stemIdx.idToIndex.get(delta.id);
-      if (idx === undefined) continue;
-      const code = statusStringToCode(delta.status);
-      if (mirror[idx] !== code) {
-        mirror[idx] = code;
-        queue.push(idx, code);
-      }
-    }
-    this.lastStatusRefs[stem] = nextStatusRef;
   }
 
   private ensureSongSynced(state: EngineState): void {
-    if (this.lastSongId === state.song.id && this.songIndex) return;
-    this.lastSongId = state.song.id;
+    // By object, not id: a re-charted song keeps its id but has different notes.
+    if (this.lastSong === state.song && this.songIndex) return;
+    this.lastSong = state.song;
     const index = buildSongRenderIndex(state.song);
     this.songIndex = index;
     this.needsWakeDraw = true;
@@ -258,7 +248,6 @@ export class HighwayRenderer {
     for (const stem of SPATIAL_STEM_ORDER) {
       this.lastStatusRefs[stem] = null;
       this.statusMirrors[stem] = new Uint8Array(index.stems[stem].count);
-      this.pendingDeltas[stem].length = 0;
     }
 
     if (this.worker) {
@@ -290,17 +279,17 @@ export class HighwayRenderer {
       ducked: runtime.ducked,
       pressedMask,
       clockRate,
+      energy: this.energy,
+      motion: this.motion,
     };
 
     if (state.phase !== 'title' && this.songIndex) {
-      const queue = this.pendingDeltas[stem];
-      if (queue.length > 0 && this.lastStatusRefs[stem] === runtime.noteStatus) {
-        snapshot.statusDeltas = queue.splice(0, queue.length);
-      } else if (this.lastStatusRefs[stem] !== runtime.noteStatus) {
-        // Fallback full diff only on reset / restart / first sync / stem switch
+      // The mirror is what the painter has actually been sent. Always diff against
+      // it when the status record changes (hit, miss, restart, highway switch):
+      // skipping the diff leaves last run's flags behind and hides pending notes.
+      if (this.lastStatusRefs[stem] !== runtime.noteStatus) {
         const prevNull = this.lastStatusRefs[stem] === null;
         this.lastStatusRefs[stem] = runtime.noteStatus;
-        queue.length = 0;
         const stemIdx = this.songIndex.stems[stem];
         const mirror = this.statusMirrors[stem];
         const notes = state.song.stems[stem];

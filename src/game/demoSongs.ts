@@ -1,4 +1,5 @@
 import { enforceMobileGroupLimit } from './engine';
+import { makeTwoThumbPlayable } from './twoThumbs';
 import { ChartNote, HighwaySong, SongSection, StemId } from './types';
 
 export interface SynthEvent {
@@ -490,7 +491,12 @@ function buildDryGroove(): DemoSongBundle {
   };
 }
 
-export const DEMO_SONGS: readonly DemoSongBundle[] = [
+const BUILT_DEMOS: readonly DemoSongBundle[] = [
   buildMidnightDrive(),
   buildDryGroove(),
 ];
+
+export const DEMO_SONGS: readonly DemoSongBundle[] = BUILT_DEMOS.map((b) => ({
+  ...b,
+  song: makeTwoThumbPlayable(b.song),
+}));

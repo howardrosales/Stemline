@@ -20,6 +20,10 @@ export interface UserPrefs {
   scrollSpeed: number;
   laneCount: LaneCount;
   lastSongId?: string;
+  /** Timing calibration in ms. Positive = taps arrive late. */
+  inputOffsetMs?: number;
+  /** false = calm, static venue backgrounds. */
+  venueMotion?: boolean;
 }
 
 const DEFAULT_PREFS: UserPrefs = {
@@ -30,6 +34,19 @@ const DEFAULT_PREFS: UserPrefs = {
 function clampScrollSpeed(v: unknown): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return DEFAULT_PREFS.scrollSpeed;
   return Math.min(2.2, Math.max(0.6, Math.round(v * 10) / 10));
+}
+
+export function clampInputOffsetMs(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+  return Math.min(150, Math.max(-150, Math.round(v / 5) * 5));
+}
+
+/** Optional settings are only present once the player has changed them. */
+function optionalPrefs(p: Partial<UserPrefs>): Partial<UserPrefs> {
+  const out: Partial<UserPrefs> = {};
+  if (p.inputOffsetMs !== undefined) out.inputOffsetMs = clampInputOffsetMs(p.inputOffsetMs);
+  if (typeof p.venueMotion === 'boolean') out.venueMotion = p.venueMotion;
+  return out;
 }
 
 function sanitizeLaneCount(v: unknown): LaneCount {
@@ -46,6 +63,7 @@ export function loadUserPrefs(): UserPrefs {
       scrollSpeed: clampScrollSpeed(parsed.scrollSpeed),
       laneCount: sanitizeLaneCount(parsed.laneCount),
       lastSongId: typeof parsed.lastSongId === 'string' ? parsed.lastSongId : undefined,
+      ...optionalPrefs(parsed),
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -60,6 +78,7 @@ export function saveUserPrefs(patch: Partial<UserPrefs>): void {
       scrollSpeed: patch.scrollSpeed !== undefined ? clampScrollSpeed(patch.scrollSpeed) : current.scrollSpeed,
       laneCount: patch.laneCount !== undefined ? sanitizeLaneCount(patch.laneCount) : current.laneCount,
       lastSongId: patch.lastSongId !== undefined ? patch.lastSongId : current.lastSongId,
+      ...optionalPrefs({ ...current, ...patch }),
     };
     window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
   } catch {
@@ -269,6 +288,31 @@ export async function deleteStoredTrack(songId: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error('Storage delete aborted'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Replaces the chart of one saved track, leaving its audio and list position alone.
+ * A track deleted in the meantime stays deleted.
+ */
+export async function updateStoredSong(song: HighwaySong): Promise<void> {
+  const db = await openLibraryDb();
+  if (!db) return;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(song.id);
+      req.onsuccess = () => {
+        if (req.result) store.put({ ...req.result, song });
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Storage write aborted'));
     });
   } finally {
     db.close();

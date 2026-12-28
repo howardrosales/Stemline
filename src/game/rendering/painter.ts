@@ -1,4 +1,6 @@
 import { getEffectiveLane, getLookaheadSec, projectTimeToDepth } from '../engine';
+import { judge } from '../scoring/scorer';
+import { Atmosphere, STEM_THEMES, paintVenue, rgba } from './atmosphere';
 import { GamePhase, LANE_KEYS_4, LANE_KEYS_5, LaneCount, StemId } from '../types';
 import {
   HighwayGeometry,
@@ -62,10 +64,18 @@ interface LaneGlowLayer {
   h: number;
 }
 
+const CUE_STYLE = {
+  pocket: { label: 'POCKET', color: '#FFD86B', size: 15 },
+  tight: { label: 'TIGHT', color: '#63D9C9', size: 13 },
+  early: { label: 'EARLY', color: '#7BA7FF', size: 12 },
+  late: { label: 'LATE', color: '#E89A6A', size: 12 },
+  miss: { label: 'MISS', color: '#FF6A5C', size: 14 },
+} as const;
+const VENUE_FADE_SEC = 0.35;
+
 interface TimingCue {
   active: boolean;
-  isLate: boolean;
-  isMiss: boolean;
+  grade: keyof typeof CUE_STYLE;
   normOffset: number; // -1..1 clamped ratio of hit window
   life: number;
   maxLife: number;
@@ -74,7 +84,6 @@ interface TimingCue {
 const MAX_PARTICLES = 96;
 const MAX_RIPPLES = 16;
 const MAX_VISIBLE_NOTES = 256;
-const EARLY_LATE_THRESHOLD_SEC = 0.032;
 const TIMING_WINDOW_REF_SEC = 0.101;
 
 const DEFAULT_EMPTY_STATUS = new Uint8Array(0);
@@ -125,7 +134,14 @@ export class HighwayPainter {
   // Cached static layers rebuilt ONLY on resize / laneCount change
   private staticCanvas: AnyCanvas | null = null;
   private staticLaneCount: number = 0;
+  private staticStem: StemId = 'drums';
   private staticDirty = true;
+  // Outgoing venue, cross-faded out over the new one on a stem switch.
+  private fadeCanvas: AnyCanvas | null = null;
+  private fadeLeft = 0;
+  private atmosphere: Atmosphere;
+  private gridStem: StemId | null = null;
+  private gridColors = { faint: '', strong: '' };
   private laneGlowLayers: LaneGlowLayer[] = [];
   private glowDirty = true;
 
@@ -154,8 +170,7 @@ export class HighwayPainter {
   private activeRippleCount = 0;
   private timingCue: TimingCue = {
     active: false,
-    isLate: false,
-    isMiss: false,
+    grade: 'pocket',
     normOffset: 0,
     life: 0,
     maxLife: 0.42,
@@ -194,6 +209,7 @@ export class HighwayPainter {
   ) {
     this.ctx = ctx;
     this.createSurface = createSurface;
+    this.atmosphere = new Atmosphere(createSurface);
     this.geom = computeGeometry(width, height, dpr);
     this.layouts = {
       4: computeLaneLayout(this.geom, 4),
@@ -269,17 +285,13 @@ export class HighwayPainter {
       return grad;
     });
 
-    const railNormal = ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
-    railNormal.addColorStop(0, 'rgba(244, 242, 237, 0)');
-    railNormal.addColorStop(0.22, 'rgba(244, 242, 237, 0.28)');
-    railNormal.addColorStop(1, 'rgba(244, 242, 237, 0.28)');
-    this.railGradNormal = railNormal;
-
     const railDucked = ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
     railDucked.addColorStop(0, 'rgba(224, 90, 71, 0)');
     railDucked.addColorStop(0.22, 'rgba(224, 90, 71, 0.40)');
     railDucked.addColorStop(1, 'rgba(224, 90, 71, 0.40)');
     this.railGradDucked = railDucked;
+
+    this.railGradNormal = null;
 
     this.staticDirty = true;
     this.glowDirty = true;
@@ -427,23 +439,23 @@ export class HighwayPainter {
   }
 
   /**
-   * Triggers a subtle early/late timing cue just above the judgment line.
-   * Only fires for active hits inside the symmetric early/late window;
-   * passive misses, out-of-window values, and clean center hits (±32ms) stay silent.
+   * Shows the judgement (Pocket / Tight / Early / Late / Miss) just above the
+   * judgment line, with a notch marking where inside the window the tap landed.
    */
   showTimingFeedback(deltaSec: number, isMiss: boolean): void {
     const absDelta = Math.abs(deltaSec);
-    if (isMiss || absDelta < EARLY_LATE_THRESHOLD_SEC || absDelta > TIMING_WINDOW_REF_SEC) {
-      return;
-    }
+    if (!isMiss && absDelta > TIMING_WINDOW_REF_SEC + 0.001) return;
     const cue = this.timingCue;
     cue.active = true;
-    cue.isMiss = false;
-    cue.isLate = deltaSec > 0;
-    const rawNorm = deltaSec / TIMING_WINDOW_REF_SEC;
+    cue.grade = isMiss ? 'miss' : judge(deltaSec);
+    const rawNorm = isMiss ? 0 : deltaSec / TIMING_WINDOW_REF_SEC;
     cue.normOffset = Math.max(-1, Math.min(1, rawNorm));
     cue.life = 0;
     cue.maxLife = 0.40;
+  }
+
+  flare(): void {
+    this.atmosphere.flare();
   }
 
   isIdle(phase: GamePhase = this.lastSnapshot.phase): boolean {
@@ -451,6 +463,7 @@ export class HighwayPainter {
     if (this.activeParticleCount > 0 || this.activeRippleCount > 0 || this.timingCue.active) {
       return false;
     }
+    if (this.fadeLeft > 0 || this.atmosphere.busy) return false;
     const targetDuck = 0;
     if (Math.abs(this.duckVisual - targetDuck) > 0.005) return false;
     for (let i = 0; i < 5; i++) {
@@ -459,10 +472,21 @@ export class HighwayPainter {
     return true;
   }
 
-  private ensureStaticLayer(laneCount: LaneCount): void {
-    if (!this.staticDirty && this.staticLaneCount === laneCount && this.staticCanvas) {
+  private ensureStaticLayer(laneCount: LaneCount, stem: StemId): void {
+    const sameShape = !this.staticDirty && this.staticLaneCount === laneCount;
+    if (sameShape && this.staticStem === stem && this.staticCanvas) {
       return;
     }
+    if (sameShape && this.staticCanvas) {
+      // Stem switch: keep the old venue around to fade out, reuse the other surface.
+      const spare = this.fadeCanvas;
+      this.fadeCanvas = this.staticCanvas;
+      this.staticCanvas = spare;
+      this.fadeLeft = VENUE_FADE_SEC;
+    } else {
+      this.fadeLeft = 0;
+    }
+    this.staticStem = stem;
     this.staticDirty = false;
     this.staticLaneCount = laneCount;
 
@@ -482,23 +506,9 @@ export class HighwayPainter {
 
     bctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
 
-    // 1. Opaque studio stage backdrop + ambient radial wash
-    bctx.fillStyle = '#0B0D10';
-    bctx.fillRect(0, 0, g.w, g.h);
-
-    const bgGrad = bctx.createRadialGradient(
-      g.centerX,
-      g.topY + g.depthSpan * 0.14,
-      8,
-      g.centerX,
-      g.topY + g.depthSpan * 0.18,
-      Math.max(g.w, g.h) * 0.62
-    );
-    bgGrad.addColorStop(0, 'rgba(229, 169, 60, 0.12)');
-    bgGrad.addColorStop(0.36, 'rgba(56, 178, 172, 0.045)');
-    bgGrad.addColorStop(1, 'rgba(11, 13, 16, 0)');
-    bctx.fillStyle = bgGrad;
-    bctx.fillRect(0, 0, g.w, g.h);
+    // 1. The venue: sky, horizon glow and scenery for this stem
+    const theme = STEM_THEMES[stem];
+    paintVenue(bctx, g, stem);
 
     // 2. Fretboard trapezoid slab — fades smoothly from transparent at far horizon
     trapezoidQuadPath(
@@ -512,9 +522,9 @@ export class HighwayPainter {
     );
     const deckGrad = bctx.createLinearGradient(0, g.topY, 0, g.bottomY);
     deckGrad.addColorStop(0, 'rgba(18, 21, 27, 0)');
-    deckGrad.addColorStop(0.22, '#13171F');
-    deckGrad.addColorStop(0.55, '#161A22');
-    deckGrad.addColorStop(1, '#101319');
+    deckGrad.addColorStop(0.22, theme.deck[0]);
+    deckGrad.addColorStop(0.55, theme.deck[1]);
+    deckGrad.addColorStop(1, theme.deck[2]);
     bctx.fillStyle = deckGrad;
     bctx.fill();
 
@@ -637,12 +647,28 @@ export class HighwayPainter {
     }
 
     // 1. Blit cached static backdrop + fretboard + lane dividers (1 drawImage, 0 gradients!)
-    this.ensureStaticLayer(laneCount);
+    this.ensureStaticLayer(laneCount, snap.activeStem);
     this.ensureGlowLayers(laneCount);
+    this.ensureVenuePaint(snap.activeStem);
 
     if (this.staticCanvas) {
       ctx.drawImage(this.staticCanvas, 0, 0, g.w, g.h);
     }
+    if (this.fadeLeft > 0 && this.fadeCanvas) {
+      this.fadeLeft = Math.max(0, this.fadeLeft - dt);
+      ctx.globalAlpha = this.fadeLeft / VENUE_FADE_SEC;
+      ctx.drawImage(this.fadeCanvas, 0, 0, g.w, g.h);
+      ctx.globalAlpha = 1;
+    }
+
+    // Living venue, painted under everything the player has to read.
+    const moving =
+      snap.motion !== false && (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
+    this.atmosphere.update(dt, moving);
+    this.atmosphere.draw(ctx, g, snap.activeStem, {
+      energy: snap.energy ?? 0,
+      pulse: moving && song ? this.beatPulse(song, snap, isTitle) : 0,
+    });
 
     // 2. Pre-baked lane press / hit glow overlays (0 gradients, 1x soft texture!)
     for (let i = 0; i < laneCount; i++) {
@@ -760,6 +786,30 @@ export class HighwayPainter {
     }
   }
 
+  /** Rail gradient and beat-line tint follow the venue. */
+  private ensureVenuePaint(stem: StemId): void {
+    if (this.gridStem === stem && this.railGradNormal) return;
+    this.gridStem = stem;
+    const g = this.geom;
+    const theme = STEM_THEMES[stem];
+    const rail = this.ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
+    rail.addColorStop(0, rgba(theme.rail, 0));
+    rail.addColorStop(0.22, rgba(theme.rail, 0.62));
+    rail.addColorStop(1, rgba(theme.rail, 0.62));
+    this.railGradNormal = rail;
+    this.gridColors = { faint: rgba(theme.line, 0.13), strong: rgba(theme.line, 0.36) };
+  }
+
+  private beatPulse(song: SongRenderIndex, snap: RenderFrameSnapshot, isTitle: boolean): number {
+    const time = isTitle
+      ? this.ambientOffset % Math.max(0.5, song.duration)
+      : snap.songTime + this.timeSinceSnap;
+    const i = lowerBound(song.beats, time, song.beatCount) - 1;
+    if (i < 0) return 0;
+    const strength = song.beatIsDownbeat[i] === 1 ? 1 : 0.62;
+    return strength * Math.exp(-(time - song.beats[i]) * 6.5);
+  }
+
   private drawGridLines(
     ctx: AnyCanvasCtx,
     g: HighwayGeometry,
@@ -819,7 +869,7 @@ export class HighwayPainter {
         ctx.moveTo(g.centerX - halfW, y);
         ctx.lineTo(g.centerX + halfW, y);
       }
-      ctx.strokeStyle = whiteRgba(0.10);
+      ctx.strokeStyle = this.gridColors.faint;
       ctx.lineWidth = Math.max(0.75, 1.2 * u);
       ctx.stroke();
     }
@@ -837,7 +887,7 @@ export class HighwayPainter {
         ctx.moveTo(g.centerX - halfW, y);
         ctx.lineTo(g.centerX + halfW, y);
       }
-      ctx.strokeStyle = whiteRgba(0.30);
+      ctx.strokeStyle = this.gridColors.strong;
       ctx.lineWidth = Math.max(1.0, 2.2 * u);
       ctx.stroke();
     }
@@ -1386,7 +1436,7 @@ export class HighwayPainter {
       }
     }
 
-    // Subtle Early / Late timing nudge just above the judgment line (zero DOM/React overhead)
+    // Judgement call-out just above the judgment line (zero DOM/React overhead)
     const cue = this.timingCue;
     if (cue.active) {
       cue.life += dt;
@@ -1396,27 +1446,29 @@ export class HighwayPainter {
         const p = cue.life / cue.maxLife;
         const inv = 1 - p;
         const eased = 1 - inv * inv * inv;
-        const fade = p < 0.12 ? p / 0.12 : inv * inv;
-        const baseY = g.receptorBackY - 26 - eased * 10;
+        const fade = p < 0.08 ? p / 0.08 : p < 0.6 ? 1 : inv / 0.4;
+        const baseY = g.receptorBackY - 30 - eased * 10;
         const trackHalfW = Math.min(48, g.judgeHalfW * 0.24);
-        const tickX = g.centerX + cue.normOffset * trackHalfW;
-        const label = cue.isLate ? 'LATE' : 'EARLY';
+        const style = CUE_STYLE[cue.grade];
 
-        ctx.globalAlpha = fade * 0.88;
-
-        // Hairline offset bar + tiny notch indicating early (left) vs late (right)
-        ctx.fillStyle = 'rgba(244, 242, 237, 0.22)';
-        ctx.fillRect(g.centerX - trackHalfW, baseY + 8, trackHalfW * 2, 1.5);
-        ctx.fillStyle = 'rgba(244, 242, 237, 0.55)';
-        ctx.fillRect(g.centerX - 0.75, baseY + 5, 1.5, 7);
-
-        ctx.fillStyle = cue.isLate ? '#E87A6A' : '#7BA7FF';
-        ctx.fillRect(tickX - 2, baseY + 4, 4, 9);
-
-        ctx.font = '600 10px "IBM Plex Mono", ui-monospace, monospace';
+        ctx.globalAlpha = fade * 0.94;
+        if (cue.grade !== 'miss') {
+          // Offset bar: early sits left of centre, late sits right.
+          ctx.fillStyle = 'rgba(244, 242, 237, 0.22)';
+          ctx.fillRect(g.centerX - trackHalfW, baseY + 8, trackHalfW * 2, 1.5);
+          ctx.fillStyle = 'rgba(244, 242, 237, 0.55)';
+          ctx.fillRect(g.centerX - 0.75, baseY + 5, 1.5, 7);
+          ctx.fillStyle = style.color;
+          ctx.fillRect(g.centerX + cue.normOffset * trackHalfW - 2, baseY + 4, 4, 9);
+        }
+        ctx.font = `700 ${style.size}px "IBM Plex Mono", ui-monospace, monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(label, g.centerX + cue.normOffset * 14, baseY + 2);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(7, 9, 12, 0.85)';
+        ctx.strokeText(style.label, g.centerX, baseY + 1);
+        ctx.fillStyle = style.color;
+        ctx.fillText(style.label, g.centerX, baseY + 1);
         ctx.globalAlpha = 1;
       }
     }
@@ -1443,6 +1495,7 @@ export class HighwayPainter {
 
   dispose(): void {
     this.staticCanvas = null;
+    this.fadeCanvas = null;
     this.laneGlowLayers = [];
     this.songIndex = null;
   }

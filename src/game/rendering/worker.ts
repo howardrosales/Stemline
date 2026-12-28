@@ -123,6 +123,12 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
       ensureLoop();
       break;
     }
+    case 'flare': {
+      if (!painter) return;
+      painter.flare();
+      ensureLoop();
+      break;
+    }
     case 'dispose': {
       disposed = true;
       stopLoop();

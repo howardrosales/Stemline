@@ -1,6 +1,7 @@
 import { buildChartFromAnalysis } from '../game/charting';
 import { LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RealStemSongBundle } from './stemSynth';
+import { applyAudioCharts } from './audioCharting';
 import {
   AudioSourceData,
   extractStemlineBatchZip,
@@ -145,11 +146,16 @@ export async function importStemlineBatch(
           await yieldToMain();
 
           try {
-            const song = buildChartFromAnalysis(entry.analysis, {
-              id: nextImportId(entry.slug),
-              title: entry.title,
-              config: { laneCount },
-            });
+            const song = await applyAudioCharts(
+              buildChartFromAnalysis(entry.analysis, {
+                id: nextImportId(entry.slug),
+                title: entry.title,
+                config: { laneCount },
+              }),
+              entry.stemAudio,
+              entry.analysis.events,
+              laneCount
+            );
             if (titleKey) seenTitles.add(titleKey);
             bundles.push({
               song,
@@ -226,11 +232,16 @@ export async function importStemlineBatch(
   onProgress?.({ phase: 'charting', current: 1, total: 1, currentTitle: title });
   await yieldToMain();
 
-  const song = buildChartFromAnalysis(analysis, {
-    id: nextImportId(title),
-    title,
-    config: { laneCount },
-  });
+  const song = await applyAudioCharts(
+    buildChartFromAnalysis(analysis, {
+      id: nextImportId(title),
+      title,
+      config: { laneCount },
+    }),
+    stemAudio,
+    analysis.events,
+    laneCount
+  );
   onProgress?.({ phase: 'done', current: 1, total: 1, currentTitle: title });
   return {
     bundles: [{ song, audioBuffers: stemAudio, backingAudio }],

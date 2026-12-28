@@ -172,6 +172,10 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
       fillRect: noop,
       fillText: noop,
       drawImage: noop,
+      strokeText: noop,
+      strokeRect: noop,
+      ellipse: noop,
+      arc: noop,
     };
     canvas.getContext = () => ctx;
     return ctx as unknown as CanvasRenderingContext2D;
@@ -220,15 +224,26 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
   });
   assert.equal(painter.isIdle('paused'), true);
 
-  // Passive misses, center deadzone hits, and out-of-window values must stay silent
-  painter.showTimingFeedback(0.12, true);
-  assert.equal(painter.isIdle('paused'), true);
-  painter.showTimingFeedback(0.015, false);
-  assert.equal(painter.isIdle('paused'), true);
-  painter.showTimingFeedback(-0.015, false);
-  assert.equal(painter.isIdle('paused'), true);
+  // An out-of-window value on a hit stays silent
   painter.showTimingFeedback(0.15, false);
   assert.equal(painter.isIdle('paused'), true);
+
+  // Pocket hits and misses are both called out, then settle
+  for (const [delta, miss] of [[0.015, false], [0.12, true]] as const) {
+    painter.showTimingFeedback(delta, miss);
+    assert.equal(painter.isIdle('paused'), false);
+    painter.render(0.6, {
+      phase: 'paused',
+      activeStem: 'drums',
+      laneCount: 4,
+      scrollSpeed: 1,
+      songTime: 0.6,
+      ducked: false,
+      pressedMask: 0,
+      clockRate: 0,
+    });
+    assert.equal(painter.isIdle('paused'), true);
+  }
 
   // Active late hit inside the symmetric window triggers cue cleanly
   painter.showTimingFeedback(0.075, false);
