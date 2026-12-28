@@ -29,14 +29,27 @@ Chords pay up to 2x. Sustains pay 60 per second when carried to the end.
 - Timing offset (Settings) shifts judging only, never the chart or visuals.
 - Venues are drawn behind beat lines, receptors and notes. Note colours never change.
 
+## Song card (menu)
+The trophy button on each song shows bests, stem mastery, feats, goals and the last
+run without playing. Feats that a chart cannot award (for example Long ride on a
+chart with fewer than 100 hits) are shown as locked, with the reason.
+
+## Scroll speed (visual only)
+Default per song is `0.8 × sqrt(bpm / 110)`, kept between 0.7 and 1.1 (half/double
+time folded into 70-180 bpm). Moving the slider saves a speed for that song; "for
+every song" applies one speed everywhere. A speed other than 0.8 chosen before this
+change is kept for every song. Stored in `localStorage` (`stemline-scroll-v1`).
+
 ## Records
 Saved on completed runs in `localStorage` (`stemline-records-v1`): best score, pace
 curve for the live "vs best" readout, recent scores and mastered stems (half the
 stem's notes at 90% accuracy). A re-charted or deleted song starts fresh.
+Earned feats and a summary of the last run are kept too (from this version on).
 
 ## Files
 `game/scoring/` (scorer, report) · `audio/runRecords.ts` ·
 `game/rendering/atmosphere.ts` (venues) · `components/RunHud.tsx`,
-`ResultsScreen.tsx`, `SongRecordLine.tsx`
+`ResultsScreen.tsx`, `SongRecordLine.tsx`, `SongStatsModal.tsx` ·
+`game/scoring/achievements.ts` · `audio/scrollPrefs.ts`
 
 Tests: `npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts`

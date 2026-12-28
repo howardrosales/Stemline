@@ -31,6 +31,16 @@ export const SUSTAIN_POINTS_PER_SEC = 60;
 export const FULL_BAND_BONUS = 2;
 export const PACE_STEP_SEC = 2;
 
+/** Clean targets that fill a stem's meter. Sparse parts ask for fewer, so every stem can be locked. */
+export function lockHitsNeeded(noteCount: number): number {
+  return Math.min(8, Math.max(4, Math.round(noteCount / 12)));
+}
+
+/** How long a lock lasts: eight bars of 4/4, kept sensible for very fast or slow songs. */
+export function lockSeconds(bpm: number): number {
+  return Math.min(24, Math.max(12, (32 * 60) / Math.max(40, bpm || 120)));
+}
+
 export function judge(deltaSec: number): Judgement {
   const abs = Math.abs(deltaSec);
   if (abs <= POCKET_SEC) return 'pocket';
@@ -162,11 +172,9 @@ export class RunScorer {
     this.available = SPATIAL_STEM_ORDER.filter((s) => song.stems[s].length > 0);
     this.stems = perStem((s) => emptyTally(song.stems[s].length));
     this.charge = perStem(() => 0);
-    // Sparse parts ask for fewer clean hits so every stem can realistically be locked.
-    this.need = perStem((s) => Math.min(8, Math.max(4, Math.round(song.stems[s].length / 12))));
+    this.need = perStem((s) => lockHitsNeeded(song.stems[s].length));
     this.lockedUntil = perStem(() => 0);
-    // Eight bars of 4/4, kept within a sensible range for very fast or slow songs.
-    this.lockSec = Math.min(24, Math.max(12, (32 * 60) / Math.max(40, song.bpm || 120)));
+    this.lockSec = lockSeconds(song.bpm);
     this.downbeats = [...song.downbeats].sort((a, b) => a - b);
     this.chordTimes = perStem((s) => {
       const seen = new Set<number>();

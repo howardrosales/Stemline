@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Settings,
   Trash2,
+  Trophy,
   Volume2,
   VolumeX,
   X,
@@ -37,6 +38,16 @@ import { BackendFilesModal } from './BackendFilesModal';
 import { ResultsScreen, RunResult } from './ResultsScreen';
 import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
 import { SongRecordLine } from './SongRecordLine';
+import { SongStatsModal } from './SongStatsModal';
+import {
+  ScrollPrefs,
+  chooseSpeed,
+  defaultScrollSpeed,
+  forgetSongSpeed,
+  loadScrollPrefs,
+  saveScrollPrefs,
+  scrollSpeedFor,
+} from '../audio/scrollPrefs';
 import { DEMO_SONGS } from '../game/demoSongs';
 import {
   COUNTDOWN_SECONDS,
@@ -86,8 +97,14 @@ export function HighwayGame() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<HighwayRenderer | null>(null);
   const audioRef = useRef<StemAudioEngine | null>(null);
+  const initialScrollPrefs = useMemo(() => loadScrollPrefs(), []);
+  const scrollPrefsRef = useRef<ScrollPrefs>(initialScrollPrefs);
   const stateRef = useRef<EngineState>(
-    createInitialState(initialBundle.song, initialPrefs.laneCount, initialPrefs.scrollSpeed)
+    createInitialState(
+      initialBundle.song,
+      initialPrefs.laneCount,
+      scrollSpeedFor(initialScrollPrefs, initialBundle.song)
+    )
   );
   const bundleRef = useRef<PlayableSongBundle>(initialBundle);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -123,7 +140,11 @@ export function HighwayGame() {
     other: false,
   });
   const [laneCount, setLaneCountState] = useState<LaneCount>(initialPrefs.laneCount);
-  const [scrollSpeed, setScrollSpeedState] = useState<number>(initialPrefs.scrollSpeed);
+  const [scrollSpeed, setScrollSpeedState] = useState<number>(stateRef.current.scrollSpeed);
+  const [scrollPrefs, setScrollPrefsState] = useState<ScrollPrefs>(initialScrollPrefs);
+  const [statsSongId, setStatsSongId] = useState<string | null>(null);
+  const statsOpenRef = useRef<boolean>(false);
+  statsOpenRef.current = statsSongId !== null;
   const [muted, setMuted] = useState<boolean>(false);
   const [previewPaused, setPreviewPaused] = useState<boolean>(false);
   const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null);
@@ -450,11 +471,12 @@ export function HighwayGame() {
       const next = createInitialState(
         bundle.song,
         stateRef.current.laneCount,
-        stateRef.current.scrollSpeed
+        scrollSpeedFor(scrollPrefsRef.current, bundle.song)
       );
       next.muted = stateRef.current.muted;
       next.phase = 'title';
       stateRef.current = next;
+      setScrollSpeedState(next.scrollSpeed);
       scorerRef.current = null;
       refreshRunUi();
       setRunResult(null);
@@ -572,10 +594,11 @@ export function HighwayGame() {
     const next = createInitialState(
       bundleRef.current.song,
       stateRef.current.laneCount,
-      stateRef.current.scrollSpeed
+      scrollSpeedFor(scrollPrefsRef.current, bundleRef.current.song)
     );
     next.muted = stateRef.current.muted;
     stateRef.current = next;
+    setScrollSpeedState(next.scrollSpeed);
     scorerRef.current = null;
     refreshRunUi();
     setSettingsOpen(false);
@@ -630,9 +653,10 @@ export function HighwayGame() {
       const base = createInitialState(
         bundle.song,
         stateRef.current.laneCount,
-        stateRef.current.scrollSpeed
+        scrollSpeedFor(scrollPrefsRef.current, bundle.song)
       );
       base.muted = stateRef.current.muted;
+      setScrollSpeedState(base.scrollSpeed);
 
       if (audio) {
         // Always load: Play can be pressed on a song that was never previewed, while
@@ -810,6 +834,16 @@ export function HighwayGame() {
     [processImportedFiles]
   );
 
+  /** Saves the scroll speed choices and applies the result to the selected song. */
+  const commitScrollPrefs = useCallback((next: ScrollPrefs) => {
+    scrollPrefsRef.current = next;
+    setScrollPrefsState(next);
+    saveScrollPrefs(next);
+    stateRef.current = applyScrollSpeed(stateRef.current, scrollSpeedFor(next, stateRef.current.song));
+    setScrollSpeedState(stateRef.current.scrollSpeed);
+    wakeRenderRef.current();
+  }, []);
+
   const handleDeleteTrack = useCallback(
     async (e: React.MouseEvent, targetId: string) => {
       e.stopPropagation();
@@ -827,6 +861,7 @@ export function HighwayGame() {
       StemAudioEngine.evictTrack(targetId);
       deleteBestMisses(targetId);
       deleteRecord(targetId);
+      commitScrollPrefs(forgetSongSpeed(scrollPrefsRef.current, targetId));
       setRecords(loadRecords());
       setBestMissesMap((prev) => {
         if (!Object.prototype.hasOwnProperty.call(prev, targetId)) return prev;
@@ -840,7 +875,7 @@ export function HighwayGame() {
         await selectAndPreviewBundle(fallback, true);
       }
     },
-    [importedBundles, selectAndPreviewBundle]
+    [commitScrollPrefs, importedBundles, selectAndPreviewBundle]
   );
 
   const handleSwitchStem = useCallback(
@@ -871,12 +906,12 @@ export function HighwayGame() {
     wakeRenderRef.current();
   }, []);
 
-  const handleChangeScrollSpeed = useCallback((speed: number) => {
-    stateRef.current = applyScrollSpeed(stateRef.current, speed);
-    setScrollSpeedState(stateRef.current.scrollSpeed);
-    saveUserPrefs({ scrollSpeed: stateRef.current.scrollSpeed });
-    wakeRenderRef.current();
-  }, []);
+  const handleChangeScrollSpeed = useCallback(
+    (speed: number) => {
+      commitScrollPrefs(chooseSpeed(scrollPrefsRef.current, stateRef.current.song, speed));
+    },
+    [commitScrollPrefs]
+  );
 
   const handleChangeInputOffset = useCallback((ms: number) => {
     inputOffsetRef.current = ms;
@@ -1242,6 +1277,15 @@ export function HighwayGame() {
         return;
       }
 
+      // The song card is a dialog: keys must not start or steer a song behind it.
+      if (statsOpenRef.current) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setStatsSongId(null);
+        }
+        return;
+      }
+
       const s = stateRef.current;
 
       // A keyboard-focused button keeps its own action (another row's Play, "Song menu"...).
@@ -1388,6 +1432,8 @@ export function HighwayGame() {
   );
 
   const currentSong = bundleRef.current.song;
+  const songDefaultSpeed = defaultScrollSpeed(currentSong.bpm);
+  const statsBundle = statsSongId ? allBundles.find((b) => b.song.id === statsSongId) : undefined;
   const activeDucked = duckedMap[activeStem];
 
   return (
@@ -1614,7 +1660,7 @@ export function HighwayGame() {
                               data-select-song={b.song.id}
                               aria-pressed={isCurrent}
                               onClick={() => handleRowSelectClick(b)}
-                              className="flex min-h-[58px] min-w-0 flex-1 items-center px-2.5 py-2 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
+                              className="flex min-h-[58px] min-w-0 flex-1 items-center px-1.5 py-2 sm:px-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-1.5">
@@ -1622,7 +1668,7 @@ export function HighwayGame() {
                                     {b.song.title}
                                   </span>
                                   {isCurrent && (
-                                    <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C]">
+                                    <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C] max-[389px]:hidden">
                                       {isDecodingThis
                                         ? 'Loading…'
                                         : previewPaused
@@ -1646,6 +1692,21 @@ export function HighwayGame() {
 
                             <button
                               type="button"
+                              aria-label={`Stats and achievements for ${b.song.title}`}
+                              title="Stats and achievements"
+                              data-stats-song={b.song.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.currentTarget.blur();
+                                setStatsSongId(b.song.id);
+                              }}
+                              className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#E5A93C]/80 transition-colors hover:bg-[#232A36] hover:text-[#E5A93C] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                            >
+                              <Trophy className="h-4 w-4" aria-hidden="true" />
+                            </button>
+
+                            <button
+                              type="button"
                               aria-label={`Play ${b.song.title}`}
                               data-play-song={b.song.id}
                               disabled={bundleLoading}
@@ -1653,7 +1714,7 @@ export function HighwayGame() {
                                 e.stopPropagation();
                                 void playBundle(b);
                               }}
-                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                              className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                             >
                               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                             </button>
@@ -1664,7 +1725,7 @@ export function HighwayGame() {
                               data-delete-song={b.song.id}
                               disabled={bundleLoading}
                               onClick={(e) => void handleDeleteTrack(e, b.song.id)}
-                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#F4F2ED]/45 transition-colors hover:bg-[#2C1A19] hover:text-[#E05A47] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                              className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#F4F2ED]/45 transition-colors hover:bg-[#2C1A19] hover:text-[#E05A47] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -1730,7 +1791,7 @@ export function HighwayGame() {
                             data-select-song={b.song.id}
                             aria-pressed={isCurrent}
                             onClick={() => handleRowSelectClick(b)}
-                            className="flex min-h-[58px] min-w-0 flex-1 items-center px-2.5 py-2 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
+                            className="flex min-h-[58px] min-w-0 flex-1 items-center px-1.5 py-2 sm:px-2.5 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#E5A93C]"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-1.5">
@@ -1738,7 +1799,7 @@ export function HighwayGame() {
                                   {b.song.title}
                                 </span>
                                 {isCurrent && (
-                                  <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C]">
+                                  <span className="shrink-0 font-mono text-[10px] font-medium tracking-wide text-[#E5A93C] max-[389px]:hidden">
                                     {previewPaused
                                       ? 'Paused'
                                       : muted
@@ -1760,6 +1821,21 @@ export function HighwayGame() {
 
                           <button
                             type="button"
+                            aria-label={`Stats and achievements for ${b.song.title}`}
+                            title="Stats and achievements"
+                            data-stats-song={b.song.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.currentTarget.blur();
+                              setStatsSongId(b.song.id);
+                            }}
+                            className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#E5A93C]/80 transition-colors hover:bg-[#232A36] hover:text-[#E5A93C] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                          >
+                            <Trophy className="h-4 w-4" aria-hidden="true" />
+                          </button>
+
+                          <button
+                            type="button"
                             aria-label={`Play ${b.song.title}`}
                             data-play-song={b.song.id}
                             disabled={bundleLoading}
@@ -1767,7 +1843,7 @@ export function HighwayGame() {
                               e.stopPropagation();
                               void playBundle(b);
                             }}
-                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                            className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg sm:w-11 text-[#F4F2ED]/75 transition-colors hover:bg-[#232A36] hover:text-[#F4F2ED] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                           >
                             <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                           </button>
@@ -2060,6 +2136,22 @@ export function HighwayGame() {
         />
       )}
 
+      {/* SONG CARD — bests and achievements, readable without playing */}
+      {phase === 'title' && statsBundle && (
+        <SongStatsModal
+          song={statsBundle.song}
+          record={recordFor(records, statsBundle.song)}
+          fewestMisses={bestMissesMap[statsBundle.song.id]}
+          scrollSpeed={scrollSpeedFor(scrollPrefs, statsBundle.song)}
+          playDisabled={bundleLoading}
+          onPlay={() => {
+            setStatsSongId(null);
+            void playBundle(statsBundle);
+          }}
+          onClose={() => setStatsSongId(null)}
+        />
+      )}
+
       {/* SETTINGS MODAL — shared across Song Menu and Gameplay */}
       {settingsOpen && (
         <div
@@ -2105,6 +2197,42 @@ export function HighwayGame() {
                   onChange={(e) => handleChangeScrollSpeed(parseFloat(e.target.value))}
                   className="console-slider"
                 />
+                <div data-testid="scroll-speed-info" className="text-[11px] leading-snug text-[#F4F2ED]/45">
+                  <p>
+                    {scrollPrefs.all !== null
+                      ? 'Same speed for every song.'
+                      : scrollPrefs.bySong[currentSong.id] !== undefined
+                        ? `Your speed for “${currentSong.title}”, saved.`
+                        : `Default for “${currentSong.title}”.`}{' '}
+                    Song default: {songDefaultSpeed.toFixed(1)}× (from {Math.round(currentSong.bpm)} bpm).
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {scrollPrefs.all === null && scrollPrefs.bySong[currentSong.id] !== undefined && (
+                      <button
+                        type="button"
+                        onClick={() => commitScrollPrefs(forgetSongSpeed(scrollPrefsRef.current, currentSong.id))}
+                        className="min-h-[32px] rounded-md bg-[#1D222B] px-2.5 font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37]"
+                      >
+                        Reset to default
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-pressed={scrollPrefs.all !== null}
+                      onClick={() =>
+                        commitScrollPrefs({
+                          ...scrollPrefsRef.current,
+                          all: scrollPrefsRef.current.all === null ? scrollSpeed : null,
+                        })
+                      }
+                      className="min-h-[32px] rounded-md bg-[#1D222B] px-2.5 font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37]"
+                    >
+                      {scrollPrefs.all === null
+                        ? `Use ${scrollSpeed.toFixed(1)}× for every song`
+                        : 'Go back to per-song speeds'}
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div>

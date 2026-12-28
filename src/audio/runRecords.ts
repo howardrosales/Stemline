@@ -5,6 +5,24 @@ import { PACE_STEP_SEC } from '../game/scoring/scorer';
 
 const KEY = 'stemline-records-v1';
 
+/** The latest completed run, trimmed to what the song menu can show. */
+export interface LastRun {
+  at: number;
+  score: number;
+  accuracy: number;
+  bestStreak: number;
+  maxLayers: number;
+  missed: number;
+  overstrums: number;
+  pocket: number;
+  tight: number;
+  early: number;
+  late: number;
+  avgOffsetMs: number | null;
+  style: string;
+  stems: Array<{ stem: StemId; accuracy: number | null; notesHit: number; chartNotes: number }>;
+}
+
 export interface SongRecord {
   /** Note counts per stem; a re-charted song starts a fresh record. */
   chart: string;
@@ -17,6 +35,9 @@ export interface SongRecord {
   mastered: StemId[];
   stemAccuracy: Partial<Record<StemId, number>>;
   recent: number[];
+  /** Every feat earned on this chart. Missing on records saved before feats were kept. */
+  feats?: string[];
+  last?: LastRun;
 }
 
 export type RecordsMap = Record<string, SongRecord>;
@@ -64,6 +85,30 @@ export function recordFor(records: RecordsMap, song: HighwaySong): SongRecord | 
   return rec && rec.chart === chartSignature(song) ? rec : null;
 }
 
+function summarise(report: RunReport): LastRun {
+  return {
+    at: Date.now(),
+    score: report.score,
+    accuracy: report.accuracy,
+    bestStreak: report.bestStreak,
+    maxLayers: report.maxLayers,
+    missed: report.totalMissed,
+    overstrums: report.overstrums,
+    pocket: report.pocket,
+    tight: report.tight,
+    early: report.early,
+    late: report.late,
+    avgOffsetMs: report.avgOffsetMs,
+    style: report.identity.title,
+    stems: report.stems.map((s) => ({
+      stem: s.stem,
+      accuracy: s.accuracy,
+      notesHit: s.tally.notesHit,
+      chartNotes: s.tally.chartNotes,
+    })),
+  };
+}
+
 /** Saves a completed run. `previous` is the record as it stood before this run. */
 export function commitRun(
   song: HighwaySong,
@@ -97,6 +142,8 @@ export function commitRun(
     mastered: SPATIAL_STEM_ORDER.filter((s) => mastered.has(s)),
     stemAccuracy,
     recent: [...(previous?.recent ?? []), report.score].slice(-8),
+    feats: [...new Set([...(previous?.feats ?? []), ...report.feats.map((f) => f.name)])],
+    last: summarise(report),
   };
   records[song.id] = record;
   writeRecords(records);

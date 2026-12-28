@@ -14,6 +14,8 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Two-thumb playability pass:** Charts keep chords and sustains comfortable on phone screens in both 4-lane and 5-lane modes.
 - **Five stem-reactive venues:** Each stem has its own animated stage painted behind the highway—*The Foundry* (Drums), *The Abyss* (Bass), *Sunset Strip* (Guitar), *Moonlit Hall* (Piano), and *Aurora Field* (Other)—rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
 - **Scoring, locks & personal bests:** Pocket/Tight/Early/Late timing judgements, streak multipliers, per-stem lock meters (+1× each, +2× Full Band), live pace comparison against your best run, and local records saved in `localStorage`.
+- **Song cards:** The trophy button on each track shows bests, mastery, feats and goals without playing.
+- **Per-song scroll speed:** A gentle tempo-based default that the player can override and save.
 
 ---
 
