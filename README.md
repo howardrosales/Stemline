@@ -46,7 +46,7 @@ For full technical details on charting, miss/recovery rules, scoring, and record
 
 The **Shared library** tab lets players upload a `.zip` bundle, name it, and download other players' songs. No accounts.
 
-- **Storage:** PostgreSQL (Cloud SQL in AI Studio). Songs are kept in 4 MB chunks, so they survive restarts and republishing. Do not store uploads on the server disk; Cloud Run erases it.
+- **Storage:** PostgreSQL (Cloud SQL in AI Studio, or any database via `DATABASE_URL`). Songs are kept in 4 MB chunks, so they survive restarts and republishing. Do not store uploads on the server disk; Cloud Run erases it.
 - **Server:** `server.ts` serves the game and `/api/library` (`server/library/`). Tables are created on first use and are never dropped.
 - **Limits:** 60 MB per song and 500 MB total by default (about 15 MP3 bundles of 32 MB).
 
@@ -55,6 +55,16 @@ The **Shared library** tab lets players upload a `.zip` bundle, name it, and dow
 1. Import this repository in Build mode and enable **Cloud SQL (PostgreSQL)**.
 2. In **Secrets**, add `LIBRARY_CODE` (what friends type to get in) and `ADMIN_KEY` (a long password only you know).
 3. Publish, then open **Shared library** and upload one song to check it.
+
+### If Cloud SQL says `REGION_NOT_SUPPORTED`
+
+AI Studio cannot create the database in some regions (for example `asia-east1`), and the region of an existing setup cannot be changed. No code change is needed; point the app at any other PostgreSQL database instead. A free [Neon](https://neon.com) project works:
+
+1. Create a Neon project in a region near your app (Singapore is close to `asia-east1`) and copy its connection string.
+2. In AI Studio **Settings → Secrets**, add `DATABASE_URL` (that string), `LIBRARY_CODE` and `ADMIN_KEY`.
+3. Publish, upload one song, publish again, and check the song is still listed.
+
+The tables are created on the first library request. Neon's free plan limits storage and monthly transfer (1 GB and 5 GB when this was written), so keep `LIBRARY_CAP_MB` at its default. Never commit the connection string to GitHub.
 
 | Variable | Default | Purpose |
 |---|---|---|
