@@ -12,7 +12,8 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Diegetic miss ducking:** Missing a note or breaking a hold cuts *only* the stem you are playing while the rest of the band keeps going; landing a single hit brings your part straight back.
 - **Audio-driven charting:** Import your own `.zip` stem bundles and Stemline analyzes the separated stem audio directly (with `analysis.json` providing pitch and drum class). Includes built-in demo songs ready to play immediately.
 - **Two-thumb playability pass:** Charts keep chords and sustains comfortable on phone screens in both 4-lane and 5-lane modes.
-- **Five stem-reactive venues:** Each stem has its own animated stage painted behind the highway—*The Foundry* (Drums), *The Abyss* (Bass), *Sunset Strip* (Guitar), *Moonlit Hall* (Piano), and *Aurora Field* (Other)—rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
+- **Five stem-reactive venues:** Each stem has its own quiet stage behind the highway—*The Foundry* (Drums), *The Abyss* (Bass), *Sunset Strip* (Guitar), *Moonlit Hall* (Piano), and *Aurora Field* (Other)—rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
+- **Living highway edges:** No fixed stages. The edges and air around the highway grow from the song's chart, your history on that song and how the current run is going, so each highway ends up looking its own way.
 - **Scoring, locks & personal bests:** Pocket/Tight/Early/Late timing judgements, streak multipliers, per-stem lock meters (+1× each, +2× Full Band), live pace comparison against your best run, and local records saved in `localStorage`.
 - **Song cards:** The trophy button on each track shows bests, mastery, feats and goals without playing.
 - **Per-song scroll speed:** A gentle tempo-based default that the player can override and save.
@@ -113,7 +114,7 @@ npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.
 - `src/components/` — UI shell, song menu, live HUD (`RunHud.tsx`), and results screen (`ResultsScreen.tsx`)
 - `src/game/` — pure engine logic, two-thumb pass, types, demo songs, and renderer facade
 - `src/game/charter/` — audio-driven charting DSP pipeline and Web Worker
-- `src/game/rendering/` — `OffscreenCanvas` worker, painter, geometry, palette, and stem venues (`atmosphere.ts`)
+- `src/game/rendering/` — `OffscreenCanvas` worker, painter, geometry, palette, stem venues (`atmosphere.ts`), and the living edges (`highwayDna.ts`, `vitals.ts`, `edgeAura.ts`)
 - `src/game/scoring/` — scoring engine and end-of-run reports
 - `src/audio/` — Web Audio stem playback, bundle import, IndexedDB library storage, and local records
 - `src/library/` — browser client for the shared library and bundle repacking

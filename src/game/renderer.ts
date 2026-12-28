@@ -16,6 +16,8 @@ import {
   buildSongRenderIndex,
   serializeSongForWorker,
 } from './rendering/sceneBuilder';
+import type { SongDna } from './rendering/highwayDna';
+import { IDLE_VITALS, Vitals } from './rendering/vitals';
 
 function canUseOffscreenWorker(): boolean {
   if (typeof window === 'undefined') return false;
@@ -63,8 +65,9 @@ export class HighwayRenderer {
     other: new Uint8Array(0),
   };
   private lastFrameSignature = '';
-  private energy = 0;
-  private stage = 0;
+  private vitals: Vitals = IDLE_VITALS;
+  private vitalsKey = '';
+  private dnaSource: ((song: EngineState['song']) => SongDna) | null = null;
   private motion = true;
   private needsWakeDraw = true;
   private mode: 'worker' | 'main';
@@ -215,17 +218,32 @@ export class HighwayRenderer {
     }
   }
 
-  /** Venue intensity (0..1); quantised so it only changes messages occasionally. */
-  setEnergy(energy: number): void {
-    this.energy = Math.round(Math.max(0, Math.min(1, energy)) * 20) / 20;
-  }
-
-  /** Streak stage (0..3) of the venue behind the highway. */
-  setStage(stage: number): void {
-    if (this.stage === stage) return;
-    this.stage = stage;
+  /** Signals of the current run that shape the highway edges. */
+  setVitals(vitals: Vitals): void {
+    // VitalsTracker hands back the same object until something visibly changes.
+    if (this.vitals === vitals) return;
+    this.vitals = vitals;
+    this.vitalsKey = Object.values(vitals).join(',');
     this.needsWakeDraw = true;
     this.lastFrameSignature = '';
+  }
+
+  /** How to grow a song's highway; asked again whenever the song or its history changes. */
+  setDnaSource(source: (song: EngineState['song']) => SongDna): void {
+    this.dnaSource = source;
+    this.refreshDna();
+  }
+
+  refreshDna(): void {
+    if (!this.dnaSource || !this.lastSong) return;
+    const dna = this.dnaSource(this.lastSong);
+    this.needsWakeDraw = true;
+    this.lastFrameSignature = '';
+    if (this.worker) {
+      this.worker.postMessage({ type: 'dna', dna } satisfies WorkerInMessage);
+    } else {
+      this.painter?.setDna(dna);
+    }
   }
 
   setMotion(motion: boolean): void {
@@ -268,6 +286,7 @@ export class HighwayRenderer {
     } else {
       this.painter?.setSongIndex(index);
     }
+    this.refreshDna();
   }
 
   private buildSnapshot(state: EngineState, clockRate = 0): RenderFrameSnapshot {
@@ -288,8 +307,7 @@ export class HighwayRenderer {
       ducked: runtime.ducked,
       pressedMask,
       clockRate,
-      energy: this.energy,
-      stage: this.stage,
+      vitals: this.vitals,
       motion: this.motion,
     };
 
@@ -355,7 +373,7 @@ export class HighwayRenderer {
     if (this.worker) {
       // Deduplicate identical paused/ended messages so the main thread stays idle while the worker animates/sleeps.
       const hasStatusChange = Boolean(snapshot.fullStatus || (snapshot.statusDeltas && snapshot.statusDeltas.length > 0));
-      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}|${snapshot.stage ?? 0}`;
+      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.vitalsKey}`;
       if (isStaticPhase && !this.needsWakeDraw && !hasStatusChange && sig === this.lastFrameSignature) {
         return;
       }
@@ -367,7 +385,7 @@ export class HighwayRenderer {
     }
 
     if (!this.painter) return;
-    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}|${snapshot.stage ?? 0}`;
+    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.vitalsKey}`;
     if (
       isStaticPhase &&
       !this.needsWakeDraw &&

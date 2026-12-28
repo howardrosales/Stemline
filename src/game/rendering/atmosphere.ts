@@ -3,15 +3,14 @@
  * beat lines, receptors and notes are drawn on top, so no venue changes how
  * readable a note is. Note colours never change between venues.
  *
- *   drums  The Foundry       embers and beat shockwaves
+ *   drums  The Foundry       furnace mouth, chimney line and rising embers
  *   bass   The Abyss         slow swells and rising bubbles
- *   guitar Sunset Strip      striped sun, ridge line and drifting sparks
+ *   guitar Sunset Strip      striped sun, ridge line and slow desert embers
  *   piano  Moonlit Hall      moon, colonnade and falling snow
  *   other  Aurora Field      swaying curtains and twinkling stars
  */
 import { StemId } from '../types';
 import { HighwayGeometry } from './geometry';
-import { StageEffects, VenueStage, paintStageScenery, stageLook } from './venueStages';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -102,14 +101,8 @@ function seeded(seed: number): () => number {
 }
 
 /** Static scenery, painted once into the cached backdrop layer. */
-export function paintVenue(
-  ctx: Ctx,
-  g: HighwayGeometry,
-  stem: StemId,
-  stage: VenueStage = 0
-): void {
-  // A streak stage relights the sky and horizon; everything else stays the venue's own.
-  const th: StemTheme = { ...STEM_THEMES[stem], ...stageLook(stem, stage) };
+export function paintVenue(ctx: Ctx, g: HighwayGeometry, stem: StemId): void {
+  const th = STEM_THEMES[stem];
   const { w, h, centerX } = g;
   const horizon = g.topY + g.depthSpan * 0.06;
   const rand = seeded(stem.length * 7919 + stem.charCodeAt(0));
@@ -135,38 +128,76 @@ export function paintVenue(
   const unit = Math.max(0.5, Math.min(1.4, Math.min(w, h) / 720));
 
   if (stem === 'drums') {
-    // Overhead truss and two speaker stacks.
-    const trussY = Math.max(8, horizon - 92 * unit);
-    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-    ctx.lineWidth = 3 * unit;
+    // A furnace mouth glows where the highway comes from, between two rows of chimneys.
+    const r = Math.min(104 * unit, w * 0.24);
+    const base = horizon + 24 * unit;
+    const fire = ctx.createRadialGradient(centerX, base, 0, centerX, base, r);
+    fire.addColorStop(0, '#FFD08A');
+    fire.addColorStop(0.45, '#E2561F');
+    fire.addColorStop(1, '#3A0D06');
+    ctx.fillStyle = fire;
     ctx.beginPath();
-    ctx.moveTo(0, trussY);
-    ctx.lineTo(w, trussY);
-    ctx.moveTo(0, trussY + 18 * unit);
-    ctx.lineTo(w, trussY + 18 * unit);
-    for (let x = 0; x < w; x += 26 * unit) {
-      ctx.moveTo(x, trussY);
-      ctx.lineTo(x + 13 * unit, trussY + 18 * unit);
-      ctx.lineTo(x + 26 * unit, trussY);
-    }
+    ctx.arc(centerX, base, r * 0.92, Math.PI, 0);
+    ctx.fill();
+    // Brick arch around the fire.
+    ctx.strokeStyle = '#130706';
+    ctx.lineWidth = 17 * unit;
+    ctx.beginPath();
+    ctx.arc(centerX, base, r, Math.PI, 0);
     ctx.stroke();
-    const cab = Math.min(92 * unit, w * 0.17);
+    ctx.strokeStyle = rgba(th.glow, 0.5);
+    ctx.lineWidth = 2 * unit;
+    for (let i = 1; i < 9; i++) {
+      const a = Math.PI + (i / 9) * Math.PI;
+      ctx.beginPath();
+      ctx.moveTo(centerX + Math.cos(a) * (r - 7 * unit), base + Math.sin(a) * (r - 7 * unit));
+      ctx.lineTo(centerX + Math.cos(a) * (r + 7 * unit), base + Math.sin(a) * (r + 7 * unit));
+      ctx.stroke();
+    }
+    // The works on both sides: sawtooth roofs, lit windows and smoking stacks.
+    const clear = r + 16 * unit;
+    const bay = 44 * unit;
+    const wall = 26 * unit;
+    const rise = 17 * unit;
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 3; i++) {
-        const y = horizon - cab * 0.4 + i * cab;
-        const inner = centerX + side * (edge(y + cab) + 14 * unit);
-        const x = side < 0 ? Math.min(inner - cab, w * 0.03) : Math.max(inner, w * 0.97 - cab);
-        ctx.fillStyle = 'rgba(6,3,3,0.82)';
-        ctx.fillRect(x, y, cab, cab - 4);
-        ctx.strokeStyle = rgba(th.glow, 0.28);
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x, y, cab, cab - 4);
+      let x = centerX + side * clear;
+      for (let i = 0; Math.abs(x - centerX) < w / 2 + bay; i++, x += side * bay) {
+        const left = Math.min(x, x + side * bay);
+        // Stacks stand behind every third bay and never run off the top of the screen.
+        if (i % 3 === 1) {
+          const tall = Math.min((86 + rand() * 40) * unit, horizon * 0.72);
+          const cx = left + bay * 0.5;
+          const top = base - tall;
+          for (let puff = 0; puff < 4; puff++) {
+            ctx.fillStyle = `rgba(150,92,80,${(0.2 - puff * 0.04).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(cx + side * puff * puff * 4 * unit, top - (8 + puff * 13) * unit, (8 + puff * 4) * unit, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = '#140807';
+          ctx.beginPath();
+          ctx.moveTo(cx - 11 * unit, base);
+          ctx.lineTo(cx - 7.5 * unit, top);
+          ctx.lineTo(cx + 7.5 * unit, top);
+          ctx.lineTo(cx + 11 * unit, base);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = rgba(th.glow, 0.55);
+          ctx.fillRect(cx - 8 * unit, top + 5 * unit, 16 * unit, 3 * unit);
+          ctx.fillRect(cx - 8.5 * unit, top + 13 * unit, 17 * unit, 3 * unit);
+        }
+        ctx.fillStyle = '#0E0505';
         ctx.beginPath();
-        ctx.arc(x + cab / 2, y + cab / 2 - 2, cab * 0.3, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(x + cab / 2, y + cab / 2 - 2, cab * 0.1, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.moveTo(left, base);
+        ctx.lineTo(left, base - wall - rise);
+        ctx.lineTo(left + bay, base - wall);
+        ctx.lineTo(left + bay, base);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = rgba(th.spark, 0.3 + rand() * 0.45);
+        for (let k = 0; k < 3; k++) {
+          ctx.fillRect(left + (8 + k * 11) * unit, base - wall * 0.72, 5 * unit, 8 * unit);
+        }
       }
     }
   } else if (stem === 'bass') {
@@ -179,14 +210,13 @@ export function paintVenue(
       ctx.stroke();
     }
   } else if (stem === 'guitar') {
-    // Striped setting sun behind two mountain ridges. It climbs for Golden Hour
-    // and sinks into a neon glow once the city lights come on.
-    const r = Math.min(110 * unit, w * 0.24) * (stage === 1 ? 1.15 : 1);
-    const cy = horizon - r * (stage === 1 ? 0.7 : stage >= 2 ? 0.2 : 0.35);
+    // Striped setting sun behind two mountain ridges.
+    const r = Math.min(110 * unit, w * 0.24);
+    const cy = horizon - r * 0.35;
     const sun = ctx.createLinearGradient(0, cy - r, 0, cy + r);
-    sun.addColorStop(0, stage >= 2 ? '#FF7AD9' : '#FFD66B');
-    sun.addColorStop(0.55, stage >= 2 ? '#C93BC4' : '#FF7A3C');
-    sun.addColorStop(1, stage >= 2 ? '#5B2AA8' : '#C92F5C');
+    sun.addColorStop(0, '#FFD66B');
+    sun.addColorStop(0.55, '#FF7A3C');
+    sun.addColorStop(1, '#C92F5C');
     ctx.fillStyle = sun;
     ctx.beginPath();
     ctx.arc(centerX, cy, r, 0, Math.PI * 2);
@@ -213,7 +243,7 @@ export function paintVenue(
     const r = Math.min(46 * unit, w * 0.1);
     const mx = w * 0.78;
     const my = Math.max(r + 68, horizon - 120 * unit);
-    const moon = stage === 3 ? '#FFE3B0' : '#E4EEF8';
+    const moon = '#E4EEF8';
     const halo = ctx.createRadialGradient(mx, my, r * 0.8, mx, my, r * 4);
     halo.addColorStop(0, 'rgba(200,224,250,0.32)');
     halo.addColorStop(1, 'rgba(200,224,250,0)');
@@ -261,8 +291,6 @@ export function paintVenue(
       ctx.fill();
     }
   }
-
-  paintStageScenery(ctx, g, stem, stage);
 }
 
 interface Mote {
@@ -276,8 +304,6 @@ interface Mote {
 const MOTES = 60;
 
 export interface VenueFrame {
-  /** Streak stage 0..3. */
-  stage: VenueStage;
   /** 0..1: how alive the room is (streak + locked stems). */
   energy: number;
   /** 1 on the beat, decaying toward 0. */
@@ -291,10 +317,8 @@ export class Atmosphere {
   private fogSprites = new Map<StemId, Surface>();
   private dotSprites = new Map<StemId, Surface>();
   private curtain: Surface | null = null;
-  private stageEffects: StageEffects;
 
   constructor(private createSurface: (w: number, h: number) => Surface) {
-    this.stageEffects = new StageEffects(createSurface);
     const rand = seeded(4242);
     for (let i = 0; i < MOTES; i++) {
       this.motes.push({
@@ -377,15 +401,11 @@ export class Atmosphere {
     ctx.drawImage(fog, centerX - bloomW / 2, horizon - bloomW * 0.2, bloomW, bloomW * 0.4);
 
     if (stem === 'drums') {
-      // Shockwave rings thrown out on every beat.
+      // The furnace breathes on the beat.
       if (pulse > 0.03) {
-        const p = 1 - pulse;
-        ctx.globalAlpha = pulse * (0.28 + 0.3 * energy);
-        ctx.strokeStyle = th.accent;
-        ctx.lineWidth = 2 + pulse * 4;
-        ctx.beginPath();
-        ctx.ellipse(centerX, horizon, 30 + p * w * 0.55, 10 + p * h * 0.2, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        const heat = Math.min(150, w * 0.34) * (1 + 0.12 * pulse);
+        ctx.globalAlpha = pulse * (0.2 + 0.2 * energy);
+        ctx.drawImage(fog, centerX - heat, horizon - heat * 0.55, heat * 2, heat * 1.1);
       }
       for (let i = 0; i < count; i++) {
         const m = this.motes[i];
@@ -422,20 +442,15 @@ export class Atmosphere {
         ctx.stroke();
       }
     } else if (stem === 'guitar') {
-      // Amp sparks streaking sideways on the desert wind.
-      ctx.strokeStyle = rgba(th.spark, 1);
-      ctx.lineWidth = 1.4 * unit;
+      // Amber embers carried slowly on the desert wind. They fade out before they wrap.
       for (let i = 0; i < count; i++) {
         const m = this.motes[i];
-        const run = (m.x + t * 0.11 * m.speed) % 1;
+        const run = (m.x + t * 0.028 * m.speed) % 1;
         const x = run * (w + 80) - 40;
-        const y = ((m.y - run * 0.16 + 1) % 1) * h;
-        const len = (8 + m.size * 16) * unit * (1 + pulse * 0.8);
-        ctx.globalAlpha = 0.18 + 0.42 * Math.sin(run * Math.PI) * m.size * 0.7;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x - len, y + len * 0.2);
-        ctx.stroke();
+        const y = m.y * h - run * h * 0.08 + Math.sin(t * 0.5 + m.phase) * 9;
+        const size = (3 + m.size * 4) * unit;
+        ctx.globalAlpha = Math.sin(run * Math.PI) * (0.3 + 0.25 * m.size + 0.08 * pulse);
+        ctx.drawImage(dot, x, y, size * 1.7, size);
       }
     } else if (stem === 'piano') {
       // Snow drifting down through moonlight.
@@ -484,11 +499,9 @@ export class Atmosphere {
       ctx.drawImage(fog, run * (w + fw) - fw, y, fw, fh);
     }
 
-    this.stageEffects.draw(ctx, g, stem, frame.stage, t, pulse);
-
     if (this.flareLife > 0) {
       const p = 1 - this.flareLife;
-      ctx.globalAlpha = this.flareLife * 0.8;
+      ctx.globalAlpha = this.flareLife * 0.4;
       const size = w * (0.3 + p * 1.6);
       ctx.drawImage(fog, centerX - size / 2, horizon - size * 0.3, size, size * 0.6);
     }

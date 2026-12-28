@@ -21,7 +21,9 @@ import {
   stageDimRgba,
   whiteRgba,
 } from './palette';
-import { VenueStage, toVenueStage } from './venueStages';
+import { EdgeAura } from './edgeAura';
+import type { SongDna } from './highwayDna';
+import { IDLE_VITALS } from './vitals';
 import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED, RenderFrameSnapshot } from './protocol';
 import { SongRenderIndex, StemRenderIndex, lowerBound } from './sceneBuilder';
 
@@ -73,8 +75,6 @@ const CUE_STYLE = {
   miss: { label: 'MISS', color: '#FF6A5C', size: 14 },
 } as const;
 const VENUE_FADE_SEC = 0.35;
-/** A new streak stage dissolves in more slowly than a stem switch. */
-const STAGE_FADE_SEC = 0.8;
 
 interface TimingCue {
   active: boolean;
@@ -142,9 +142,9 @@ export class HighwayPainter {
   // Outgoing venue, cross-faded out over the new one on a stem switch.
   private fadeCanvas: AnyCanvas | null = null;
   private fadeLeft = 0;
-  private fadeSec = VENUE_FADE_SEC;
-  private staticStage: VenueStage = 0;
   private atmosphere: Atmosphere;
+  private aura: EdgeAura;
+  private auraClock = 0;
   private gridStem: StemId | null = null;
   private gridColors = { faint: '', strong: '' };
   private laneGlowLayers: LaneGlowLayer[] = [];
@@ -215,6 +215,7 @@ export class HighwayPainter {
     this.ctx = ctx;
     this.createSurface = createSurface;
     this.atmosphere = new Atmosphere(createSurface);
+    this.aura = new EdgeAura(createSurface);
     this.geom = computeGeometry(width, height, dpr);
     this.layouts = {
       4: computeLaneLayout(this.geom, 4),
@@ -406,7 +407,12 @@ export class HighwayPainter {
     }
   }
 
+  setDna(dna: SongDna | null): void {
+    this.aura.setSong(dna);
+  }
+
   spawnHitBurst(lane: number, laneCount: number, isChord: boolean): void {
+    if (this.lastSnapshot.motion !== false) this.aura.hit(lane, laneCount, isChord);
     const g = this.geom;
     const layout = this.layouts[laneCount as LaneCount] ?? this.layouts[4];
     const cx = layout.judgeCenters[lane] ?? g.centerX;
@@ -450,6 +456,7 @@ export class HighwayPainter {
   showTimingFeedback(deltaSec: number, isMiss: boolean): void {
     const absDelta = Math.abs(deltaSec);
     if (!isMiss && absDelta > TIMING_WINDOW_REF_SEC + 0.001) return;
+    if (isMiss && this.lastSnapshot.motion !== false) this.aura.miss();
     const cue = this.timingCue;
     cue.active = true;
     cue.grade = isMiss ? 'miss' : judge(deltaSec);
@@ -469,7 +476,7 @@ export class HighwayPainter {
     if (this.activeParticleCount > 0 || this.activeRippleCount > 0 || this.timingCue.active) {
       return false;
     }
-    if (this.fadeLeft > 0 || this.atmosphere.busy) return false;
+    if (this.fadeLeft > 0 || this.atmosphere.busy || this.aura.busy) return false;
     const targetDuck = 0;
     if (Math.abs(this.duckVisual - targetDuck) > 0.005) return false;
     for (let i = 0; i < 5; i++) {
@@ -478,33 +485,31 @@ export class HighwayPainter {
     return true;
   }
 
-  private ensureStaticLayer(laneCount: LaneCount, stem: StemId, stage: VenueStage): void {
+  private ensureStaticLayer(laneCount: LaneCount, stem: StemId): void {
     const sameShape = !this.staticDirty && this.staticLaneCount === laneCount;
-    if (sameShape && this.staticStem === stem && this.staticStage === stage && this.staticCanvas) {
+    if (sameShape && this.staticStem === stem && this.staticCanvas) {
       return;
     }
     if (sameShape && this.staticCanvas) {
-      // Stem or stage change: keep the old venue around to fade out, reuse the other surface.
+      // Stem change: keep the old venue around to fade out, reuse the other surface.
       // If a fade is still running, bake it in first so the picture never jumps.
       if (this.fadeLeft > 0 && this.fadeCanvas) {
         const mix = get2dCtx(this.staticCanvas, false);
         if (mix) {
           mix.setTransform(1, 0, 0, 1, 0, 0);
-          mix.globalAlpha = this.fadeLeft / this.fadeSec;
+          mix.globalAlpha = this.fadeLeft / VENUE_FADE_SEC;
           mix.drawImage(this.fadeCanvas, 0, 0);
           mix.globalAlpha = 1;
         }
       }
-      this.fadeSec = this.staticStem === stem ? STAGE_FADE_SEC : VENUE_FADE_SEC;
       const spare = this.fadeCanvas;
       this.fadeCanvas = this.staticCanvas;
       this.staticCanvas = spare;
-      this.fadeLeft = this.lastSnapshot.motion !== false ? this.fadeSec : 0;
+      this.fadeLeft = this.lastSnapshot.motion !== false ? VENUE_FADE_SEC : 0;
     } else {
       this.fadeLeft = 0;
     }
     this.staticStem = stem;
-    this.staticStage = stage;
     this.staticDirty = false;
     this.staticLaneCount = laneCount;
 
@@ -527,7 +532,7 @@ export class HighwayPainter {
 
     // 1. The venue: sky, horizon glow and scenery for this stem
     const theme = STEM_THEMES[stem];
-    paintVenue(bctx, g, stem, stage);
+    paintVenue(bctx, g, stem);
 
     // 2. Fretboard trapezoid slab — fades smoothly from transparent at far horizon
     trapezoidQuadPath(
@@ -666,8 +671,7 @@ export class HighwayPainter {
     }
 
     // 1. Blit cached static backdrop + fretboard + lane dividers (1 drawImage, 0 gradients!)
-    const stage = toVenueStage(snap.stage ?? 0);
-    this.ensureStaticLayer(laneCount, snap.activeStem, stage);
+    this.ensureStaticLayer(laneCount, snap.activeStem);
     this.ensureGlowLayers(laneCount);
     this.ensureVenuePaint(snap.activeStem);
 
@@ -676,78 +680,18 @@ export class HighwayPainter {
     }
     if (this.fadeLeft > 0 && this.fadeCanvas) {
       this.fadeLeft = Math.max(0, this.fadeLeft - dt);
-      ctx.globalAlpha = this.fadeLeft / this.fadeSec;
+      ctx.globalAlpha = this.fadeLeft / VENUE_FADE_SEC;
       ctx.drawImage(this.fadeCanvas, 0, 0, g.w, g.h);
       ctx.globalAlpha = 1;
     }
 
-    // Living venue, painted under everything the player has to read.
-    // The venue keeps drifting while paused and through countdowns, when the chart is
-    // held still (clockRate 0). The beat pulse stays quiet until playback resumes.
-    const ambientMoving = snap.motion !== false && snap.phase !== 'ended';
-    const beatMoving =
-      snap.motion !== false &&
-      (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
-    this.atmosphere.update(dt, ambientMoving);
-    this.atmosphere.draw(ctx, g, snap.activeStem, {
-      stage,
-      energy: snap.energy ?? 0,
-      pulse: beatMoving && song ? this.beatPulse(song, snap, isTitle) : 0,
-    });
-
-    // 2. Pre-baked lane press / hit glow overlays (0 gradients, 1x soft texture!)
-    for (let i = 0; i < laneCount; i++) {
-      const pressed = (snap.pressedMask & (1 << i)) !== 0;
-      const glow = this.laneGlow[i];
-      if (pressed || glow > 0.015) {
-        const layer = this.laneGlowLayers[i];
-        if (layer) {
-          ctx.globalAlpha = pressed ? Math.max(0.19, glow * 0.27) : glow * 0.24;
-          ctx.drawImage(layer.canvas, layer.x, layer.y, layer.w, layer.h);
-        }
-      }
-    }
-    ctx.globalAlpha = 1;
-
-    // Outer edge rails — fade from 0 at horizon and shift warmer/dimmer when ducked
-    ctx.beginPath();
-    ctx.moveTo(g.centerX - g.topHalfW, g.topY);
-    ctx.lineTo(g.centerX - g.bottomHalfW, g.bottomY);
-    ctx.moveTo(g.centerX + g.topHalfW, g.topY);
-    ctx.lineTo(g.centerX + g.bottomHalfW, g.bottomY);
-    ctx.lineWidth = Math.max(1.2, 2 * g.unitScale);
-    if (this.duckVisual > 0.15 && this.railGradDucked) {
-      ctx.globalAlpha = 0.72 + this.duckVisual * 0.28;
-      ctx.strokeStyle = this.railGradDucked;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    } else if (this.railGradNormal) {
-      ctx.globalAlpha = 1 - this.duckVisual * 0.65;
-      ctx.strokeStyle = this.railGradNormal;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    } else {
-      const railAlpha = 0.28 * (1 - this.duckVisual * 0.65);
-      ctx.strokeStyle =
-        this.duckVisual > 0.15
-          ? redRailRgba(0.28 * this.duckVisual + 0.12)
-          : whiteRgba(railAlpha);
-      ctx.stroke();
-    }
-
-    // Subtle global stage dim when active stem is ducked
-    if (this.duckVisual > 0.01) {
-      ctx.fillStyle = stageDimRgba(0.38 * this.duckVisual);
-      ctx.fillRect(0, 0, g.w, g.h);
-    }
-
-    if (!song) return;
-
     const lookahead = getLookaheadSec(snap.scrollSpeed) * g.lookaheadScale;
     const clockRate = snap.phase === 'playing' ? (snap.clockRate ?? 0) : 0;
 
-    let displaySongTime: number;
-    if (isTitle) {
+    let displaySongTime = 0;
+    if (!song) {
+      this.hasVisualClock = false;
+    } else if (isTitle) {
       displaySongTime = this.ambientOffset % Math.max(0.5, song.duration);
     } else if (clockRate > 0) {
       // Phase-locked monotonic visual clock: advances cleanly by display VSync dt
@@ -776,6 +720,79 @@ export class HighwayPainter {
       this.hasVisualClock = true;
       displaySongTime = snap.songTime;
     }
+
+    // Living venue, painted under everything the player has to read.
+    // The venue keeps drifting while paused and through countdowns, when the chart is
+    // held still (clockRate 0). The beat pulse stays quiet until playback resumes.
+    const ambientMoving = snap.motion !== false && snap.phase !== 'ended';
+    const beatMoving =
+      snap.motion !== false &&
+      (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
+    const vitals = snap.vitals ?? IDLE_VITALS;
+    const pulse = beatMoving && song ? this.beatPulse(song, snap, isTitle) : 0;
+    this.atmosphere.update(dt, ambientMoving);
+    this.atmosphere.draw(ctx, g, snap.activeStem, {
+      energy: Math.min(1, vitals.ensemble * 0.7 + vitals.flow * 0.4),
+      pulse,
+    });
+
+    // The highway's own atmosphere and edge detail, grown from the song and the run.
+    if (ambientMoving) this.auraClock += dt;
+    this.aura.setVitals(vitals);
+    this.aura.update(dt, snap.activeStem, snap.motion !== false);
+    this.aura.draw(ctx, g, snap.activeStem, {
+      songTime: displaySongTime,
+      lookahead,
+      clock: this.auraClock,
+      pulse,
+      presence: (1 - 0.7 * this.duckVisual) * (isTitle ? 0.7 : 1),
+      motion: snap.motion !== false,
+    });
+
+    // 2. Pre-baked lane press / hit glow overlays (0 gradients, 1x soft texture!)
+    for (let i = 0; i < laneCount; i++) {
+      const pressed = (snap.pressedMask & (1 << i)) !== 0;
+      const glow = this.laneGlow[i];
+      if (pressed || glow > 0.015) {
+        const layer = this.laneGlowLayers[i];
+        if (layer) {
+          ctx.globalAlpha = pressed ? Math.max(0.19, glow * 0.27) : glow * 0.24;
+          ctx.drawImage(layer.canvas, layer.x, layer.y, layer.w, layer.h);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Outer edge rails — fade from 0 at horizon and shift warmer/dimmer when ducked
+    ctx.beginPath();
+    this.aura.traceRails(ctx, g);
+    ctx.lineWidth = Math.max(1.2, 2 * g.unitScale);
+    if (this.duckVisual > 0.15 && this.railGradDucked) {
+      ctx.globalAlpha = 0.72 + this.duckVisual * 0.28;
+      ctx.strokeStyle = this.railGradDucked;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (this.railGradNormal) {
+      ctx.globalAlpha = 1 - this.duckVisual * 0.65;
+      ctx.strokeStyle = this.railGradNormal;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      const railAlpha = 0.28 * (1 - this.duckVisual * 0.65);
+      ctx.strokeStyle =
+        this.duckVisual > 0.15
+          ? redRailRgba(0.28 * this.duckVisual + 0.12)
+          : whiteRgba(railAlpha);
+      ctx.stroke();
+    }
+
+    // Subtle global stage dim when active stem is ducked
+    if (this.duckVisual > 0.01) {
+      ctx.fillStyle = stageDimRgba(0.38 * this.duckVisual);
+      ctx.fillRect(0, 0, g.w, g.h);
+    }
+
+    if (!song) return;
 
     // 3. Beat / downbeat grid lines (binary search + batched full-opacity paths!)
     this.drawGridLines(ctx, g, song, displaySongTime, lookahead);

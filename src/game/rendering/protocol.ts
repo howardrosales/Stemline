@@ -1,4 +1,6 @@
 import { GamePhase, LaneCount, StemId } from '../types';
+import type { SongDna } from './highwayDna';
+import type { Vitals } from './vitals';
 
 export const NOTE_PENDING = 0;
 export const NOTE_HOLDING = 1;
@@ -39,10 +41,8 @@ export interface RenderFrameSnapshot {
   songTime: number;
   ducked: boolean;
   pressedMask: number; // bit i = lane i pressed
-  /** 0..1 venue intensity from the current run. */
-  energy?: number;
-  /** Streak stage of the venue, 0..3. */
-  stage?: number;
+  /** Live signals of the current run; they shape the highway edges. */
+  vitals?: Vitals;
   /** false = hold the venue still. */
   motion?: boolean;
   /** 1 when songTime is actively advancing, 0 when frozen (pause, countdown hold, ended, title). */
@@ -67,4 +67,5 @@ export type WorkerInMessage =
   | { type: 'burst'; lane: number; laneCount: number; isChord: boolean }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }
   | { type: 'flare' }
+  | { type: 'dna'; dna: SongDna | null }
   | { type: 'dispose' };

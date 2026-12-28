@@ -26,9 +26,10 @@ import {
 } from '../audio/trackLibraryStorage';
 import { commitRun, deleteRecord, loadRecords, recordFor, RecordsMap } from '../audio/runRecords';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
-import { VENUE_STAGE_NAMES, toVenueStage } from '../game/rendering/venueStages';
+import { buildSongDna } from '../game/rendering/highwayDna';
+import { IDLE_VITALS, VitalsTracker } from '../game/rendering/vitals';
 import { buildReport } from '../game/scoring/report';
-import { RunScorer, ScoreCallout, streakStep } from '../game/scoring/scorer';
+import { RunScorer, ScoreCallout } from '../game/scoring/scorer';
 import { BackendFilesModal } from './BackendFilesModal';
 import { ResultsScreen, RunResult } from './ResultsScreen';
 import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
@@ -110,7 +111,7 @@ export function HighwayGame() {
   // Seconds left on a 3-2-1 (start or resume). While above 0 the chart and audio are
   // held and only the venue animates.
   const countdownRef = useRef<number>(0);
-  const venueStageRef = useRef(toVenueStage(0));
+  const vitalsRef = useRef(new VitalsTracker());
 
   // Discrete React UI snapshot (never updated inside 60Hz loop)
   const [phase, setPhase] = useState<GamePhase>('title');
@@ -226,29 +227,12 @@ export function HighwayGame() {
     }
   }, []);
 
-  /** Redraws score, stem meters, venue intensity and streak stage from the current run. */
-  const refreshRunUi = useCallback((quiet = false) => {
+  /** Redraws score, stem meters and the highway's live signals from the current run. */
+  const refreshRunUi = useCallback(() => {
     const scorer = scorerRef.current;
     const time = Math.max(0, stateRef.current.songTime);
-    if (scorer) {
-      hudRef.current?.update(scorer, time, bestPaceRef.current);
-      rendererRef.current?.setEnergy(scorer.layers(time) * 0.2 + Math.min(1, scorer.streak / 50) * 0.4);
-    } else {
-      rendererRef.current?.setEnergy(0);
-    }
-    const stage = toVenueStage(scorer ? streakStep(scorer.streak) - 1 : 0);
-    if (stage !== venueStageRef.current) {
-      const climbed = stage > venueStageRef.current;
-      venueStageRef.current = stage;
-      rendererRef.current?.setStage(stage);
-      if (climbed) {
-        rendererRef.current?.flare();
-        // A lock callout from the same hit is more useful than the stage name.
-        const stem = stateRef.current.activeStem;
-        // Near-white: the venue's own accent disappears against its brighter skies.
-        if (!quiet) hudRef.current?.callout(VENUE_STAGE_NAMES[stem][stage], '#FFF6E5');
-      }
-    }
+    if (scorer) hudRef.current?.update(scorer, time, bestPaceRef.current);
+    rendererRef.current?.setVitals(scorer ? vitalsRef.current.read(scorer, time) : IDLE_VITALS);
     for (const stem of SPATIAL_STEM_ORDER) {
       paintStemMeter(meterRefs.current[stem], scorer, stem, time);
     }
@@ -260,6 +244,8 @@ export function HighwayGame() {
     const { song, activeStem: stem } = stateRef.current;
     scorerRef.current = new RunScorer(song, stem);
     bestPaceRef.current = recordFor(loadRecords(), song)?.pace ?? null;
+    vitalsRef.current.reset();
+    rendererRef.current?.refreshDna();
     refreshRunUi();
   }, [refreshRunUi]);
 
@@ -305,14 +291,16 @@ export function HighwayGame() {
 
       const callouts = scorerRef.current?.apply(events) ?? [];
       for (const callout of callouts) celebrate(callout);
-      if (events.length > 0) refreshRunUi(callouts.length > 0);
+      if (events.length > 0) {
+        vitalsRef.current.apply(events);
+        refreshRunUi();
+      }
 
       for (let i = 0; i < events.length; i++) {
         const ev = events[i];
         if (ev.type === 'miss' && !ev.stale) renderer?.showTimingFeedback(ev.timingDelta ?? 0, true);
         if (ev.type === 'switch' && (s.phase === 'playing' || s.phase === 'paused')) {
-          const stage = venueStageRef.current;
-          hudRef.current?.callout(VENUE_STAGE_NAMES[ev.stem][stage], stage > 0 ? '#FFF6E5' : STEM_THEMES[ev.stem].accent);
+          hudRef.current?.callout(STEM_THEMES[ev.stem].venue, STEM_THEMES[ev.stem].accent);
         }
         if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
           if (renderer) {
@@ -955,6 +943,12 @@ export function HighwayGame() {
   }, []);
 
   // Load persisted user tracks from IndexedDB on mount
+  // New feats or mastery grow the highway as soon as the record is saved.
+  useEffect(() => {
+    rendererRef.current?.refreshDna();
+    wakeRenderRef.current();
+  }, [records]);
+
   useEffect(() => {
     let cancelled = false;
     void loadStoredTracks()
@@ -995,6 +989,7 @@ export function HighwayGame() {
     audio.load(bundleRef.current);
 
     rendererRef.current = renderer;
+    renderer.setDnaSource((song) => buildSongDna(song, recordFor(loadRecords(), song)));
     audioRef.current = audio;
     renderer.setMotion(venueMotionRef.current);
 
@@ -1885,7 +1880,7 @@ export function HighwayGame() {
                 onClick={handleToggleVenueMotion}
                 className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85"
               >
-                Venue animation
+                Highway animation
                 <span
                   className={`rounded-md px-3 py-1.5 font-semibold ${venueMotion ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
                 >
