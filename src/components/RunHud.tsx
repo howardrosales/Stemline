@@ -107,14 +107,14 @@ export function RunHud({ ref }: { ref: Ref<RunHudHandle> }) {
   return (
     <div
       data-testid="run-hud"
-      className="mx-auto flex w-full max-w-md flex-col items-center gap-1 lg:absolute lg:left-5 lg:top-32 lg:mx-0 lg:w-56 lg:items-start"
+      className="mx-auto flex w-full max-w-md flex-col items-center gap-1"
       style={{ textShadow: '0 1px 6px rgba(0,0,0,0.9)' }}
     >
-      <div className="flex w-full items-baseline justify-center gap-3 lg:flex-col lg:items-start lg:gap-1">
+      <div className="flex w-full items-baseline justify-center gap-3">
         <div
           ref={scoreRef}
           data-testid="hud-score"
-          className="text-2xl font-bold leading-none tabular-nums text-[#F4F2ED] lg:text-4xl"
+          className="text-2xl font-bold leading-none tabular-nums text-[#F4F2ED]"
         >
           0
         </div>

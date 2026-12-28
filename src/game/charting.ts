@@ -745,6 +745,103 @@ function dedupeRawEvents<T extends { onset: number; velocity?: number; offset?: 
   return kept;
 }
 
+/**
+ * Prunes acoustic harmonic overtones and enforces monophonic purity (charting-rules.md §2.8):
+ * - Bass: strictly monophonic. In rhythm games, bass highways are single-note driving lines.
+ *   Any secondary notes at the same onset are transcription overtones or fret artifacts.
+ *   Keep only the single strongest note (highest velocity; on tie, lower fundamental pitch).
+ * - Pitched stems (guitar, piano, other): detect octave overtones (+12, +24 st), compound fifths (+19 st),
+ *   fifths (+7 st with lower energy), and unison duplicates (<= 1.8 st) occurring at the same onset (<= 45ms).
+ *   The weaker secondary note is an overtone of the fundamental acoustic note and is pruned.
+ */
+function pruneHarmonicsAndOvertones(
+  events: readonly RawPitchedEvent[],
+  stem: StemId
+): RawPitchedEvent[] {
+  if (events.length <= 1) return [...events];
+
+  const sorted = [...events].sort((a, b) => a.onset - b.onset || a.pitch - b.pitch);
+  const onsetClusters: RawPitchedEvent[][] = [];
+
+  for (const ev of sorted) {
+    const prevCluster = onsetClusters[onsetClusters.length - 1];
+    if (prevCluster && Math.abs(prevCluster[0].onset - ev.onset) <= 0.045) {
+      prevCluster.push(ev);
+    } else {
+      onsetClusters.push([ev]);
+    }
+  }
+
+  const pruned: RawPitchedEvent[] = [];
+
+  for (const cluster of onsetClusters) {
+    if (cluster.length === 1) {
+      pruned.push(cluster[0]);
+      continue;
+    }
+
+    // 1) Bass: strictly monophonic (1 note per onset)
+    if (stem === 'bass') {
+      let best = cluster[0];
+      for (let i = 1; i < cluster.length; i++) {
+        const cur = cluster[i];
+        const curV = cur.velocity ?? 80;
+        const bestV = best.velocity ?? 80;
+        if (curV > bestV) {
+          best = cur;
+        } else if (curV === bestV && cur.pitch < best.pitch) {
+          best = cur;
+        }
+      }
+      pruned.push(best);
+      continue;
+    }
+
+    // 2) Pitched stems: check pairs for harmonic overtone relations
+    const dropped = new Set<RawPitchedEvent>();
+    const byStrength = [...cluster].sort((a, b) => (b.velocity ?? 80) - (a.velocity ?? 80));
+
+    for (let i = 0; i < byStrength.length; i++) {
+      const primary = byStrength[i];
+      if (dropped.has(primary)) continue;
+      const pV = primary.velocity ?? 80;
+
+      for (let j = i + 1; j < byStrength.length; j++) {
+        const candidate = byStrength[j];
+        if (dropped.has(candidate)) continue;
+        const cV = candidate.velocity ?? 80;
+
+        const diff = Math.abs(primary.pitch - candidate.pitch);
+        const isOctave = Math.abs(diff - 12) <= 1.2 || Math.abs(diff - 24) <= 1.2;
+        const isCompoundFifth = Math.abs(diff - 19) <= 1.2;
+        const isUnisonDrift = diff <= 1.8;
+        const isFifth = Math.abs(diff - 7) <= 0.8;
+
+        // Unison/vibrato drift (<= 1.8 st) is always a duplicate detection artifact
+        if (isUnisonDrift) {
+          dropped.add(candidate);
+          continue;
+        }
+
+        // Acoustic overtones (octaves, 3rd harmonics, 5ths) have lower velocity than the fundamental.
+        // If candidate velocity is at least 12 units lower, it is an acoustic overtone artifact of the fundamental note.
+        const isWeaker = pV - cV >= 12;
+        if (isWeaker && (isOctave || isCompoundFifth || isFifth)) {
+          dropped.add(candidate);
+        }
+      }
+    }
+
+    for (const ev of cluster) {
+      if (!dropped.has(ev)) {
+        pruned.push(ev);
+      }
+    }
+  }
+
+  return pruned;
+}
+
 function noteEndTime(n: CandidateNote): number {
   return n.spotTime + (n.type === 'hold' ? n.length : 0);
 }
@@ -925,7 +1022,7 @@ function resolveLaneCollisions(
     }
 
     // Fallback before dropping: if this is a hold whose onset itself is clear on its mapped lane
-    // and only its tail runs into a later note, trim the tail back onto the grid (or convert to a tap).
+    // and only its tail runs into a later note, trim the tail back onto the grid.
     if (c.type === 'hold' && c.length > 0 && directConflicts.length > 0) {
       let earliestLaterStart = Infinity;
       let onsetClear = true;
@@ -941,17 +1038,16 @@ function resolveLaneCollisions(
       if (onsetClear && Number.isFinite(earliestLaterStart)) {
         const maxEnd = earliestLaterStart - gapSec;
         const trimmedLen = snapHoldTailBackward(spots, c.spotTime, maxEnd, minHoldSec);
-        const adjusted: CandidateNote =
-          trimmedLen !== null && trimmedLen >= minHoldSec - 1e-4
-            ? { ...c, type: 'hold', length: trimmedLen }
-            : { ...c, type: 'tap', length: 0 };
-        if (
-          getConflictingInLane(adjusted.lane, adjusted).length === 0 &&
-          isLaneOrderValid(adjusted.lane, adjusted)
-        ) {
-          placedByLane[adjusted.lane].push(adjusted);
-          allPlaced.push(adjusted);
-          continue;
+        if (trimmedLen !== null && trimmedLen >= minHoldSec - 1e-4) {
+          const adjusted: CandidateNote = { ...c, type: 'hold', length: trimmedLen };
+          if (
+            getConflictingInLane(adjusted.lane, adjusted).length === 0 &&
+            isLaneOrderValid(adjusted.lane, adjusted)
+          ) {
+            placedByLane[adjusted.lane].push(adjusted);
+            allPlaced.push(adjusted);
+            continue;
+          }
         }
       }
     }
@@ -1064,21 +1160,19 @@ function enforceActiveTouchBudget(
           if (trimmedLen !== null && trimmedLen >= minHoldSec - 1e-4) {
             m.length = trimmedLen;
           } else {
-            m.type = 'tap';
-            m.length = 0;
+            // Cannot stay hold -> drop this note rather than turning it into an unexpected tap
+            droppedIds.add(m.id);
           }
         }
       }
     } else {
+      // Cannot stay hold -> drop all notes in the victim hold group
       for (const m of victim.notes) {
-        if (m.type === 'hold') {
-          m.type = 'tap';
-          m.length = 0;
-        }
+        droppedIds.add(m.id);
       }
     }
     victim.endTime = groupEndTime(victim.notes);
-    victim.isHold = victim.notes.some((m) => m.type === 'hold' && m.length > 0);
+    victim.isHold = victim.notes.some((m) => m.type === 'hold' && m.length > 0 && !droppedIds.has(m.id));
     activeHoldGroups.splice(idx, 1);
   };
 
@@ -1131,7 +1225,27 @@ function enforceActiveTouchBudget(
     // Free active hold thumbs until `activeHoldGroups.length + incomingGroups.length <= maxTouchGroups`.
     while (activeHoldGroups.length + incomingGroups.length > maxTouchGroups && activeHoldGroups.length > 0) {
       const { idx, canStayHold } = pickBestVictimIndex(onsetTime);
-      releaseHoldGroup(idx, onsetTime, canStayHold);
+      if (canStayHold) {
+        releaseHoldGroup(idx, onsetTime, true);
+      } else {
+        // Find weakest incoming group
+        let weakestIncomingIdx = 0;
+        for (let k = 1; k < incomingGroups.length; k++) {
+          if (comparePriorityDesc(incomingGroups[weakestIncomingIdx].representative, incomingGroups[k].representative) < 0) {
+            weakestIncomingIdx = k;
+          }
+        }
+        const activeRep = activeHoldGroups[idx].representative;
+        const incRep = incomingGroups[weakestIncomingIdx].representative;
+        if (comparePriorityDesc(activeRep, incRep) > 0) {
+          // Active hold is musically stronger than incoming group -> drop incoming group to preserve the hold
+          const dropped = incomingGroups.splice(weakestIncomingIdx, 1)[0];
+          for (const m of dropped.notes) droppedIds.add(m.id);
+        } else {
+          // Active hold is weaker -> drop active hold
+          releaseHoldGroup(idx, onsetTime, false);
+        }
+      }
     }
 
     // Register any new hold touch groups as active.
@@ -1171,11 +1285,16 @@ function chartSingleStem(
     config.dedupeMs
   );
 
+  // For pitched stems, prune acoustic harmonic overtones and enforce monophonic bass purity
+  const cleanEvents = isDrum
+    ? deduped
+    : pruneHarmonicsAndOvertones(deduped as RawPitchedEvent[], stem);
+
   const candidates: CandidateNote[] = [];
   let seq = 0;
 
-  for (let i = 0; i < deduped.length; i++) {
-    const ev = deduped[i];
+  for (let i = 0; i < cleanEvents.length; i++) {
+    const ev = cleanEvents[i];
     if (!Number.isFinite(ev.onset) || ev.onset < 0 || ev.onset >= duration) continue;
 
     const { spot, distMs } = findNearestSpot(spots, ev.onset, 0.004);
@@ -1244,20 +1363,102 @@ function chartSingleStem(
     });
   }
 
+  // 1) Enforce at most ONE hold note per onset cluster:
+  // If multiple notes in a cluster were holds, keep the single strongest note as a hold,
+  // demoting secondary simultaneous chord notes to taps to prevent confusing multi-hold clutter.
+  const candidatesBySpot = new Map<number, CandidateNote[]>();
+  for (const c of candidates) {
+    const arr = candidatesBySpot.get(c.spotTime);
+    if (arr) arr.push(c);
+    else candidatesBySpot.set(c.spotTime, [c]);
+  }
+  for (const clusterNotes of candidatesBySpot.values()) {
+    const holds = clusterNotes.filter((c) => c.type === 'hold');
+    if (holds.length > 1) {
+      let bestHold = holds[0];
+      for (let i = 1; i < holds.length; i++) {
+        if (comparePriorityDesc(holds[i], bestHold) < 0) {
+          bestHold = holds[i];
+        }
+      }
+      for (const h of holds) {
+        if (h !== bestHold) {
+          h.type = 'tap';
+          h.length = 0;
+        }
+      }
+    }
+  }
+
+  // 2) Sequential hold trimming: ensure no two holds overlap in time on the highway.
+  // When a subsequent hold begins, trim the earlier hold's tail to end cleanly with collisionGap.
+  // If too close to both be holds (gap < holdMinMs), keep the stronger hold and demote the other to a tap.
+  const holdCandidates = candidates
+    .filter((c) => c.type === 'hold' && c.length > 0)
+    .sort((a, b) => a.spotTime - b.spotTime);
+
+  const gapSec = config.collisionGapMs / 1000;
+  const minHoldSec = config.holdMinMs / 1000;
+
+  for (let i = 0; i < holdCandidates.length; i++) {
+    const cur = holdCandidates[i];
+    if (cur.type !== 'hold' || cur.length <= 0) continue;
+
+    for (let j = i + 1; j < holdCandidates.length; j++) {
+      const nextHold = holdCandidates[j];
+      if (nextHold.type !== 'hold' || nextHold.length <= 0) continue;
+      if (nextHold.spotTime >= cur.spotTime + cur.length + gapSec - 1e-4) {
+        break;
+      }
+
+      const maxEnd = nextHold.spotTime - gapSec;
+      const trimmedLen = snapHoldTailBackward(spots, cur.spotTime, maxEnd, minHoldSec);
+      if (trimmedLen !== null && trimmedLen >= minHoldSec - 1e-4) {
+        cur.length = trimmedLen;
+        break;
+      } else {
+        if (comparePriorityDesc(nextHold, cur) < 0) {
+          cur.type = 'tap';
+          cur.length = 0;
+          break;
+        } else {
+          nextHold.type = 'tap';
+          nextHold.length = 0;
+          // nextHold was demoted to tap; continue checking later holds against cur
+        }
+      }
+    }
+  }
+
   // Score riffs & repeated bar-rhythm grooves BEFORE density trimming so repeats/riffs survive intact.
   annotateRiffsAndGroupRepeats(candidates);
 
   // Cluster simultaneous notes by beat line (spotTime) so 3+ note chords count as 1 strike and stay intact.
   const allClusters = clusterByOnset(candidates);
 
-  // Micro outer-16th cleanup on fast tempos (> ~130 BPM, beatDuration < 0.46s):
-  // stray outer 16ths (subIndex 1 or 3, <115ms apart) are pruned unless part of an intentional riff or recurring groove.
+  // Micro outer-16th cleanup:
+  // Stray outer 16ths (subIndex 1 or 3) are pruned unless part of an intentional riff or recurring groove.
   const microFilteredClusters = allClusters.filter((cl) => {
     if (explicitBeatCap) return true;
     if (cl.subIndex !== 1 && cl.subIndex !== 3) return true;
-    if (cl.beatDuration >= 0.46) return true;
     return cl.representative.riffScore >= 3 || cl.representative.repeatRhythmWeight >= 0.5;
   });
+
+  // Enforce minimum 115ms pacing between consecutive non-riff strikes to prevent machine-gun jitter
+  const pacedClusters: OnsetCluster[] = [];
+  for (const cl of microFilteredClusters) {
+    const prev = pacedClusters[pacedClusters.length - 1];
+    if (prev && cl.spotTime - prev.spotTime < 0.115) {
+      const isRiffRun = prev.representative.riffScore >= 3 && cl.representative.riffScore >= 3;
+      if (!isRiffRun) {
+        if (comparePriorityDesc(cl.representative, prev.representative) < 0) {
+          pacedClusters[pacedClusters.length - 1] = cl;
+        }
+        continue;
+      }
+    }
+    pacedClusters.push(cl);
+  }
 
   // Per-cluster cap: at most `laneCount` (4) simultaneous notes can sit on distinct lanes without colliding.
   const trimClusterNotes = (cl: OnsetCluster): CandidateNote[] => {
@@ -1273,7 +1474,7 @@ function chartSingleStem(
 
   // Trim order Step 1 (MICRO): per-beat physical + tempo-aware limit on rhythmic strikes
   const clustersByBeat = new Map<number, OnsetCluster[]>();
-  for (const cl of microFilteredClusters) {
+  for (const cl of pacedClusters) {
     const arr = clustersByBeat.get(cl.beatIndex);
     if (arr) arr.push(cl);
     else clustersByBeat.set(cl.beatIndex, [cl]);

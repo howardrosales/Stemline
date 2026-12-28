@@ -327,6 +327,7 @@ export class HighwayRenderer {
     this.ensureSongSynced(state);
     const snapshot = this.buildSnapshot(state, clockRate);
     this.needsWakeDraw = false;
+    this.lastFrameSignature = '';
     if (this.worker) {
       const msg: WorkerInMessage = { type: 'frame', snapshot };
       this.worker.postMessage(msg);
@@ -342,9 +343,9 @@ export class HighwayRenderer {
     const isStaticPhase = state.phase === 'paused' || state.phase === 'ended';
 
     if (this.worker) {
-      // Deduplicate identical paused/ended messages so worker stays completely asleep at 0% CPU.
+      // Deduplicate identical paused/ended messages so the main thread stays idle while the worker animates/sleeps.
       const hasStatusChange = Boolean(snapshot.fullStatus || (snapshot.statusDeltas && snapshot.statusDeltas.length > 0));
-      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}`;
+      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}`;
       if (isStaticPhase && !this.needsWakeDraw && !hasStatusChange && sig === this.lastFrameSignature) {
         return;
       }
@@ -356,6 +357,7 @@ export class HighwayRenderer {
     }
 
     if (!this.painter) return;
+    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${snapshot.energy ?? 0}`;
     if (
       isStaticPhase &&
       !this.needsWakeDraw &&
@@ -363,11 +365,10 @@ export class HighwayRenderer {
       !snapshot.statusDeltas &&
       this.painter.isIdle(state.phase)
     ) {
-      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}`;
       if (sig === this.lastFrameSignature) return;
       this.lastFrameSignature = sig;
     } else if (isStaticPhase) {
-      this.lastFrameSignature = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}`;
+      this.lastFrameSignature = sig;
     } else {
       this.lastFrameSignature = '';
     }
@@ -381,6 +382,7 @@ export class HighwayRenderer {
   }
 
   isIdle(state: EngineState): boolean {
+    if (state.phase === 'paused' && this.motion && !this.worker) return false;
     if (state.phase !== 'paused' && state.phase !== 'ended') return false;
     if (this.needsWakeDraw) return false;
     if (this.worker) return true;

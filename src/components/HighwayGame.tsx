@@ -276,7 +276,7 @@ export function HighwayGame() {
       for (let i = 0; i < events.length; i++) {
         const ev = events[i];
         if (ev.type === 'miss' && !ev.stale) renderer?.showTimingFeedback(ev.timingDelta ?? 0, true);
-        if (ev.type === 'switch' && s.phase === 'playing') {
+        if (ev.type === 'switch' && (s.phase === 'playing' || s.phase === 'paused')) {
           hudRef.current?.callout(STEM_THEMES[ev.stem].venue, STEM_THEMES[ev.stem].accent);
         }
         if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
@@ -826,8 +826,9 @@ export function HighwayGame() {
       const { state: next, events } = applySwitchStem(stateRef.current, stem);
       if (next === stateRef.current && events.length === 0) return;
       stateRef.current = next;
-      applyFeedbackEffects(events);
+      applyFeedbackEffects(events, true);
       syncStemUi();
+      wakeRenderRef.current();
     },
     [applyFeedbackEffects, syncStemUi]
   );

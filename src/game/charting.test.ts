@@ -504,7 +504,7 @@ test('staggered overlapping holds and taps never exceed 2 active thumb groups an
   }
 });
 
-test('fresh active holds (< holdMinMs elapsed) convert to taps instead of dropping when a 3rd touch arrives', () => {
+test('overlapping hold sequence trims earlier hold and avoids jarring tap flurries', () => {
   const beats = [0, 0.5, 1.0, 1.5, 2.0];
   const downbeats = [0, 2.0];
   const song = buildChartFromAnalysis(
@@ -525,9 +525,101 @@ test('fresh active holds (< holdMinMs elapsed) convert to taps instead of droppi
   );
 
   const notes = song.stems.guitar;
-  assert.equal(notes.length, 3, 'all 3 attacks must survive without dropping');
-  const converted = notes.filter((n) => n.type === 'tap');
-  assert.ok(converted.length >= 1, 'at least one fresh hold should convert to a tap to free a thumb');
+  // Sequential hold trimming guarantees no 2 holds overlap across lanes
+  for (let i = 0; i < notes.length; i++) {
+    if (notes[i].type === 'hold') {
+      for (let j = i + 1; j < notes.length; j++) {
+        if (notes[j].type === 'hold') {
+          assert.ok(
+            notes[i].spotTime + notes[i].length <= notes[j].spotTime + 1e-4,
+            `earlier hold at ${notes[i].spotTime} must finish before next hold at ${notes[j].spotTime}`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('prunes harmonic overtones (octaves, compound fifths) and enforces monophonic bass purity', () => {
+  const beats = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
+  const downbeats = [0, 2.0];
+  const song = buildChartFromAnalysis(
+    {
+      duration: 4.0,
+      bpm: 120,
+      beats,
+      downbeats,
+      events: {
+        bass: [
+          // Bass plays a note at 1.0s, ML outputs fundamental pitch 36 and octave overtone pitch 48
+          { onset: 1.0, offset: 1.4, pitch: 36, velocity: 95 },
+          { onset: 1.01, offset: 1.35, pitch: 48, velocity: 65 },
+        ],
+        guitar: [
+          // Guitar plays note at 2.0s, ML outputs fundamental pitch 50 and weaker octave harmonic pitch 62
+          { onset: 2.0, offset: 2.5, pitch: 50, velocity: 100 },
+          { onset: 2.01, offset: 2.45, pitch: 62, velocity: 65 },
+        ],
+      },
+    },
+    { config: { maxEventsPerBeat: 4, maxEventsPerGroup: 12 } }
+  );
+
+  // Bass must be strictly monophonic (1 note at 1.0s)
+  const bassAt1 = song.stems.bass.filter((n) => Math.abs(n.spotTime - 1.0) < 0.05);
+  assert.equal(bassAt1.length, 1, 'bass must strictly enforce monophonic purity (1 note per onset)');
+
+  // Guitar octave overtone (+12 st with lower velocity) must be pruned
+  const guitarAt2 = song.stems.guitar.filter((n) => Math.abs(n.spotTime - 2.0) < 0.05);
+  assert.equal(guitarAt2.length, 1, 'guitar octave harmonic overtone must be pruned');
+});
+
+test('enforces at most one sustained hold per onset cluster across all stems', () => {
+  const beats = [0, 0.5, 1.0, 1.5, 2.0];
+  const downbeats = [0, 2.0];
+  const song = buildChartFromAnalysis(
+    {
+      duration: 4.0,
+      bpm: 120,
+      beats,
+      downbeats,
+      events: {
+        piano: [
+          // A 2-note piano chord at 0.0s where both notes have sustained duration
+          { onset: 0.0, offset: 0.8, pitch: 48, velocity: 90 },
+          { onset: 0.0, offset: 0.8, pitch: 60, velocity: 90 },
+        ],
+      },
+    },
+    { config: { maxEventsPerBeat: 4, maxEventsPerGroup: 12 } }
+  );
+
+  const pianoAt0 = song.stems.piano.filter((n) => Math.abs(n.spotTime - 0) < 0.05);
+  const holdsAt0 = pianoAt0.filter((n) => n.type === 'hold');
+  assert.equal(holdsAt0.length, 1, 'only one note in an onset cluster may be a sustained hold');
+});
+
+test('stray outer 16ths outside riffs and repeating grooves are pruned across all tempos', () => {
+  const beats = [0, 0.6, 1.2, 1.8]; // ~100 BPM (beatDuration = 0.6s)
+  const downbeats = [0];
+  const song = buildChartFromAnalysis({
+    duration: 3.0,
+    bpm: 100,
+    beats,
+    downbeats,
+    events: {
+      guitar: [
+        { onset: 0.0, offset: 0.2, pitch: 48, velocity: 80 },
+        // Stray isolated 16th note at subIndex 1 (0.15s) with no riff or groove repeat
+        { onset: 0.15, offset: 0.25, pitch: 50, velocity: 70 },
+        { onset: 1.2, offset: 1.4, pitch: 52, velocity: 80 },
+      ],
+    },
+  });
+
+  const notes = song.stems.guitar;
+  const stray16th = notes.find((n) => Math.abs(n.spotTime - 0.15) < 0.05);
+  assert.equal(stray16th, undefined, 'stray 16th note outside riff/groove must be pruned to avoid tap clutter');
 });
 
 test('dedupeRawEvents keeps the stronger velocity duplicate within dedupeMs', () => {

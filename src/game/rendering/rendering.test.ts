@@ -211,7 +211,7 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
   });
   assert.equal(setTransformCalls, 0);
 
-  // Advance past cue maxLife so paused state becomes idle again
+  // With default venue motion enabled, paused keeps the ambient venue animating
   painter.render(0.6, {
     phase: 'paused',
     activeStem: 'drums',
@@ -221,6 +221,34 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
     ducked: false,
     pressedMask: 0,
     clockRate: 0,
+    motion: true,
+  });
+  assert.equal(painter.isIdle('paused'), false);
+  // Advance past cue maxLife with motion disabled so paused state becomes idle
+  painter.render(0.6, {
+    phase: 'paused',
+    activeStem: 'drums',
+    laneCount: 4,
+    scrollSpeed: 1,
+    songTime: 0.6,
+    ducked: false,
+    pressedMask: 0,
+    clockRate: 0,
+    motion: false,
+  });
+  assert.equal(painter.isIdle('paused'), true);
+
+  // Switching stems while paused with motion disabled swaps instantly and stays idle
+  painter.render(1 / 60, {
+    phase: 'paused',
+    activeStem: 'bass',
+    laneCount: 4,
+    scrollSpeed: 1,
+    songTime: 0.6,
+    ducked: false,
+    pressedMask: 0,
+    clockRate: 0,
+    motion: false,
   });
   assert.equal(painter.isIdle('paused'), true);
 
@@ -234,13 +262,14 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
     assert.equal(painter.isIdle('paused'), false);
     painter.render(0.6, {
       phase: 'paused',
-      activeStem: 'drums',
+      activeStem: 'bass',
       laneCount: 4,
       scrollSpeed: 1,
       songTime: 0.6,
       ducked: false,
       pressedMask: 0,
       clockRate: 0,
+      motion: false,
     });
     assert.equal(painter.isIdle('paused'), true);
   }

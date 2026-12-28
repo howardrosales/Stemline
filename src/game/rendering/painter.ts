@@ -459,6 +459,7 @@ export class HighwayPainter {
   }
 
   isIdle(phase: GamePhase = this.lastSnapshot.phase): boolean {
+    if (phase === 'paused' && this.lastSnapshot.motion !== false) return false;
     if (phase !== 'paused' && phase !== 'ended') return false;
     if (this.activeParticleCount > 0 || this.activeRippleCount > 0 || this.timingCue.active) {
       return false;
@@ -482,7 +483,7 @@ export class HighwayPainter {
       const spare = this.fadeCanvas;
       this.fadeCanvas = this.staticCanvas;
       this.staticCanvas = spare;
-      this.fadeLeft = VENUE_FADE_SEC;
+      this.fadeLeft = this.lastSnapshot.motion !== false ? VENUE_FADE_SEC : 0;
     } else {
       this.fadeLeft = 0;
     }
@@ -662,12 +663,17 @@ export class HighwayPainter {
     }
 
     // Living venue, painted under everything the player has to read.
-    const moving =
-      snap.motion !== false && (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
-    this.atmosphere.update(dt, moving);
+    // Keep ambient venue motion drifting while paused; beat pulse stays quiet until playback resumes.
+    const ambientMoving =
+      snap.motion !== false &&
+      (isTitle || snap.phase === 'paused' || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
+    const beatMoving =
+      snap.motion !== false &&
+      (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
+    this.atmosphere.update(dt, ambientMoving);
     this.atmosphere.draw(ctx, g, snap.activeStem, {
       energy: snap.energy ?? 0,
-      pulse: moving && song ? this.beatPulse(song, snap, isTitle) : 0,
+      pulse: beatMoving && song ? this.beatPulse(song, snap, isTitle) : 0,
     });
 
     // 2. Pre-baked lane press / hit glow overlays (0 gradients, 1x soft texture!)
