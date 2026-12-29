@@ -44,21 +44,46 @@ Chords pay up to 2x.
 ## The road (visual only)
 The road is built by how the run is going. Nothing here touches scoring.
 
-**Momentum** (`roadProgress.ts`): each hit banks 0.5 to 1 point by timing, up to
-1.5x more on a long streak, plus a little for chords; a finished hold adds 1.5.
-A miss removes about 12% plus a slice of the top goal; an
-overstrum removes 1.5. Letting a sustain go costs nothing.
-The goal scales with the chart (60 to 420 points).
+**Momentum** (`roadProgress.ts`) is measured in seconds of the song played
+cleanly. Each note is worth the stretch of music it covers (silences over 2 s
+earn nothing), so a dense chart does not build faster than a sparse one.
+Pocket earns all of it, Tight 80%, Early or Late 50%; the first 12 notes of a
+streak earn a little less. A finished hold adds a small bonus. A miss removes
+10% plus 4% of the goal; an overstrum removes 2%. Letting a sustain go costs
+nothing.
 
-| Level | Share of goal (minimum) | What appears |
+**The goal** (Overdrive) is a share of the song's playable audio: 80% for songs of
+30 s or less, easing to 64% at 4 minutes.
+
+| Level | Share of goal | What appears |
 |---|---|---|
 | 0 Open road | start | Rails only |
-| 1 Kerbs | 6% (6) | Rumble strips |
-| 2 Guard rails | 20% (16) | Barriers; each locked stem adds its colour stripe |
-| 3 Roadside | 45% (30) | Venue landmarks on every beat |
-| 4 Overdrive | 75% (48) | Blazing lamps, arms, sky change, speed streaks |
+| 1 Kerbs | 9% | Rumble strips; the first growth |
+| 2 Guard rails | 25% | Barriers; each locked stem adds its colour stripe |
+| 3 Roadside | 55% | Venue landmarks on every beat; canopies can form |
+| 4 Overdrive | 100% | Blazing lamps, arms, sky change, speed streaks |
 
 A level is lost only after momentum falls 20% under its threshold.
+
+**Growth** (`roadGrowth.ts`, `roadWild.ts`): from level 1, each beat lays one
+stalk per side, worked out from the one before it and from what you just did.
+It appears on the horizon and travels to you.
+
+| What you do | What it changes |
+|---|---|
+| Hit left or right lanes | That side grows taller |
+| Chords, busy beats | More forks (up to the road level) |
+| Early or late | It leans |
+| Clean timing | Even forks; loose timing drops limbs |
+| Sustains | It bends over toward the road |
+| Misses | Cut back, then regrows |
+| Locked stems | Buds take their colour |
+
+A small cellular automaton, fed with the lanes you play, picks the branches that
+carry on and the tips that bud. There is no last stage: each further stretch of
+clean play flips one bit of its rule and nudges the shape, ever more slowly.
+Each run starts from a different seed. Landmarks stand taller or shorter with
+the growth beside them.
 
 **Impacts:** a new level, streaks of 25, 50, 100 and up, and Full Band rumble the
 scenery and play a set piece from a shuffled deck (overpass, skyburst, light run).

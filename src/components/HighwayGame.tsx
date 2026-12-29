@@ -41,7 +41,7 @@ import {
   IDLE_ROAD,
   ROAD_LEVEL_NAMES,
   RoadProgress,
-  roadGoal,
+  roadPlan,
 } from '../game/rendering/roadProgress';
 import { buildRoadSong } from '../game/rendering/roadStyle';
 import { buildReport } from '../game/scoring/report';
@@ -304,11 +304,12 @@ export function HighwayGame() {
     const { song, activeStem: stem } = stateRef.current;
     scorerRef.current = new RunScorer(song, stem);
     bestPaceRef.current = recordFor(loadRecords(), song)?.pace ?? null;
-    roadRef.current.reset(roadGoal(song));
     // Play keeps the previewed scene. A restart or replay has no preview in
     // between, so it moves straight on to a new one.
     dealFreshScene();
     sceneUsedRef.current = true;
+    // After the scene is dealt, so each run's growth starts from its own seed.
+    roadRef.current.reset(roadPlan(song), sceneTakeRef.current);
     try {
       window.localStorage.setItem(SCENE_TAKE_KEY, String(sceneTakeRef.current + 1));
     } catch {
@@ -2052,7 +2053,8 @@ export function HighwayGame() {
                   and +2× more for the full band. A miss drops that stem&apos;s lock.
                 </p>
                 <p className="mt-1">
-                  Clean play builds the road: kerbs, guard rails, roadside, then Overdrive. Misses
+                  Clean play builds the road over the length of the song: kerbs, guard rails,
+                  roadside, then Overdrive. What grows beside it comes from how you play. Misses
                   wear it back down.
                 </p>
               </details>

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SongRecord } from '../../audio/runRecords';
 import { DEMO_SONGS } from '../demoSongs';
-import { EngineFeedbackEvent } from '../types';
+import { EngineFeedbackEvent, HighwaySong, SPATIAL_STEM_ORDER } from '../types';
+import { TRAIL_LENGTH } from './roadGrowth';
 import { SPECTACLES, SpectacleDeck } from './roadEvents';
 import {
   IDLE_ROAD,
@@ -10,7 +11,7 @@ import {
   RoadProgress,
   RunState,
   levelThreshold,
-  roadGoal,
+  roadPlan,
 } from './roadProgress';
 import { buildRoadSong } from './roadStyle';
 
@@ -68,20 +69,88 @@ test('the same song and history build the same road; history moves the set piece
   assert.equal(buildRoadSong(song, record(['bass'])).stems.drums.gold, false);
 });
 
-test('every demo song can reach the top level with clean play', () => {
+test('every demo stem can reach the top on clean play, but only late in the song', () => {
   for (const { song: demo } of DEMO_SONGS) {
-    const road = new RoadProgress();
-    road.reset(roadGoal(demo));
-    const notes = Math.max(...Object.values(demo.stems).map((n) => n.length));
-    road.apply(hits(notes));
-    assert.equal(road.read(run(notes), notes).level, MAX_ROAD_LEVEL, demo.title);
+    const plan = roadPlan(demo);
+    for (const stem of SPATIAL_STEM_ORDER) {
+      const presses = [...new Map(demo.stems[stem].map((n) => [n.chordId ?? n.id, n.spotTime])).values()];
+      const times = presses.sort((a, b) => a - b);
+      if (times.length === 0) continue;
+      const road = new RoadProgress();
+      road.reset(plan);
+      let reached = Infinity;
+      times.forEach((t, i) => {
+        road.apply([{ ...hit(t), stem }]);
+        if (road.read(run(i + 1), t).level === MAX_ROAD_LEVEL) reached = Math.min(reached, t);
+      });
+      const share = (reached - times[0]) / (demo.duration - times[0]);
+      assert.ok(share > 0.65 && share <= 1, `${demo.title} ${stem}: ${share}`);
+    }
   }
+});
+
+test('the goal follows the length of the audio, not the number of notes', () => {
+  const make = (seconds: number, perSecond: number): HighwaySong => ({
+    ...song,
+    duration: seconds,
+    stems: {
+      drums: Array.from({ length: seconds * perSecond }, (_, i) => ({
+        id: `n${i}`,
+        stem: 'drums',
+        spotTime: i / perSecond,
+        lane: 0,
+        type: 'tap',
+        length: 0,
+      })),
+      bass: [],
+      guitar: [],
+      piano: [],
+      other: [],
+    },
+  });
+  const short = roadPlan(make(60, 2));
+  const long = roadPlan(make(240, 2));
+  const dense = roadPlan(make(240, 8));
+  assert.ok(long.goal > short.goal * 2.5);
+  assert.ok(Math.abs(dense.goal - long.goal) < 2);
+  assert.ok(Math.abs(dense.worth.drums * 4 - long.worth.drums) < 0.02);
+  assert.ok(long.goal / 240 > 0.6 && long.goal / 240 < 0.7);
+});
+
+test('the same playing grows the same road, different playing does not', () => {
+  const grown = (lane: number, take = 0) => {
+    const road = new RoadProgress();
+    road.reset(roadPlan(song), take);
+    road.apply(Array.from({ length: 60 }, (_, i) => ({ ...hit(i * 0.25), lanes: [i % 3 === 0 ? lane : 1] })));
+    return road.read(run(60), 15).trail;
+  };
+  assert.deepEqual(grown(0), grown(0));
+  assert.notDeepEqual(grown(0), grown(3));
+  assert.notDeepEqual(grown(0), grown(0, 1));
+});
+
+test('growth has no top, stays bounded, and is cut back by misses', () => {
+  const road = new RoadProgress();
+  road.reset(60);
+  road.apply(hits(400));
+  const before = road.read(run(400), 100).trail;
+  assert.equal(before.length, TRAIL_LENGTH);
+  road.apply(hits(400, 0, 100));
+  const after = road.read(run(800), 200).trail;
+  assert.ok(after[after.length - 1].gen > before[before.length - 1].gen);
+  for (const c of after) {
+    for (const v of [c.left, c.right, c.arch, c.order]) assert.ok(v >= 0 && v <= 1);
+    assert.ok(c.depth >= 0 && c.depth <= 3 && c.spread >= 0.3 && c.spread <= 1.05);
+  }
+  road.apply(Array.from({ length: 6 }, (_, i) => miss(200 + i * 0.1)));
+  const cut = road.read(run(0), 201).trail;
+  assert.ok(cut[cut.length - 1].left < after[after.length - 1].left / 2);
 });
 
 test('levels are reached in order and each is announced once', () => {
   const road = new RoadProgress();
   road.reset(60);
-  road.apply(hits(60));
+  road.apply(hits(80));
   const levels = road.takeImpacts().filter((i) => i.kind === 'level').map((i) => i.level);
   assert.deepEqual(levels, [1, 2, 3, 4]);
   assert.equal(road.takeImpacts().length, 0);
@@ -91,7 +160,7 @@ test('cleaner timing builds the road faster', () => {
   const level = (delta: number) => {
     const road = new RoadProgress();
     road.reset(60);
-    road.apply(hits(22, delta));
+    road.apply(hits(30, delta));
     return road.read(run(0), 10).level;
   };
   assert.ok(level(0) > level(0.09));
@@ -110,7 +179,7 @@ test('one slip at the top is forgiven, a run of misses tears the road down', () 
 test('winning a level back is a smaller moment than the first time', () => {
   const road = new RoadProgress();
   road.reset(60);
-  road.apply(hits(12));
+  road.apply(hits(8));
   road.takeImpacts();
   road.apply(Array.from({ length: 6 }, (_, i) => miss(4 + i)));
   road.apply(hits(12, 0, 12));
@@ -133,7 +202,7 @@ test('streak milestones and new locks are impacts; unchanged signals are reused'
 });
 
 test('top level always costs a real number of hits', () => {
-  assert.ok(levelThreshold(MAX_ROAD_LEVEL, 60) >= 45);
+  assert.equal(levelThreshold(MAX_ROAD_LEVEL, 60), 60);
 });
 
 test('set pieces come in a seeded shuffle with no back-to-back repeat', () => {

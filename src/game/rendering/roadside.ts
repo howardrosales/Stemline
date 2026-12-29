@@ -6,6 +6,10 @@
  *   level 3  Roadside     the venue's landmarks line the way
  *   level 4  Overdrive    lamps blaze, arms reach over, the sky turns, speed streaks
  *
+ * From level 1 the road also grows things of its own out of how it is being
+ * played (roadGrowth.ts, roadWild.ts), and the landmarks stand taller or
+ * shorter with it.
+ *
  * Rules that keep it out of the way:
  *   - everything stands OUTSIDE the lanes and is painted under beat lines and notes
  *   - it is anchored to song time, so it travels at exactly note speed
@@ -28,6 +32,7 @@ import {
 import { IDLE_ROAD, MAX_ROAD_LEVEL, ROAD_LEVEL_NAMES, RoadImpact, RoadSignals } from './roadProgress';
 import { Ctx, Landmark, SPRITE_H, SPRITE_W, Surface, paintLandmark } from './roadSprites';
 import type { RoadSong, StemRoadStyle } from './roadStyle';
+import { RoadWild } from './roadWild';
 
 const ROWS = 30;
 const FAR_DEPTH = 0.035;
@@ -134,6 +139,7 @@ export class Roadside {
   private skies = new Map<StemId, CanvasGradient>();
   private dots = new Map<string, Surface>();
   private landmarks = new Map<string, Landmark>();
+  private wild = new RoadWild();
 
   constructor(private createSurface: (w: number, h: number) => Surface) {}
 
@@ -409,6 +415,20 @@ export class Roadside {
     const farBeat = beatAt(FAR_DEPTH);
     const nearBeat = beatAt(g.bottomDepth + 0.25);
 
+    // Behind the posts: it is rooted farther from the road than they are.
+    if (this.grow[1] > 0) {
+      this.wild.draw(ctx, g, stem, this.signals.trail, this.signals.locked, {
+        songTime: frame.songTime,
+        lookahead: frame.lookahead,
+        beatSec,
+        alpha: lights,
+        trim: MATERIALS[stem].trim,
+        built: (d) => this.built(1, d),
+        dot: (color) => this.dot(color),
+        farDepth: FAR_DEPTH,
+        endDepth: this.landmarkEnd,
+      });
+    }
     if (this.grow[3] > 0) {
       const lastBeat = beatAt(this.landmarkEnd);
       this.drawLandmarks(ctx, g, stem, frame, lights, depthAt, lastBeat, farBeat);
@@ -502,6 +522,8 @@ export class Roadside {
     const mark = this.landmark(stem, this.style().variant);
     const mat = MATERIALS[stem];
     const lamp = this.dot(mat.trim);
+    const beatSec = this.song?.beatSec ?? 0.5;
+    const first = this.song?.firstBeat ?? 0;
     const pool = this.soft(STEM_THEMES[stem].accent);
     const hot = this.grow[MAX_ROAD_LEVEL];
 
@@ -518,9 +540,16 @@ export class Roadside {
       const fade = smoothstep(FAR_DEPTH, 0.24, d);
       const bar = ((beat % 4) + 4) % 4 === 0;
 
+      // The growth cell laid as this post appeared on the horizon, if any.
+      const trail = this.signals.trail;
+      const cell = trail.length
+        ? trail[Math.round((first + beat * beatSec - frame.lookahead - trail[0].at) / beatSec)]
+        : undefined;
+
       for (const side of SIDES) {
         // Trees never grow identical: each keeps its own size for as long as it is on screen.
-        const size = stem === 'other' ? treeSize(beat, side) : 1;
+        const vigor = cell ? (side < 0 ? cell.left : cell.right) : 0.45;
+        const size = (stem === 'other' ? treeSize(beat, side) : 1) * (0.84 + 0.36 * vigor);
         const height = fullHeight * size;
         const width = fullWidth * size;
         const x = g.centerX + side * half * (1 + POST_AT);

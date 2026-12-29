@@ -223,7 +223,8 @@ export class HighwayRenderer {
     // RoadProgress hands back the same object until something visibly changes.
     if (this.road === road) return;
     this.road = road;
-    this.roadKey = Object.values(road).join(',');
+    const { trail, ...levels } = road;
+    this.roadKey = `${Object.values(levels).join(',')},${trail[trail.length - 1]?.at ?? ''}`;
     this.needsWakeDraw = true;
     this.lastFrameSignature = '';
   }
