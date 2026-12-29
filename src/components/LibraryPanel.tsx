@@ -15,10 +15,11 @@ import {
   setOwnerKey,
 } from '../library/api';
 import { ShareSongSheet } from './ShareSongSheet';
+import type { RealStemSongBundle } from '../audio/stemSynth';
 import type { ImportOutcome } from './SongMenu';
 
 interface LibraryPanelProps {
-  savedTitles: Set<string>;
+  savedTracks: RealStemSongBundle[];
   savedReady: boolean;
   busy: boolean;
   onImport: (file: File) => Promise<ImportOutcome>;
@@ -33,7 +34,7 @@ const field =
 const quietButton =
   'flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#1D222B] px-3 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E5A93C]';
 
-export function LibraryPanel({ savedTitles, savedReady, busy, onImport }: LibraryPanelProps) {
+export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: LibraryPanelProps) {
   const [listing, setListing] = useState<LibraryListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +114,7 @@ export function LibraryPanel({ savedTitles, savedReady, busy, onImport }: Librar
     }
   };
 
+  const savedTitles = new Set(savedTracks.map((t) => normalizeTrackTitle(t.song.title)));
   const songs = listing?.songs.filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const usedShare = listing ? Math.min(100, (listing.usedBytes / listing.capBytes) * 100) : 0;
 
@@ -150,7 +152,7 @@ export function LibraryPanel({ savedTitles, savedReady, busy, onImport }: Librar
             />
             <button
               type="button"
-              disabled={!listing?.uploadsEnabled}
+              disabled={!listing?.uploadsEnabled || !savedReady}
               onClick={() => setSharing(true)}
               className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#E5A93C] px-3.5 text-sm font-semibold text-[#0B0D10] hover:bg-[#F0B84D] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
             >
@@ -340,10 +342,13 @@ export function LibraryPanel({ savedTitles, savedReady, busy, onImport }: Librar
 
       {sharing && listing && (
         <ShareSongSheet
+          tracks={savedTracks}
+          sharedTitles={new Set(listing.songs.map((s) => normalizeTrackTitle(s.title)))}
           maxSongBytes={listing.maxSongBytes}
+          isOwner={listing.isOwner}
           onClose={() => setSharing(false)}
-          onShared={(title) => {
-            setNotice(`“${title}” is now in the shared library.`);
+          onShared={(count) => {
+            setNotice(`${count} ${count === 1 ? 'song is' : 'songs are'} now in the shared library.`);
             void refresh();
           }}
         />

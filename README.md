@@ -45,7 +45,7 @@ For full technical details on charting, miss/recovery rules, scoring, and record
 
 ## Shared Song Library
 
-The **Shared library** tab lets players upload a `.zip` bundle, name it, and download other players' songs. No accounts.
+The **Shared library** tab lets players tick any of their saved songs and share them in one go (each keeps its saved name and chart), and download other players' songs. No accounts.
 
 - **Storage:** PostgreSQL (Cloud SQL in AI Studio, or any database via `DATABASE_URL`). Songs are kept in 4 MB chunks, so they survive restarts and republishing. Do not store uploads on the server disk; Cloud Run erases it.
 - **Server:** `server.ts` serves the game and `/api/library` (`server/library/`). Tables are created on first use and are never dropped.
@@ -55,7 +55,7 @@ The **Shared library** tab lets players upload a `.zip` bundle, name it, and dow
 
 1. Import this repository in Build mode and enable **Cloud SQL (PostgreSQL)**.
 2. In **Secrets**, add `LIBRARY_CODE` (what friends type to get in) and `ADMIN_KEY` (a long password only you know).
-3. Publish, then open **Shared library** and upload one song to check it.
+3. Publish, then open **Shared library** and share one saved song to check it.
 
 ### If Cloud SQL says `REGION_NOT_SUPPORTED`
 

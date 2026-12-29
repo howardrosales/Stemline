@@ -86,6 +86,12 @@ export interface RoadFrame {
   motion: boolean;
 }
 
+/** 0.82..1.18, fixed per tree. */
+function treeSize(beat: number, side: number): number {
+  const n = Math.sin(beat * 12.9898 + side * 4.137) * 43758.5453;
+  return 0.82 + (n - Math.floor(n)) * 0.36;
+}
+
 export class Roadside {
   /** Scenery offset of the current rumble, in CSS pixels. */
   shakeX = 0;
@@ -316,7 +322,7 @@ export class Roadside {
       const surface = this.createSurface(SPRITE_W, SPRITE_H);
       const c = surface.getContext('2d') as Ctx | null;
       const lamp = c ? paintLandmark(c, stem, variant) : { x: 0.5, y: 0.25 };
-      mark = { surface, lampX: lamp.x, lampY: lamp.y };
+      mark = { surface, lampX: lamp.x, lampY: lamp.y, lampScale: lamp.scale ?? 1 };
       this.landmarks.set(key, mark);
     }
     return mark;
@@ -462,12 +468,16 @@ export class Roadside {
       if (built <= 0) continue;
       const half = g.topHalfW + d * g.halfWDiff;
       const y = g.topY + d * g.depthSpan;
-      const height = half * POST_H * built;
-      const width = half * POST_H * (SPRITE_W / SPRITE_H);
+      const fullHeight = half * POST_H * built;
+      const fullWidth = half * POST_H * (SPRITE_W / SPRITE_H);
       const fade = smoothstep(FAR_DEPTH, 0.24, d);
       const bar = ((beat % 4) + 4) % 4 === 0;
 
       for (const side of SIDES) {
+        // Trees never grow identical: each keeps its own size for as long as it is on screen.
+        const size = stem === 'other' ? treeSize(beat, side) : 1;
+        const height = fullHeight * size;
+        const width = fullWidth * size;
         const x = g.centerX + side * half * (1 + POST_AT);
         const lampX = x - side * (mark.lampX - 0.5) * width;
         const lampY = y - height * (1 - mark.lampY);
@@ -486,7 +496,8 @@ export class Roadside {
           ctx.restore();
         }
 
-        const glow = half * (0.2 + 0.16 * hot + 0.08 * this.heat + (bar ? 0.06 * frame.pulse : 0)) * built;
+        const glow =
+          half * (0.2 + 0.16 * hot + 0.08 * this.heat + (bar ? 0.06 * frame.pulse : 0)) * built * mark.lampScale;
         ctx.globalAlpha = fade * lights * (0.55 + 0.35 * hot);
         ctx.drawImage(lamp, lampX - glow / 2, lampY - glow / 2, glow, glow);
       }
@@ -499,9 +510,9 @@ export class Roadside {
         ctx.lineWidth = Math.max(1, half * 0.016);
         for (const side of SIDES) {
           const sx = g.centerX + side * half * (1 + POST_AT);
-          const sy = y - height * 0.66;
+          const sy = y - fullHeight * 0.66;
           const ex = g.centerX + side * half * (1 + POST_AT - 0.27 * reach);
-          const ey = y - height * (0.66 + 0.5 * reach);
+          const ey = y - fullHeight * (0.66 + 0.5 * reach);
           ctx.globalAlpha = fade * lights * 0.75;
           ctx.beginPath();
           ctx.moveTo(sx, sy);

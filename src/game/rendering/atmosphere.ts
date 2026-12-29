@@ -7,10 +7,11 @@
  *   bass   The Abyss         slow swells and rising bubbles
  *   guitar Sunset Strip      striped sun, ridge line and slow desert embers
  *   piano  Moonlit Hall      moon, colonnade and falling snow
- *   other  Aurora Field      swaying curtains and twinkling stars
+ *   other  Aurora Field      swaying curtains, snow ridges and spruce forest (auroraScene.ts)
  */
 import { StemId } from '../types';
 import { HighwayGeometry } from './geometry';
+import { auroraHorizon, auroraStripBottom, auroraStripTop, paintAuroraScene } from './auroraScene';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -346,23 +347,26 @@ export function paintVenue(
       }
     }
   } else {
-    // Dense star field over a low pine line.
+    // Stars, a few of them bright, then the ridges, snowfield and forest.
     for (let i = 0; i < 160; i++) {
       ctx.fillStyle = `rgba(210,255,240,${(0.12 + rand() * 0.45).toFixed(2)})`;
       const s = rand() < 0.08 ? 2 : 1;
       ctx.fillRect(rand() * w, rand() * h * 0.65, s, s);
     }
-    ctx.fillStyle = '#031012';
-    for (let x = 0; x < w; x += 17 * unit) {
-      if (Math.abs(x - centerX) < edge(horizon) + 20) continue;
-      const th2 = (18 + rand() * 46) * unit;
+    ctx.strokeStyle = 'rgba(225,255,245,0.45)';
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < 9; i++) {
+      const x = rand() * w;
+      const y = rand() * horizon * 0.6;
+      const r = (2 + rand() * 2.5) * unit;
       ctx.beginPath();
-      ctx.moveTo(x - 11 * unit, horizon + 24 * unit);
-      ctx.lineTo(x, horizon + 24 * unit - th2);
-      ctx.lineTo(x + 11 * unit, horizon + 24 * unit);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(x - r, y);
+      ctx.lineTo(x + r, y);
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x, y + r);
+      ctx.stroke();
     }
+    paintAuroraScene(ctx, g);
   }
 }
 
@@ -390,6 +394,10 @@ export class Atmosphere {
   private fogSprites = new Map<StemId, Surface>();
   private dotSprites = new Map<StemId, Surface>();
   private curtain: Surface | null = null;
+  /** The skyline part of Aurora Field, redrawn over the curtains so they stay behind it. */
+  private skyline: { key: string; surface: Surface } | null = null;
+  private skylineFade = 1;
+  private lastStem: StemId | null = null;
 
   constructor(private createSurface: (w: number, h: number) => Surface) {
     const rand = seeded(4242);
@@ -410,12 +418,45 @@ export class Atmosphere {
   }
 
   get busy(): boolean {
-    return this.flareLife > 0;
+    return this.flareLife > 0 || this.skylineFade < 1;
   }
 
   update(dt: number, moving: boolean): void {
     if (moving) this.clock += dt;
     this.flareLife = Math.max(0, this.flareLife - dt * 1.6);
+    this.skylineFade = Math.min(1, this.skylineFade + dt * 2.4);
+  }
+
+  private skylineSprite(g: HighwayGeometry): Surface {
+    const key = `${g.w}x${g.h}@${g.dpr}`;
+    if (this.skyline?.key === key) return this.skyline.surface;
+    const top = auroraStripTop(g);
+    const height = Math.min(g.h, auroraStripBottom(g));
+    const surface = this.createSurface(Math.ceil(g.w * g.dpr), Math.ceil((height - top) * g.dpr));
+    const c = surface.getContext('2d') as Ctx | null;
+    if (c) {
+      c.setTransform(g.dpr, 0, 0, g.dpr, 0, -top * g.dpr);
+      paintAuroraScene(c, g);
+      // Only scenery belongs on this layer: clear the sky-side snowfield seam and the road.
+      const horizon = auroraHorizon(g);
+      c.globalCompositeOperation = 'destination-out';
+      const foot = c.createLinearGradient(0, horizon + 8, 0, height);
+      foot.addColorStop(0, 'rgba(0,0,0,0)');
+      foot.addColorStop(1, 'rgba(0,0,0,1)');
+      c.fillStyle = foot;
+      c.fillRect(0, horizon + 8, g.w, height - horizon);
+      const halfAt = g.topHalfW + ((height - g.topY) / g.depthSpan) * g.halfWDiff;
+      c.fillStyle = '#000';
+      c.beginPath();
+      c.moveTo(g.centerX - g.topHalfW, g.topY);
+      c.lineTo(g.centerX + g.topHalfW, g.topY);
+      c.lineTo(g.centerX + halfAt, height);
+      c.lineTo(g.centerX - halfAt, height);
+      c.closePath();
+      c.fill();
+    }
+    this.skyline = { key, surface };
+    return surface;
   }
 
   private softSprite(cache: Map<StemId, Surface>, stem: StemId, color: Rgb, size: number): Surface {
@@ -442,7 +483,9 @@ export class Atmosphere {
     const c = s.getContext('2d') as Ctx | null;
     if (c) {
       for (let x = 0; x < 64; x++) {
-        const edge = Math.sin((x / 63) * Math.PI) ** 2;
+        // Uneven vertical rays make it read as a curtain rather than a soft column.
+        const ray = 0.78 + 0.22 * Math.sin(x * 0.9) * Math.sin(x * 0.37 + 1);
+        const edge = Math.sin((x / 63) * Math.PI) ** 2 * ray;
         const grad = c.createLinearGradient(0, 0, 0, 256);
         grad.addColorStop(0, 'rgba(120,90,255,0)');
         grad.addColorStop(0.3, rgba([120, 120, 255], 0.3 * edge));
@@ -464,6 +507,10 @@ export class Atmosphere {
     const unit = Math.max(0.55, Math.min(1.4, Math.min(w, h) / 720));
     const { energy, pulse } = frame;
     const count = Math.round(MOTES * (0.45 + 0.55 * energy));
+    if (stem !== this.lastStem) {
+      if (stem === 'other' && this.lastStem) this.skylineFade = 0;
+      this.lastStem = stem;
+    }
     const dot = this.softSprite(this.dotSprites, stem, th.spark, 32);
     const prevAlpha = ctx.globalAlpha;
 
@@ -546,6 +593,9 @@ export class Atmosphere {
         ctx.globalAlpha = 0.2 + 0.24 * energy + 0.12 * pulse;
         ctx.drawImage(sprite, x - cw / 2, horizon + 30 * unit - ch, cw, ch);
       }
+      const skyline = this.skylineSprite(g);
+      ctx.globalAlpha = this.skylineFade;
+      ctx.drawImage(skyline, 0, auroraStripTop(g), skyline.width / g.dpr, skyline.height / g.dpr);
       for (let i = 7; i < count; i++) {
         const m = this.motes[i];
         const size = (3 + m.size * 4) * unit;

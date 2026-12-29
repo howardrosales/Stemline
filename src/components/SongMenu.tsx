@@ -9,7 +9,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ImportProgress, normalizeTrackTitle } from '../audio/bundleImport';
+import { ImportProgress } from '../audio/bundleImport';
 import { RecordsMap } from '../audio/runRecords';
 import { PlayableSongBundle, RealStemSongBundle } from '../audio/stemSynth';
 import { DEMO_SONGS } from '../game/demoSongs';
@@ -353,7 +353,7 @@ export function SongMenu(props: SongMenuProps) {
             </div>
           ) : (
             <LibraryPanel
-              savedTitles={new Set(importedBundles.map((b) => normalizeTrackTitle(b.song.title)))}
+              savedTracks={importedBundles}
               savedReady={props.libraryReady}
               busy={bundleLoading}
               onImport={(file) => props.onImportFiles([file])}

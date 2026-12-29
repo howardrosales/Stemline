@@ -1,6 +1,7 @@
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RealStemSongBundle } from './stemSynth';
 import { AudioSourceData } from './zipLoader';
+import type { AnalysisJson } from '../game/charting';
 
 const DB_NAME = 'stemline-library-v1';
 const DB_VERSION = 1;
@@ -14,6 +15,7 @@ export interface StoredTrackRecord {
   song: HighwaySong;
   audioBuffers: Partial<Record<StemId, Blob>>;
   backingAudio?: Blob;
+  analysis?: AnalysisJson;
 }
 
 export interface UserPrefs {
@@ -214,6 +216,7 @@ export async function loadStoredTracks(): Promise<RealStemSongBundle[]> {
       song: rec.song,
       audioBuffers: rec.audioBuffers,
       backingAudio: rec.backingAudio,
+      analysis: rec.analysis,
     }));
   } catch {
     return [];
@@ -250,6 +253,7 @@ export async function saveStoredTracks(bundles: RealStemSongBundle[]): Promise<v
         song: bundle.song,
         audioBuffers,
         backingAudio,
+        analysis: bundle.analysis,
       };
     })
   );

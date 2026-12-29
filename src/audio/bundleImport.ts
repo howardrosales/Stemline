@@ -1,6 +1,9 @@
-import { buildChartFromAnalysis } from '../game/charting';
+import { AnalysisJson, buildChartFromAnalysis } from '../game/charting';
 import { LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RealStemSongBundle } from './stemSynth';
+import { makeTwoThumbPlayable } from '../game/twoThumbs';
+import { unpackChart } from '../library/sharedChart';
+import type { HighwaySong } from '../game/types';
 import { applyAudioCharts } from './audioCharting';
 import {
   AudioSourceData,
@@ -65,6 +68,23 @@ function matchesStemFile(fileName: string, stemName: string): boolean {
 
 function yieldToMain(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * A chart that came with the song is used as is when it was made for the lane count
+ * in play; otherwise the audio is charted here.
+ */
+async function chartImportedSong(
+  analysis: AnalysisJson,
+  carried: unknown,
+  identity: { id: string; title: string },
+  stemAudio: Partial<Record<StemId, AudioSourceData>>,
+  laneCount: LaneCount
+): Promise<HighwaySong> {
+  const base = buildChartFromAnalysis(analysis, { ...identity, config: { laneCount } });
+  const chart = unpackChart(carried);
+  if (chart?.nativeLaneCount === laneCount) return makeTwoThumbPlayable({ ...base, ...chart });
+  return applyAudioCharts(base, stemAudio, analysis.events, laneCount);
 }
 
 /**
@@ -146,14 +166,12 @@ export async function importStemlineBatch(
           await yieldToMain();
 
           try {
-            const song = await applyAudioCharts(
-              buildChartFromAnalysis(entry.analysis, {
-                id: nextImportId(entry.slug),
-                title: entry.title,
-                config: { laneCount },
-              }),
+            const { chart: carried, ...analysis } = entry.analysis;
+            const song = await chartImportedSong(
+              analysis,
+              carried,
+              { id: nextImportId(entry.slug), title: entry.title },
               entry.stemAudio,
-              entry.analysis.events,
               laneCount
             );
             if (titleKey) seenTitles.add(titleKey);
@@ -161,6 +179,7 @@ export async function importStemlineBatch(
               song,
               audioBuffers: entry.stemAudio,
               backingAudio: entry.backingAudio,
+              analysis,
             });
           } catch (err) {
             failed.push({
@@ -232,19 +251,11 @@ export async function importStemlineBatch(
   onProgress?.({ phase: 'charting', current: 1, total: 1, currentTitle: title });
   await yieldToMain();
 
-  const song = await applyAudioCharts(
-    buildChartFromAnalysis(analysis, {
-      id: nextImportId(title),
-      title,
-      config: { laneCount },
-    }),
-    stemAudio,
-    analysis.events,
-    laneCount
-  );
+  const { chart: carried, ...plain } = analysis;
+  const song = await chartImportedSong(plain, carried, { id: nextImportId(title), title }, stemAudio, laneCount);
   onProgress?.({ phase: 'done', current: 1, total: 1, currentTitle: title });
   return {
-    bundles: [{ song, audioBuffers: stemAudio, backingAudio }],
+    bundles: [{ song, audioBuffers: stemAudio, backingAudio, analysis: plain }],
     failed: [],
     duplicates: [],
   };

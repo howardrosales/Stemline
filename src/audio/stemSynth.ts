@@ -2,11 +2,14 @@ import { DemoSongBundle, SynthEvent } from '../game/demoSongs';
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 
 import { AudioSourceData } from './zipLoader';
+import type { AnalysisJson } from '../game/charting';
 
 export interface RealStemSongBundle {
   song: HighwaySong;
   audioBuffers: Partial<Record<StemId, AudioSourceData>>;
   backingAudio?: AudioSourceData;
+  /** The separator's analysis.json, kept so the track can be shared as it arrived. */
+  analysis?: AnalysisJson;
 }
 
 async function readAudioSourceBytes(src: AudioSourceData): Promise<ArrayBuffer> {

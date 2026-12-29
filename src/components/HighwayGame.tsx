@@ -1680,49 +1680,57 @@ export function HighwayGame() {
         </div>
       )}
 
-      {/* COUNTDOWN OVERLAY — start and resume, only when notes are already on the highway */}
+      {/* COUNTDOWN OVERLAY — start and resume, only when notes are already on the highway.
+          No card behind it: the notes stay readable through the numeral. */}
       {phase === 'playing' && countdownDisplay !== null && (
         <div
           role="status"
           aria-live="polite"
           data-testid="start-countdown"
-          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center pb-16"
+          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center pb-16 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_0_18px_rgba(0,0,0,0.7)]"
         >
-          <div className="flex flex-col items-center gap-1 rounded-2xl bg-[#0B0D10]/88 px-7 py-4 ring-1 ring-[#F4F2ED]/12">
-            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.22em] text-[#E5A93C]">
+          <div className="flex flex-col items-center gap-1">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-[#E5A93C]">
               Get ready
             </span>
-            <span className="font-display text-6xl font-bold leading-none tabular-nums text-[#F4F2ED] sm:text-7xl">
+            <span className="font-display text-6xl font-bold leading-none tabular-nums text-[#F4F2ED]/70 sm:text-7xl">
               {countdownDisplay}
             </span>
-            <span className="mt-1 max-w-[15rem] text-center text-xs text-[#F4F2ED]/65">
+            <span className="mt-1 max-w-[15rem] text-center text-xs text-[#F4F2ED]/70">
               Fill a stem&apos;s meter to lock it. Every lock adds 1×.
             </span>
           </div>
         </div>
       )}
 
-      {/* INLINE PAUSED CUE — keeps top bar & highway interactive so Pause/Resume toggle works directly */}
+      {/* PAUSED CUE — a frame at the screen edge plus a small glass pill under the judgment
+          line, so the highway and upcoming notes stay completely uncovered. */}
       {phase === 'paused' && !settingsOpen && (
-        <div
-          data-testid="paused-banner"
-          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center pb-16"
-        >
-          <button
-            type="button"
-            onClick={resumeGame}
-            className="pointer-events-auto flex items-center gap-3 rounded-2xl bg-[#0B0D10]/85 px-6 py-3.5 text-[#F4F2ED] ring-1 ring-[#F4F2ED]/15 backdrop-blur-[3px] transition-transform duration-150 hover:bg-[#14181F] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-          >
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F4F2ED] text-[#0B0D10]">
-              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-            </span>
-            <span className="text-left">
-              <span className="block text-sm font-semibold">Paused</span>
-              <span className="block font-mono text-[11px] text-[#F4F2ED]/55">
-                Tap to resume
+        <div data-testid="paused-banner" className="pointer-events-none fixed inset-0 z-10">
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 border-2 border-[#F4F2ED]/35 shadow-[inset_0_0_36px_rgba(244,242,237,0.09)]"
+          />
+          <div className="absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] flex justify-center sm:bottom-[max(1rem,env(safe-area-inset-bottom))] [@media(max-height:500px)]:justify-start [@media(max-height:500px)]:pl-[max(0.75rem,env(safe-area-inset-left))]">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                resumeGame();
+              }}
+              className="pointer-events-auto flex min-h-[44px] items-center gap-2.5 rounded-full bg-[#0B0D10]/45 py-1 pl-1.5 pr-4 text-[#F4F2ED] ring-1 ring-[#F4F2ED]/30 backdrop-blur-[2px] transition-[transform,background-color] duration-150 hover:bg-[#0B0D10]/70 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F4F2ED]/90 text-[#0B0D10]">
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
               </span>
-            </span>
-          </button>
+              <span className="text-xs font-bold uppercase tracking-[0.2em]">Paused</span>
+              <span className="border-l border-[#F4F2ED]/25 pl-2.5 font-mono text-[11px] text-[#F4F2ED]/75 [@media(max-height:500px)]:hidden">
+                <span className="pointer-fine:hidden">Tap to resume</span>
+                <span className="hidden pointer-fine:inline">Esc to resume</span>
+              </span>
+            </button>
+          </div>
         </div>
       )}
 

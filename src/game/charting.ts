@@ -40,6 +40,8 @@ export interface AnalysisJson {
   };
   stemsReady?: boolean;
   modelsRun?: string[];
+  /** A finished chart carried by songs from the shared library (checked before use). */
+  chart?: unknown;
 }
 
 /**

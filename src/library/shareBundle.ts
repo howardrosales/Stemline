@@ -1,17 +1,51 @@
 /**
- * Turns whatever the player picked (single bundle or Kaggle batch) into one clean
- * single-song ZIP: analysis.json plus the stem audio, stored uncompressed. MIDI and
- * other extras the game never reads are left out to save library space.
+ * Packs a saved track into one clean single-song ZIP: analysis.json plus the stem
+ * audio, stored uncompressed.
  */
-import { AudioSourceData, extractStemlineBatchZip, ZipBatchSongEntry } from '../audio/zipLoader';
+import type { RealStemSongBundle } from '../audio/stemSynth';
+import type { AudioSourceData, ZipBatchSongEntry } from '../audio/zipLoader';
+import type { AnalysisJson } from '../game/charting';
+import { SPATIAL_STEM_ORDER } from '../game/types';
+import { packChart } from './sharedChart';
 
-export function readShareableSongs(file: File): Promise<ZipBatchSongEntry[]> {
-  return extractStemlineBatchZip(file, { fallbackTitle: file.name }).then(({ songs, failed }) => {
-    if (songs.length === 0) {
-      throw new Error(failed[0]?.error ?? 'No song found. Pick a single or batch Stemline .zip.');
+/** Longest song name the library accepts. */
+export const MAX_TITLE = 80;
+
+export const shareTitle = (title: string): string => title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE).trim();
+
+/**
+ * Tracks imported before the original analysis was kept get one rebuilt from their
+ * chart: same timing, with note onsets as hints for the chart engines.
+ */
+function rebuildAnalysis({ song }: RealStemSongBundle): AnalysisJson {
+  const events: Record<string, Array<{ onset: number; offset: number }>> = {};
+  for (const stem of SPATIAL_STEM_ORDER) {
+    const lengths = new Map<number, number>();
+    for (const note of song.stems[stem]) {
+      lengths.set(note.spotTime, Math.max(note.length, lengths.get(note.spotTime) ?? 0.1));
     }
-    return songs;
-  });
+    events[stem] = [...lengths].map(([onset, length]) => ({ onset, offset: onset + length }));
+  }
+  return {
+    version: 2,
+    duration: song.duration,
+    bpm: song.bpm,
+    beats: song.beats,
+    downbeats: song.downbeats,
+    sections: song.sections,
+    events: events as AnalysisJson['events'],
+  };
+}
+
+export function savedTrackEntry(bundle: RealStemSongBundle): ZipBatchSongEntry {
+  const chart = packChart(bundle.song);
+  return {
+    slug: bundle.song.id,
+    title: shareTitle(bundle.song.title),
+    analysis: { ...(bundle.analysis ?? rebuildAnalysis(bundle)), ...(chart ? { chart } : {}) },
+    stemAudio: bundle.audioBuffers,
+    backingAudio: bundle.backingAudio,
+  };
 }
 
 const CRC_TABLE = new Uint32Array(256).map((_, n) => {

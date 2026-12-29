@@ -380,6 +380,7 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
     events: obj.events,
     stemsReady: Boolean(obj.stemsReady),
     modelsRun: Array.isArray(obj.modelsRun) ? obj.modelsRun : [],
+    ...(obj.chart ? { chart: obj.chart } : {}),
   };
 }
 
