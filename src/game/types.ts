@@ -57,6 +57,8 @@ export interface HighwaySong {
   nativeLaneCount?: LaneCount;
   /** Set when the chart came from the audio-driven engines. */
   charterVersion?: number;
+  /** Set on a harder arrangement of the chart (see tiers.ts). Missing = Standard. */
+  tier?: 2 | 3;
   /** CHART_REVISION the notes were made with; missing on older charts. */
   chartRevision?: number;
   beats: number[];

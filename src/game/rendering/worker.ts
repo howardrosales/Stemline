@@ -101,6 +101,11 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
       if (!painter.isIdle()) ensureLoop();
       break;
     }
+    case 'flow': {
+      painter?.setFlow(msg.flow);
+      if (painter && painter.isIdle()) paintImmediate();
+      break;
+    }
     case 'setSong': {
       if (!painter) return;
       painter.setSongIndex(buildSongRenderIndex(msg.song));

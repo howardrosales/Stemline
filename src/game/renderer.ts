@@ -20,6 +20,7 @@ import {
 import { IDLE_ROAD, RoadImpact, RoadSignals } from './rendering/roadProgress';
 import type { RoadSong } from './rendering/roadStyle';
 import { glide, snapshotCanvas } from './layoutGlide';
+import type { FlowKeys } from './flow';
 
 function canUseOffscreenWorker(): boolean {
   if (typeof window === 'undefined') return false;
@@ -86,6 +87,7 @@ export class HighwayRenderer {
   private sentRoad: RoadSignals | null = null;
   private roadKey = '';
   private roadSongSource: ((song: EngineState['song']) => RoadSong) | null = null;
+  private flowSource: ((song: EngineState['song']) => FlowKeys | null) | null = null;
   private motion = true;
   private needsWakeDraw = true;
   private mode: 'worker' | 'main';
@@ -348,6 +350,24 @@ export class HighwayRenderer {
     }
   }
 
+  /** The section speed-up for a song; asked again whenever it or the setting changes. */
+  setFlowSource(source: (song: EngineState['song']) => FlowKeys | null): void {
+    this.flowSource = source;
+    this.refreshFlow();
+  }
+
+  refreshFlow(): void {
+    if (!this.flowSource || !this.lastSong) return;
+    const flow = this.flowSource(this.lastSong);
+    this.needsWakeDraw = true;
+    this.lastFrameSignature = '';
+    if (this.worker) {
+      this.worker.postMessage({ type: 'flow', flow } satisfies WorkerInMessage);
+    } else {
+      this.painter?.setFlow(flow);
+    }
+  }
+
   /** How to build a song's road; asked again whenever the song or its history changes. */
   setRoadSongSource(source: (song: EngineState['song']) => RoadSong): void {
     this.roadSongSource = source;
@@ -407,6 +427,7 @@ export class HighwayRenderer {
       this.painter?.setSongIndex(index);
     }
     this.refreshRoadSong();
+    this.refreshFlow();
   }
 
   private buildSnapshot(state: EngineState, clockRate = 0): RenderFrameSnapshot {

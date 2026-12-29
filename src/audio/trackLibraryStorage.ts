@@ -29,6 +29,8 @@ export interface UserPrefs {
   latencySync?: boolean;
   /** false = calm, static venue backgrounds. */
   venueMotion?: boolean;
+  /** false = one steady scroll speed, with no section speed-up. */
+  sectionFlow?: boolean;
 }
 
 const DEFAULT_PREFS: UserPrefs = {
@@ -52,6 +54,7 @@ function optionalPrefs(p: Partial<UserPrefs>): Partial<UserPrefs> {
   if (p.inputOffsetMs !== undefined) out.inputOffsetMs = clampInputOffsetMs(p.inputOffsetMs);
   if (typeof p.latencySync === 'boolean') out.latencySync = p.latencySync;
   if (typeof p.venueMotion === 'boolean') out.venueMotion = p.venueMotion;
+  if (typeof p.sectionFlow === 'boolean') out.sectionFlow = p.sectionFlow;
   return out;
 }
 
@@ -143,8 +146,11 @@ export function deleteBestMisses(songId: string): void {
   if (typeof window === 'undefined') return;
   try {
     const map = loadBestMissesMap();
-    if (!Object.prototype.hasOwnProperty.call(map, songId)) return;
-    delete map[songId];
+    const keys = [songId, `${songId}~t2`, `${songId}~t3`].filter((k) =>
+      Object.prototype.hasOwnProperty.call(map, k)
+    );
+    if (keys.length === 0) return;
+    for (const key of keys) delete map[key];
     window.localStorage.setItem(BEST_MISSES_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // Ignore storage unavailability

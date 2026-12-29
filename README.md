@@ -20,6 +20,8 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Grades, lamps and levels:** D to SS per run, Full combo and All Pocket lamps, and a level range on every song.
 - **Player rating:** grows with your best run on each song; harder parts and cleaner play are worth more.
 - **Daily setlist and streak:** three goals a day, a day streak with banked rest days, and a career level.
+- **Mastery tiers:** Get grade A on a song to open Encore, then Virtuoso: more of the notes really played, within strict two-thumb limits.
+- **Section speed-up:** The highway moves a little faster in a chorus and eases in a bridge, on top of your own scroll speed.
 - **Practice drill:** loops your weakest (or any) section slowed down and speeds up as you clear it. Never scored.
 - **Per-song scroll speed:** A gentle tempo-based default that the player can override and save.
 

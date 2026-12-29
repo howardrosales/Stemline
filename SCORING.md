@@ -103,6 +103,45 @@ The trophy button on each song shows bests, stem mastery, feats, goals and the l
 run without playing. Feats that a chart cannot award (for example Long ride on a
 chart with fewer than 100 hits) are shown as locked, with the reason.
 
+## Mastery tiers (`game/tiers.ts`)
+Each song can have up to three charts: **Standard** (as made), **Encore** and **Virtuoso**.
+
+**Unlocking.** Finish a tier at grade A or better (86%), judging at least 80% of a typical
+part and 20+ hits, and the next tier of that song opens. Nothing is switched for the
+player: they pick a tier above the Play button, on the song card, or from the results
+screen. Songs already at grade A before tiers existed start with Encore open. Unlocks
+are kept when a song is re-charted; deleting the song clears them.
+
+**What gets added.** Only real onsets of that instrument (from `analysis.json`), on the
+song's 16th grid, where the part is already playing. Every note of the tier below stays
+where it was (in the chart's own lane count; the 4/5-lane conversion may shift a lane).
+Bars grow in proportion, most in a chorus. Accents are a second note for the other thumb.
+
+| Limit | Encore | Virtuoso |
+|---|---|---|
+| Notes compared with Standard | up to +30% | up to +62% |
+| Closest two onsets | 190 ms | 120 ms |
+| Onsets per second (over 4 s / over 1 s) | 3.8 / 5 | 5.5 / 7 |
+| Longest fast run (under 170 ms apart) | 2 | 4 |
+| Barred three-note chords | no | chorus downbeats |
+| Taps while the other thumb holds | no | yes |
+
+A Standard chart that is already past a limit is left as it is there. A tier that would add
+under about 7% is not offered, so simple or already-dense songs (including the built-in
+demos) may only have Standard.
+
+Each tier has its own best score, pace, grade and mastery. The player rating counts a
+song once, using its best tier. Tiers are worked out on the device from the saved chart
+and transcription: nothing new is stored in the library or sent when sharing.
+
+## Section speed-up (`game/flow.ts`, visual only)
+The scroll speed below stays the baseline; the song's sections multiply it. A chorus adds
+10% (Standard), 13% (Encore) or 16% (Virtuoso), the final chorus a fifth more; instrumental
+and pre-chorus add less; intro, bridge and outro ease off. A rise is eased in over the bar
+before the section and announced on the HUD. Without usable sections it follows how busy
+the chart is. Judging, scores and records are unaffected. Settings -> Section speed-up
+turns it off (off by default when the device asks for reduced motion).
+
 ## Scroll speed (visual only)
 Default per song is `0.8 × sqrt(bpm / 110)`, kept between 0.7 and 1.1 (half/double
 time folded into 70-180 bpm). Moving the slider saves a speed for that song; "for
@@ -121,7 +160,7 @@ Earned feats and a summary of the last run are kept too (from this version on).
 `ResultsScreen.tsx`, `SongRecordLine.tsx`, `SongStatsModal.tsx` ·
 `game/scoring/achievements.ts` · `audio/scrollPrefs.ts`
 
-Tests: `npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts`
+Tests: `npx tsx --test src/game/*.test.ts src/game/meta/*.test.ts src/library/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts`
 
 ## Grades and rating (`game/meta/grade.ts`)
 Grade from accuracy: C 62%, B 76%, A 86%, S 94%, SS 98%. A run that judged less

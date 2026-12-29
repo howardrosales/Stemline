@@ -1,5 +1,5 @@
 /** Song card opened from the menu: bests, achievements and goals, without playing first. */
-import { useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Check, Lock, Play, X } from 'lucide-react';
 import { SongRecord } from '../audio/runRecords';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
@@ -32,6 +32,7 @@ export function SongStatsModal({
   onClose,
   onDrill,
   rechart,
+  tierPicker,
 }: {
   song: HighwaySong;
   record: SongRecord | null;
@@ -43,6 +44,8 @@ export function SongStatsModal({
   onDrill: (spot: { section: Section; stem: HighwayStem }) => void;
   /** Offered for saved songs charted before the latest engines. */
   rechart?: { busy: boolean; run: () => void };
+  /** Chart tier choice; everything on this card describes the picked tier. */
+  tierPicker?: ReactNode;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => closeRef.current?.focus(), []);
@@ -87,6 +90,7 @@ export function SongStatsModal({
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
+          {tierPicker}
           <div className="mt-2 flex items-center gap-3 short:mt-1">
             <span className="h-2 flex-1 overflow-hidden rounded-full bg-[#F4F2ED]/8">
               <span

@@ -84,9 +84,30 @@ function writeRecords(map: RecordsMap): void {
   }
 }
 
+/**
+ * Each tier keeps its own bests. Standard uses the song id, so records made
+ * before tiers existed are exactly where they were.
+ */
+export function recordKey(song: Pick<HighwaySong, 'id' | 'tier'>): string {
+  return song.tier ? `${song.id}~t${song.tier}` : song.id;
+}
+
+/** Every key a song may have saved something under. */
+export const recordKeys = (songId: string): string[] => [songId, `${songId}~t2`, `${songId}~t3`];
+
+/** Each song's best rating across its tiers, so one song never counts twice. */
+export function songRatings(records: RecordsMap): number[] {
+  const best = new Map<string, number>();
+  for (const [key, record] of Object.entries(records)) {
+    const id = key.replace(/~t[23]$/, '');
+    best.set(id, Math.max(best.get(id) ?? 0, record.rating ?? 0));
+  }
+  return [...best.values()];
+}
+
 /** The record for this exact chart, if there is one. */
 export function recordFor(records: RecordsMap, song: HighwaySong): SongRecord | null {
-  const rec = records[song.id];
+  const rec = records[recordKey(song)];
   return rec && rec.chart === chartSignature(song) ? rec : null;
 }
 
@@ -154,7 +175,7 @@ export function commitRun(
     lamp: run ? bestLamp(previous?.lamp, run.lamp) : previous?.lamp,
     rating: run ? Math.max(previous?.rating ?? 0, run.rating) : previous?.rating,
   };
-  records[song.id] = record;
+  records[recordKey(song)] = record;
   writeRecords(records);
   return { previous, record };
 }
@@ -174,8 +195,9 @@ export function migrateRecordChart(songId: string, from: string, to: string): vo
 export function deleteRecord(songId: string): void {
   if (typeof window === 'undefined') return;
   const records = loadRecords();
-  if (!records[songId]) return;
-  delete records[songId];
+  const keys = recordKeys(songId).filter((key) => records[key]);
+  if (keys.length === 0) return;
+  for (const key of keys) delete records[key];
   writeRecords(records);
 }
 

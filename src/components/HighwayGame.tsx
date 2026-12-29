@@ -36,8 +36,23 @@ import {
   loadRecords,
   migrateRecordChart,
   recordFor,
+  recordKey,
   RecordsMap,
+  songRatings,
 } from '../audio/runRecords';
+import {
+  TierPrefs,
+  applyUnlock,
+  chooseTier,
+  forgetSongTier,
+  loadTierPrefs,
+  playTier,
+  saveTierPrefs,
+  unlockedTier,
+} from '../audio/tierPrefs';
+import { flowAt, flowFor } from '../game/flow';
+import { Tier, TIER_COLORS, TIER_NAMES } from '../game/tiers';
+import { bundleArrangements } from '../game/tierEvents';
 import { PALETTES, WEATHER_NAMES, stemScene } from '../game/rendering/sceneMood';
 import { BOUNDS_VERSION, finishTime } from '../game/songBounds';
 import { Finale } from './Finale';
@@ -56,6 +71,7 @@ import { ResultsScreen, RunResult } from './ResultsScreen';
 import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
 import { ImportOutcome, MenuTab, SongMenu } from './SongMenu';
 import { SongStatsModal } from './SongStatsModal';
+import { TierPicker } from './TierPicker';
 import { PlayerChip, PlayerSheet } from './PlayerCard';
 import { DrillCleared, DrillView, PracticeHud } from './PracticeHud';
 import {
@@ -147,7 +163,7 @@ interface Drill extends DrillRequest {
   view: DrillView;
 }
 
-const ratingOf = (records: RecordsMap) => playerRating(Object.values(records).map((r) => r.rating));
+const ratingOf = (records: RecordsMap) => playerRating(songRatings(records));
 
 function formatClock(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
@@ -179,9 +195,26 @@ export function HighwayGame() {
   const audioRef = useRef<StemAudioEngine | null>(null);
   const initialScrollPrefs = useMemo(() => loadScrollPrefs(), []);
   const scrollPrefsRef = useRef<ScrollPrefs>(initialScrollPrefs);
+  const initialTierPrefs = useMemo(() => loadTierPrefs(loadRecords()), []);
+  const tierPrefsRef = useRef<TierPrefs>(initialTierPrefs);
+  const [tierPrefs, setTierPrefsState] = useState<TierPrefs>(initialTierPrefs);
+  /** The chart of `bundle` at the tier the player picked. */
+  const arranged = useCallback((bundle: PlayableSongBundle) => {
+    const prefs = tierPrefsRef.current;
+    const id = bundle.song.id;
+    // Most songs are on Standard: nothing to work out.
+    if (Math.min(prefs.chosen[id] ?? 1, unlockedTier(prefs, id)) <= 1) return bundle.song;
+    const { songs, available } = bundleArrangements(bundle);
+    return songs[playTier(prefs, id, available)] ?? bundle.song;
+  }, []);
+  const commitTierPrefs = useCallback((next: TierPrefs) => {
+    tierPrefsRef.current = next;
+    setTierPrefsState(next);
+    saveTierPrefs(next);
+  }, []);
   const stateRef = useRef<EngineState>(
     createInitialState(
-      initialBundle.song,
+      arranged(initialBundle),
       initialPrefs.laneCount,
       scrollSpeedFor(initialScrollPrefs, initialBundle.song)
     )
@@ -253,6 +286,21 @@ export function HighwayGame() {
     saveUserPrefs({ latencySync: latencySyncRef.current });
   }, []);
   const venueMotionRef = useRef<boolean>(venueMotion);
+  const [sectionFlow, setSectionFlow] = useState<boolean>(
+    () =>
+      initialPrefs.sectionFlow ??
+      !(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+  const sectionFlowRef = useRef<boolean>(sectionFlow);
+  const flowOf = useCallback(
+    (song: EngineState['song']) => (sectionFlowRef.current ? flowFor(song) : null),
+    []
+  );
+  /** Scroll speed as it is drawn at `time`: the player's speed times the section flow. */
+  const speedAt = useCallback(
+    (s: EngineState, time: number) => s.scrollSpeed * flowAt(flowOf(s.song), time),
+    [flowOf]
+  );
   const scorerRef = useRef<RunScorer | null>(null);
   const bestPaceRef = useRef<number[] | null>(null);
   const hudRef = useRef<RunHudHandle | null>(null);
@@ -551,7 +599,7 @@ export function HighwayGame() {
         s.song,
         s.activeStem,
         s.songTime,
-        s.scrollSpeed,
+        speedAt(s, s.songTime),
         s.stems[s.activeStem].noteStatus,
         geom?.perspectiveRatio,
         geom?.lookaheadScale
@@ -685,7 +733,7 @@ export function HighwayGame() {
     const useCountdown = shouldStartWithCountdown(
       base.song,
       base.activeStem,
-      base.scrollSpeed,
+      speedAt(base, 0),
       geom?.perspectiveRatio,
       geom?.lookaheadScale
     );
@@ -736,7 +784,7 @@ export function HighwayGame() {
       activePointersRef.current.clear();
 
       const next = createInitialState(
-        bundle.song,
+        arranged(bundle),
         stateRef.current.laneCount,
         scrollSpeedFor(scrollPrefsRef.current, bundle.song)
       );
@@ -864,7 +912,7 @@ export function HighwayGame() {
     setPreviewPaused(false);
     activePointersRef.current.clear();
     const next = createInitialState(
-      bundleRef.current.song,
+      arranged(bundleRef.current),
       stateRef.current.laneCount,
       scrollSpeedFor(scrollPrefsRef.current, bundleRef.current.song)
     );
@@ -926,7 +974,7 @@ export function HighwayGame() {
       const alreadyReady = audio?.isBundleReady(bundle) ?? false;
 
       const base = createInitialState(
-        bundle.song,
+        arranged(bundle),
         stateRef.current.laneCount,
         scrollSpeedFor(scrollPrefsRef.current, bundle.song)
       );
@@ -979,7 +1027,7 @@ export function HighwayGame() {
         drillRef.current = {
           ...request,
           full: bundle,
-          song: trimSong(bundle.song, request.section),
+          song: trimSong(arranged(bundle), request.section),
           hits: 0,
           misses: 0,
           view: { label: request.section.label, rate: DRILL_START_RATE, pass: 1, last: null, done: false },
@@ -995,7 +1043,7 @@ export function HighwayGame() {
       const useCountdown = shouldStartWithCountdown(
         base.song,
         base.activeStem,
-        base.scrollSpeed,
+        speedAt(base, 0),
         geom?.perspectiveRatio,
         geom?.lookaheadScale
       );
@@ -1210,6 +1258,7 @@ export function HighwayGame() {
       StemAudioEngine.evictTrack(targetId);
       deleteBestMisses(targetId);
       deleteRecord(targetId);
+      commitTierPrefs(forgetSongTier(tierPrefsRef.current, targetId));
       commitScrollPrefs(forgetSongSpeed(scrollPrefsRef.current, targetId));
       setRecords(loadRecords());
       setBestMissesMap((prev) => {
@@ -1224,7 +1273,7 @@ export function HighwayGame() {
         await selectAndPreviewBundle(fallback, true);
       }
     },
-    [commitScrollPrefs, selectAndPreviewBundle]
+    [commitScrollPrefs, commitTierPrefs, selectAndPreviewBundle]
   );
 
   const handleSwitchStem = useCallback(
@@ -1287,6 +1336,30 @@ export function HighwayGame() {
     saveUserPrefs({ venueMotion: next });
     wakeRenderRef.current();
   }, []);
+
+  const handleToggleSectionFlow = useCallback(() => {
+    const next = !sectionFlowRef.current;
+    sectionFlowRef.current = next;
+    setSectionFlow(next);
+    saveUserPrefs({ sectionFlow: next });
+    rendererRef.current?.refreshFlow();
+    wakeRenderRef.current();
+  }, []);
+
+  /** The player picked a tier. On the menu the preview highway shows it at once. */
+  const handleChooseTier = useCallback(
+    (bundle: PlayableSongBundle, tier: Tier) => {
+      commitTierPrefs(chooseTier(tierPrefsRef.current, bundle.song.id, tier));
+      const s = stateRef.current;
+      if (s.phase !== 'title' || bundleRef.current.song.id !== bundle.song.id) return;
+      // Only the chart changes: the audio preview carries on.
+      const next = createInitialState(arranged(bundle), s.laneCount, s.scrollSpeed);
+      stateRef.current = { ...next, muted: s.muted };
+      syncStemUi();
+      wakeRenderRef.current();
+    },
+    [arranged, commitTierPrefs, syncStemUi]
+  );
 
   // Re-chart tracks saved before the audio-driven engines, one at a time in the background.
   const importedRef = useRef<RealStemSongBundle[]>([]);
@@ -1460,6 +1533,7 @@ export function HighwayGame() {
     );
     audioRef.current = audio;
     renderer.setMotion(venueMotionRef.current);
+    renderer.setFlowSource(flowOf);
 
     document.body.dataset.lanes = String(stateRef.current.laneCount);
     syncBodyState(stateRef.current.phase);
@@ -1472,7 +1546,7 @@ export function HighwayGame() {
       const useCountdown = shouldStartWithCountdown(
         initS.song,
         initS.activeStem,
-        initS.scrollSpeed,
+        speedAt(initS, 0),
         geom.perspectiveRatio,
         geom.lookaheadScale
       );
@@ -1569,6 +1643,9 @@ export function HighwayGame() {
           const lag = outputLagSec();
           const heard = heardSongTime(s.songTime, tick.songTime, lag);
           clockHeldRef.current = lag > 0 && tick.songTime - lag < s.songTime - 0.001;
+          // Say why the highway is about to speed up, so it never feels random.
+          const cue = flowOf(s.song)?.cues.find((c) => c.time > s.songTime && c.time <= heard);
+          if (cue) hudRef.current?.callout(`${cue.label} · faster`, STEM_THEMES[s.activeStem].accent);
           // Usually the end of the file; earlier when only silence is left.
           const finishAt = finishTime(s.song);
           const drill = drillRef.current;
@@ -1619,14 +1696,26 @@ export function HighwayGame() {
                 saveCareer(gain.career);
                 setCareer(gain.career);
               }
+              const played: Tier = ended.song.tier ?? 1;
+              const { available } = bundleArrangements(bundleRef.current);
+              let opened: Tier | null = null;
               if (saved) {
-                const bestResult = saveBestMisses(ended.song.id, report.totalMissed);
+                const key = recordKey(ended.song);
+                const bestResult = saveBestMisses(key, report.totalMissed);
                 setSummaryBest(bestResult);
                 if (bestResult.isNewBest) {
-                  setBestMissesMap((prev) => ({ ...prev, [ended.song.id]: bestResult.best }));
+                  setBestMissesMap((prev) => ({ ...prev, [key]: bestResult.best }));
                 }
                 setRecords(loadRecords());
+                const unlock = applyUnlock(tierPrefsRef.current, ended.song.id, played, available, {
+                  accuracy: report.accuracy,
+                  participation: run.participation,
+                  hits: report.totalHits,
+                });
+                opened = unlock.opened;
+                if (opened) commitTierPrefs(unlock.prefs);
               }
+              const upNext = (played + 1) as Tier;
               setRunResult({
                 report,
                 previous: saved ? saved.previous : recordFor(loadRecords(), ended.song),
@@ -1639,6 +1728,16 @@ export function HighwayGame() {
                   target: nextTarget(report, run, typicalTargets(ended.song)),
                   gain,
                   weak: weakSpot(ended.song, report.marks),
+                  tier: {
+                    played,
+                    opened,
+                    locked:
+                      played < 3 &&
+                      available.includes(upNext) &&
+                      unlockedTier(tierPrefsRef.current, ended.song.id) < upNext
+                        ? upNext
+                        : null,
+                  },
                 },
               });
               setFinale(true);
@@ -2058,6 +2157,9 @@ export function HighwayGame() {
           onPlay={(bundle) => void playBundle(bundle)}
           onDelete={(e, id) => void handleDeleteTrack(e, id)}
           playerChip={<PlayerChip rating={rating} career={career} onOpen={openCareer} />}
+          tierPrefs={tierPrefs}
+          arranged={arranged}
+          onChooseTier={handleChooseTier}
         />
       )}
 
@@ -2084,6 +2186,15 @@ export function HighwayGame() {
               <div className="flex min-w-0 items-center gap-2 text-xs text-[#F4F2ED]/75 max-sm:flex-col max-sm:items-start max-sm:gap-0">
                 <span className="max-w-full truncate font-semibold text-[#F4F2ED]">{currentSong.title}</span>
                 <span aria-hidden="true" className="text-[#F4F2ED]/30 max-sm:hidden">·</span>
+                {stateRef.current.song.tier && (
+                  <span
+                    data-testid="hud-tier"
+                    className="font-semibold"
+                    style={{ color: TIER_COLORS[stateRef.current.song.tier] }}
+                  >
+                    {TIER_NAMES[stateRef.current.song.tier]}
+                  </span>
+                )}
                 <span ref={timeDisplayRef} className="font-mono tabular-nums text-[#F4F2ED]/65">
                   0:00
                 </span>
@@ -2319,6 +2430,10 @@ export function HighwayGame() {
           onMenu={goToMenu}
           onReplay={restartGame}
           onDrill={(spot) => void playBundle(bundleRef.current, spot)}
+          onPlayTier={(tier) => {
+            handleChooseTier(bundleRef.current, tier);
+            void playBundle(bundleRef.current);
+          }}
         />
       )}
 
@@ -2348,9 +2463,19 @@ export function HighwayGame() {
       {/* SONG CARD — bests and achievements, readable without playing */}
       {phase === 'title' && statsBundle && (
         <SongStatsModal
-          song={statsBundle.song}
-          record={recordFor(records, statsBundle.song)}
-          fewestMisses={bestMissesMap[statsBundle.song.id]}
+          song={arranged(statsBundle)}
+          record={recordFor(records, arranged(statsBundle))}
+          fewestMisses={bestMissesMap[recordKey(arranged(statsBundle))]}
+          tierPicker={
+            <TierPicker
+              key={statsBundle.song.id}
+              className="mt-2 short:mt-1"
+              available={bundleArrangements(statsBundle).available}
+              unlocked={unlockedTier(tierPrefs, statsBundle.song.id)}
+              selected={arranged(statsBundle).tier ?? 1}
+              onChoose={(tier) => handleChooseTier(statsBundle, tier)}
+            />
+          }
           scrollSpeed={scrollSpeedFor(scrollPrefs, statsBundle.song)}
           playDisabled={bundleLoading}
           onPlay={() => {
@@ -2542,6 +2667,26 @@ export function HighwayGame() {
                   {venueMotion ? 'On' : 'Off'}
                 </span>
               </button>
+
+              <div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sectionFlow}
+                  onClick={handleToggleSectionFlow}
+                  className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85"
+                >
+                  Section speed-up
+                  <span
+                    className={`rounded-md px-3 py-1.5 font-semibold ${sectionFlow ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
+                  >
+                    {sectionFlow ? 'On' : 'Off'}
+                  </span>
+                </button>
+                <p className="mt-1 text-[11px] text-[#F4F2ED]/45">
+                  The highway moves a little faster in a chorus and eases in a bridge. Timing is unchanged.
+                </p>
+              </div>
 
               <details className="text-[11px] leading-relaxed text-[#F4F2ED]/60">
                 <summary className="cursor-pointer text-xs font-medium text-[#F4F2ED]/85">

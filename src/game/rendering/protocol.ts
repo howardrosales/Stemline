@@ -1,3 +1,4 @@
+import type { FlowKeys } from '../flow';
 import { GamePhase, LaneCount, StemId } from '../types';
 import type { RoadImpact, RoadSignals } from './roadProgress';
 import type { RoadSong } from './roadStyle';
@@ -63,6 +64,7 @@ export type WorkerInMessage =
     }
   | { type: 'resize'; width: number; height: number; dpr: number }
   | { type: 'setSong'; song: SerializableSongPayload }
+  | { type: 'flow'; flow: FlowKeys | null }
   | { type: 'frame'; snapshot: RenderFrameSnapshot }
   | { type: 'burst'; lane: number; laneCount: number; isChord: boolean }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }

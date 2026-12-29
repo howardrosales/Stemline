@@ -9,7 +9,12 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { RecordsMap } from '../audio/runRecords';
+import { RecordsMap, recordKey } from '../audio/runRecords';
+import { TierPrefs, playTier, unlockedTier } from '../audio/tierPrefs';
+import { HighwaySong } from '../game/types';
+import { bundleArrangements } from '../game/tierEvents';
+import { TIER_COLORS, TIER_NAMES, Tier } from '../game/tiers';
+import { TierPicker } from './TierPicker';
 import { PlayableSongBundle, RealStemSongBundle } from '../audio/stemSynth';
 import { DEMO_SONGS } from '../game/demoSongs';
 import { levelRangeLabel } from '../game/meta/grade';
@@ -53,6 +58,10 @@ interface SongMenuProps {
   leaving: boolean;
   /** Rating, streak and daily goals, shown in the header. */
   playerChip: ReactNode;
+  tierPrefs: TierPrefs;
+  /** The chart of a bundle at its picked tier. */
+  arranged: (bundle: PlayableSongBundle) => HighwaySong;
+  onChooseTier: (bundle: PlayableSongBundle, tier: Tier) => void;
 }
 
 function formatClock(seconds: number): string {
@@ -93,6 +102,8 @@ export function SongMenu(props: SongMenuProps) {
     const isDecodingThis = decodingId === song.id;
     const isPreviewInactive = isCurrent && (props.previewPaused || muted);
     const confirming = confirmDeleteId === song.id;
+    // Level and bests describe the tier that Play will start.
+    const chart = props.arranged(bundle);
 
     return (
       <li
@@ -141,10 +152,17 @@ export function SongMenu(props: SongMenuProps) {
         >
           <div className="truncate text-sm font-semibold text-[#F4F2ED]">{song.title}</div>
           <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
-            <span className="text-[#F4F2ED]/80">{levelRangeLabel(song)}</span> · {stemCount} stems ·{' '}
+            <span className="text-[#F4F2ED]/80">{levelRangeLabel(chart)}</span>
+            {chart.tier && (
+              <span className="font-semibold" style={{ color: TIER_COLORS[chart.tier] }}>
+                {' '}
+                {TIER_NAMES[chart.tier]}
+              </span>
+            )}{' '}
+            · {stemCount} stems ·{' '}
             {Math.round(song.bpm)} bpm · {formatClock(song.duration)}
           </div>
-          <SongRecordLine song={song} records={props.records} bestMissed={props.bestMissesMap[song.id]} />
+          <SongRecordLine song={chart} records={props.records} bestMissed={props.bestMissesMap[recordKey(chart)]} />
         </button>
 
         <button
@@ -199,6 +217,8 @@ export function SongMenu(props: SongMenuProps) {
       </li>
     );
   };
+
+  const currentTiers = bundleArrangements(currentBundle).available;
 
   const sectionTitle =
     'flex items-center justify-between px-1 pb-1.5 text-xs font-medium text-[#F4F2ED]/50 short:side:hidden';
@@ -365,6 +385,16 @@ export function SongMenu(props: SongMenuProps) {
               {bundleError}
             </p>
           )}
+
+          <TierPicker
+            key={currentBundle.song.id}
+            className="mt-3 shrink-0 short:side:mt-2"
+            available={currentTiers}
+            unlocked={unlockedTier(props.tierPrefs, currentBundle.song.id)}
+            selected={playTier(props.tierPrefs, currentBundle.song.id, currentTiers)}
+            disabled={bundleLoading}
+            onChoose={(tier) => props.onChooseTier(currentBundle, tier)}
+          />
 
           <button
             type="button"

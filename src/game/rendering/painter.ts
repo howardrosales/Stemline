@@ -1,4 +1,5 @@
 import { getEffectiveLane, getLookaheadSec, projectTimeToDepth } from '../engine';
+import { FlowKeys, flowAt } from '../flow';
 import { judge } from '../scoring/scorer';
 import { Atmosphere, STEM_THEMES, paintVenue, rgba } from './atmosphere';
 import { SceneLights } from './sceneLights';
@@ -147,6 +148,7 @@ function halfSpanAtY(g: HighwayGeometry, y: number): number {
  * Eliminates per-frame gradient creation, string parsing, full-song scans, and heap churn.
  */
 export class HighwayPainter {
+  private flow: FlowKeys | null = null;
   private ctx: AnyCanvasCtx;
   private createSurface: (w: number, h: number) => AnyCanvas;
 
@@ -386,6 +388,12 @@ export class HighwayPainter {
 
   getGeometry(): HighwayGeometry {
     return this.geom;
+  }
+
+  /** Section speed-up for the current song (see flow.ts), or null for a steady road. */
+  setFlow(flow: FlowKeys | null): void {
+    this.flow = flow;
+    this.dirty = true;
   }
 
   setSongIndex(index: SongRenderIndex): void {
@@ -909,7 +917,6 @@ export class HighwayPainter {
       this.receptorPop[i] = pv > 0.008 ? pv : 0;
     }
 
-    const lookahead = getLookaheadSec(snap.scrollSpeed) * g.lookaheadScale;
     const clockRate = snap.phase === 'playing' ? (snap.clockRate ?? 0) : 0;
 
     let displaySongTime = 0;
@@ -944,6 +951,11 @@ export class HighwayPainter {
       this.hasVisualClock = true;
       displaySongTime = snap.songTime;
     }
+
+    // The player's speed is the baseline; the song's sections lean on it. Judging
+    // never sees this: a note reaches the line at its own time whatever the speed.
+    const flow = isTitle ? 1 : flowAt(this.flow, displaySongTime);
+    const lookahead = getLookaheadSec(snap.scrollSpeed * flow) * g.lookaheadScale;
 
     const motion = snap.motion !== false;
     const sceneNow = this.sceneSong?.scene?.[snap.activeStem];
