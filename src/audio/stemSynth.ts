@@ -267,6 +267,7 @@ export class StemAudioEngine {
 
   load(bundle: PlayableSongBundle): void {
     this.stopBufferSources();
+    this.cancelFade();
     this.decodeToken += 1;
     const sameSong = this.bundle?.song.id === bundle.song.id;
     this.bundle = bundle;
@@ -369,7 +370,37 @@ export class StemAudioEngine {
     }
   }
 
+  private fadeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Lets the last of the song ring away, then stops. For ending before the file does. */
+  fadeOut(seconds: number): void {
+    const gain = this.masterGain?.gain;
+    if (!this.ctx || !gain || !this.running || !this.usingCtxClock) {
+      this.pause();
+      return;
+    }
+    this.cancelFade();
+    const now = this.ctx.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(gain.value, now);
+    gain.linearRampToValueAtTime(0, now + seconds);
+    this.fadeTimer = setTimeout(() => this.pause(), seconds * 1000 + 40);
+  }
+
+  /** Puts the master volume back after (or in the middle of) a fade. */
+  private cancelFade(): void {
+    if (this.fadeTimer === null) return;
+    clearTimeout(this.fadeTimer);
+    this.fadeTimer = null;
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 0.78, now);
+    }
+  }
+
   start(fromSongTime = this.pausedSongTime): void {
+    this.cancelFade();
     const ctx = this.ensureContext();
     if (!this.bundle) return;
     this.running = true;
@@ -392,6 +423,7 @@ export class StemAudioEngine {
   pause(): void {
     if (!this.running) return;
     this.stopBufferSources();
+    this.cancelFade();
     if (this.bundle) {
       const elapsed = this.usingCtxClock && this.ctx
         ? this.ctx.currentTime - this.anchorCtxTime
@@ -403,6 +435,7 @@ export class StemAudioEngine {
 
   restart(): void {
     this.stopBufferSources();
+    this.cancelFade();
     this.pausedSongTime = 0;
     this.loopCount = 0;
     this.nextEventIdx = 0;

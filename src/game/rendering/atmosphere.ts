@@ -11,6 +11,7 @@
  */
 import { StemId } from '../types';
 import { HighwayGeometry } from './geometry';
+import { PALETTES, SkyFeature, StemScene } from './sceneMood';
 import { auroraHorizon, auroraStripBottom, auroraStripTop, paintAuroraScene } from './auroraScene';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
@@ -226,12 +227,21 @@ export function paintVenue(
   ctx: Ctx,
   g: HighwayGeometry,
   stem: StemId,
-  createSurface: (w: number, h: number) => Surface
+  createSurface: (w: number, h: number) => Surface,
+  /** This run's palette and layout. Without it the venue's own look is painted. */
+  scene?: StemScene
 ): void {
-  const th = STEM_THEMES[stem];
+  const base = STEM_THEMES[stem];
+  const palette = scene ? PALETTES[stem][scene.palette] : undefined;
+  const th: StemTheme = { ...base, sky: palette?.sky ?? base.sky, glow: palette?.glow ?? base.glow };
   const { w, h, centerX } = g;
   const horizon = g.topY + g.depthSpan * 0.06;
-  const rand = seeded(stem.length * 7919 + stem.charCodeAt(0));
+  const seed = scene?.seed ?? 0;
+  const rand = seeded(stem.length * 7919 + stem.charCodeAt(0) + seed);
+  // Separate stream, so layout choices do not disturb the scenery's own noise.
+  const layout = seeded(seed ^ 0x9e3779b9);
+  layout();
+  const vary = (amount: number) => (scene ? (layout() - 0.5) * 2 * amount : 0);
 
   const sky = ctx.createLinearGradient(0, 0, 0, h);
   sky.addColorStop(0, th.sky[0]);
@@ -253,21 +263,26 @@ export function paintVenue(
     g.topHalfW + Math.max(0, (y - g.topY) / g.depthSpan) * g.halfWDiff;
   const unit = Math.max(0.5, Math.min(1.4, Math.min(w, h) / 720));
 
+  if (scene) paintSkyFeature(ctx, g, scene.feature, palette?.lights ?? [base.glow, base.spark], layout);
+
   if (stem === 'drums') {
     paintFoundry(ctx, g, horizon, unit, rand, createSurface);
   } else if (stem === 'bass') {
     // Sub-woofer arcs radiating from the horizon.
+    const drift = vary(w * 0.18);
+    const spacing = 11 + vary(4);
     for (let i = 1; i <= 7; i++) {
       ctx.beginPath();
-      ctx.arc(centerX, horizon, i * i * 11 * unit + 30 * unit, 0, Math.PI * 2);
+      ctx.arc(centerX + drift, horizon, i * i * spacing * unit + 30 * unit, 0, Math.PI * 2);
       ctx.strokeStyle = rgba(th.glow, 0.2 - i * 0.022);
       ctx.lineWidth = (3 + i * 2.5) * unit;
       ctx.stroke();
     }
   } else if (stem === 'guitar') {
     // Striped setting sun behind two mountain ridges.
-    const r = Math.min(110 * unit, w * 0.24);
-    const cy = horizon - r * 0.35;
+    const r = Math.min(110 * unit, w * 0.24) * (1 + vary(0.22));
+    const cy = horizon - r * (0.35 + vary(0.25));
+    const sunX = centerX + vary(w * 0.13);
     // On its own layer: the stripes are true gaps and the foot melts into the haze.
     const bottom = horizon + 24 * unit;
     const layer = createSurface(Math.ceil(w * g.dpr), Math.ceil(bottom * g.dpr));
@@ -280,11 +295,11 @@ export function paintVenue(
       sun.addColorStop(1, '#C92F5C');
       c.fillStyle = sun;
       c.beginPath();
-      c.arc(centerX, cy, r, 0, Math.PI * 2);
+      c.arc(sunX, cy, r, 0, Math.PI * 2);
       c.fill();
       c.globalCompositeOperation = 'destination-out';
       c.fillStyle = '#000';
-      for (let i = 0; i < 6; i++) c.fillRect(centerX - r, cy + i * r * 0.17, r * 2, 1.5 + i * 1.3);
+      for (let i = 0; i < 6; i++) c.fillRect(sunX - r, cy + i * r * 0.17, r * 2, 1.5 + i * 1.3);
       const melt = c.createLinearGradient(0, horizon - 30 * unit, 0, bottom);
       melt.addColorStop(0, 'rgba(0,0,0,0)');
       melt.addColorStop(1, 'rgba(0,0,0,1)');
@@ -314,9 +329,9 @@ export function paintVenue(
     ctx.fillRect(centerX - r * 1.5, horizon + 20 * unit - r * 1.5, r * 3, r * 3);
   } else if (stem === 'piano') {
     // Moon, stars and a colonnade of arches.
-    const r = Math.min(46 * unit, w * 0.1);
-    const mx = w * 0.78;
-    const my = Math.max(r + 68, horizon - 120 * unit);
+    const r = Math.min(46 * unit, w * 0.1) * (1 + vary(0.35));
+    const mx = scene && layout() < 0.5 ? w * (0.22 + vary(0.08)) : w * (0.78 + vary(0.08));
+    const my = Math.max(r + 68, horizon - (120 + vary(50)) * unit);
     const moon = '#E4EEF8';
     const halo = ctx.createRadialGradient(mx, my, r * 0.8, mx, my, r * 4);
     halo.addColorStop(0, 'rgba(200,224,250,0.32)');
@@ -367,6 +382,74 @@ export function paintVenue(
       ctx.stroke();
     }
     paintAuroraScene(ctx, g);
+  }
+}
+
+/** Something in the sky that is not there every time. */
+function paintSkyFeature(
+  ctx: Ctx,
+  g: HighwayGeometry,
+  feature: SkyFeature,
+  lights: readonly [Rgb, Rgb],
+  rand: () => number
+): void {
+  if (feature === 'none') return;
+  const { w } = g;
+  const horizon = g.topY + g.depthSpan * 0.06;
+  const unit = Math.max(0.6, Math.min(1.3, Math.min(g.w, g.h) / 500));
+  const side = rand() < 0.5 ? 0.2 : 0.8;
+  const x = w * (side + (rand() - 0.5) * 0.12);
+  const y = horizon * (0.34 + rand() * 0.26);
+  const soft = (cx: number, cy: number, r: number, color: Rgb, alpha: number) => {
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    grad.addColorStop(0, rgba(color, alpha));
+    grad.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  };
+  if (feature === 'nebula') {
+    for (let i = 0; i < 7; i++) {
+      soft(x + (rand() - 0.5) * w * 0.4, y + (rand() - 0.5) * horizon * 0.3, (46 + rand() * 70) * unit, lights[i % 2], 0.16);
+    }
+  } else if (feature === 'planet') {
+    const r = (22 + rand() * 24) * unit;
+    soft(x, y, r * 2.6, lights[0], 0.3);
+    ctx.fillStyle = rgba(lights[0], 0.55);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(5,6,12,0.45)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, -0.5 * Math.PI, 0.5 * Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = rgba(lights[1], 0.55);
+    ctx.lineWidth = 2 * unit;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.8, r * 0.42, -0.35, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (feature === 'twin') {
+    for (const [dx, dy, r] of [[0, 0, 15], [44, 26, 8]] as const) {
+      const cx = x + dx * unit;
+      const cy = y + dy * unit;
+      soft(cx, cy, r * 3.4 * unit, lights[1], 0.34);
+      ctx.fillStyle = rgba(lights[1], 0.85);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * unit, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    const points: Array<[number, number]> = [];
+    for (let i = 0; i < 7; i++) {
+      points.push([x + (i - 3) * 20 * unit + (rand() - 0.5) * 16, y + (rand() - 0.5) * 70 * unit]);
+    }
+    ctx.strokeStyle = rgba(lights[1], 0.28);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    points.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    ctx.stroke();
+    for (const [px, py] of points) {
+      soft(px, py, 7 * unit, lights[1], 0.9);
+    }
   }
 }
 

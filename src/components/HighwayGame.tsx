@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { ImportProgress, importStemlineBatch } from '../audio/bundleImport';
 import { PlayableSongBundle, RealStemSongBundle, StemAudioEngine } from '../audio/stemSynth';
-import { CHARTER_VERSION, applyAudioCharts } from '../audio/audioCharting';
+import { CHARTER_VERSION, applyAudioCharts, measureSongBounds } from '../audio/audioCharting';
 import {
   BestMissesResult,
   deleteBestMisses,
@@ -24,7 +24,18 @@ import {
   saveUserPrefs,
   updateStoredSong,
 } from '../audio/trackLibraryStorage';
-import { commitRun, deleteRecord, loadRecords, recordFor, RecordsMap } from '../audio/runRecords';
+import {
+  chartSignature,
+  commitRun,
+  deleteRecord,
+  loadRecords,
+  migrateRecordChart,
+  recordFor,
+  RecordsMap,
+} from '../audio/runRecords';
+import { PALETTES, WEATHER_NAMES, stemScene } from '../game/rendering/sceneMood';
+import { BOUNDS_VERSION, finishTime } from '../game/songBounds';
+import { Finale } from './Finale';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import {
   IDLE_ROAD,
@@ -79,6 +90,19 @@ import {
   StemId,
 } from '../game/types';
 
+/** How long the last of the audio takes to fade when only silence would follow. */
+const END_FADE_SEC = 1.8;
+const SCENE_TAKE_KEY = 'stemline-scene-take';
+
+/** Counts runs, so each one is dealt a different sky (see sceneMood.ts). */
+function readSceneTake(): number {
+  try {
+    return Number(window.localStorage.getItem(SCENE_TAKE_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 function formatClock(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
   const m = Math.floor(clamped / 60);
@@ -118,6 +142,11 @@ export function HighwayGame() {
   // held and only the venue animates.
   const countdownRef = useRef<number>(0);
   const roadRef = useRef(new RoadProgress());
+  const sceneTakeRef = useRef<number>(readSceneTake());
+  /** True for the short "song complete" beat before the summary. */
+  const [finale, setFinale] = useState<boolean>(false);
+  const finaleRef = useRef<boolean>(false);
+  finaleRef.current = finale;
 
   // Discrete React UI snapshot (never updated inside 60Hz loop)
   const [phase, setPhase] = useState<GamePhase>('title');
@@ -263,8 +292,24 @@ export function HighwayGame() {
     scorerRef.current = new RunScorer(song, stem);
     bestPaceRef.current = recordFor(loadRecords(), song)?.pace ?? null;
     roadRef.current.reset(roadGoal(song));
+    sceneTakeRef.current += 1;
+    try {
+      window.localStorage.setItem(SCENE_TAKE_KEY, String(sceneTakeRef.current));
+    } catch {
+      // Private mode: the scene still changes, it just is not remembered.
+    }
+    setFinale(false);
     rendererRef.current?.refreshRoadSong();
     refreshRunUi();
+    // Name tonight's sky once the HUD is up, so the change is noticed.
+    const scene = stemScene(song, stem, sceneTakeRef.current);
+    window.setTimeout(() => {
+      if (stateRef.current.phase !== 'playing' || stateRef.current.song.id !== song.id) return;
+      hudRef.current?.callout(
+        `${PALETTES[stem][scene.palette].name} · ${WEATHER_NAMES[scene.weather]}`,
+        STEM_THEMES[stem].accent
+      );
+    }, 350);
   }, [refreshRunUi]);
 
   const celebrate = useCallback((callout: ScoreCallout) => {
@@ -480,6 +525,7 @@ export function HighwayGame() {
       setScrollSpeedState(next.scrollSpeed);
       scorerRef.current = null;
       refreshRunUi();
+      setFinale(false);
       setRunResult(null);
       setSummaryBest(null);
       setCountdownDisplay(null);
@@ -602,6 +648,7 @@ export function HighwayGame() {
     setScrollSpeedState(next.scrollSpeed);
     scorerRef.current = null;
     refreshRunUi();
+    setFinale(false);
     setSettingsOpen(false);
     setRunResult(null);
     setSummaryBest(null);
@@ -939,21 +986,37 @@ export function HighwayGame() {
   const upgradeSavedCharts = useCallback(async (stored: RealStemSongBundle[], cancelled: () => boolean) => {
     for (const bundle of stored) {
       if (cancelled()) return;
-      if (bundle.song.charterVersion === CHARTER_VERSION) continue;
+      const stale = bundle.song.charterVersion !== CHARTER_VERSION;
+      // Charted already, but from before lead-in noise and silent tails were measured.
+      const unmeasured = bundle.song.bounds?.v !== BOUNDS_VERSION;
+      if (!stale && !unmeasured) continue;
       // Decoding and charting would cause frame drops mid-song, so wait for a break.
       while (stateRef.current.phase === 'playing' && !cancelled()) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
       if (cancelled()) return;
-      const song = await applyAudioCharts(bundle.song, bundle.audioBuffers, {}, stateRef.current.laneCount);
+      const song = stale
+        ? await applyAudioCharts(
+            bundle.song,
+            bundle.audioBuffers,
+            {},
+            stateRef.current.laneCount,
+            bundle.backingAudio
+          )
+        : await measureSongBounds(bundle.song, bundle.audioBuffers, bundle.backingAudio);
       if (cancelled()) return;
       if (song === bundle.song) continue;
       const next = importedRef.current.map((b) => (b.song.id === song.id ? { ...b, song } : b));
       importedRef.current = next;
       setImportedBundles(next);
-      // Old best scores belong to the old chart.
-      deleteBestMisses(song.id);
-      deleteRecord(song.id);
+      if (stale) {
+        // Old best scores belong to the old chart.
+        deleteBestMisses(song.id);
+        deleteRecord(song.id);
+      } else {
+        // Only noise was removed: it is the same song, so the bests stay.
+        migrateRecordChart(song.id, chartSignature(bundle.song), chartSignature(song));
+      }
       setRecords(loadRecords());
       setBestMissesMap(loadBestMissesMap());
       await updateStoredSong(song);
@@ -1007,7 +1070,9 @@ export function HighwayGame() {
     audio.load(bundleRef.current);
 
     rendererRef.current = renderer;
-    renderer.setRoadSongSource((song) => buildRoadSong(song, recordFor(loadRecords(), song)));
+    renderer.setRoadSongSource((song) =>
+      buildRoadSong(song, recordFor(loadRecords(), song), sceneTakeRef.current)
+    );
     audioRef.current = audio;
     renderer.setMotion(venueMotionRef.current);
 
@@ -1115,11 +1180,14 @@ export function HighwayGame() {
             setCountdownDisplay(null);
           }
           const tick = audio.tick();
-          if (tick.wrapped) {
-            audio.pause();
+          // Usually the end of the file; earlier when only silence is left.
+          const finishAt = finishTime(s.song);
+          if (tick.wrapped || tick.songTime >= finishAt) {
+            if (tick.wrapped || finishAt >= s.song.duration) audio.pause();
+            else audio.fadeOut(END_FADE_SEC);
             countdownRef.current = 0;
             activePointersRef.current.clear();
-            const ended = finalizeSongEnd(s);
+            const ended = { ...finalizeSongEnd(s), songTime: finishAt };
             stateRef.current = ended;
             setCountdownDisplay(null);
             const scorer = scorerRef.current;
@@ -1132,13 +1200,13 @@ export function HighwayGame() {
                     type: 'hold_complete' as const,
                     stem: s.activeStem,
                     lanes: [],
-                    songTime: ended.song.duration,
+                    songTime: finishAt,
                     chord: false,
                     holdSec: hold.lengthSec,
                     sustains: [{ noteId: hold.noteId, heldSec: hold.lengthSec }],
                   }))
               );
-              scorer.finish(ended.song.duration);
+              scorer.finish(finishAt);
               const report = buildReport(scorer);
               // A run with nothing played is not worth recording.
               const saved = report.totalHits > 0 ? commitRun(ended.song, report) : null;
@@ -1154,14 +1222,16 @@ export function HighwayGame() {
                 report,
                 previous: saved ? saved.previous : recordFor(loadRecords(), ended.song),
                 record: saved ? saved.record : recordFor(loadRecords(), ended.song),
-                duration: ended.song.duration,
+                duration: finishAt,
               });
+              setFinale(true);
+              renderer.flare();
             }
             setPhase('ended');
             syncStemUi();
             syncBodyState('ended');
             if (timeDisplayRef.current) {
-              lastClockText = formatClock(ended.song.duration);
+              lastClockText = formatClock(finishAt);
               timeDisplayRef.current.textContent = lastClockText;
             }
           } else {
@@ -1326,6 +1396,14 @@ export function HighwayGame() {
       }
 
       if (s.phase === 'ended') {
+        // During the wrap-up a key only moves on to the summary.
+        if (finaleRef.current) {
+          if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') {
+            e.preventDefault();
+            setFinale(false);
+          }
+          return;
+        }
         if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
           e.preventDefault();
           restartGame();
@@ -1759,7 +1837,15 @@ export function HighwayGame() {
       )}
 
       {/* END-OF-SONG RESULTS */}
-      {phase === 'ended' && runResult && !settingsOpen && (
+      {phase === 'ended' && runResult && !settingsOpen && finale && (
+        <Finale
+          title={currentSong.title}
+          fullCombo={runResult.report.totalMissed === 0 && runResult.report.totalHits >= 20}
+          accent={STEM_THEMES[activeStem].accent}
+          onDone={() => setFinale(false)}
+        />
+      )}
+      {phase === 'ended' && runResult && !settingsOpen && !finale && (
         <ResultsScreen
           title={currentSong.title}
           result={runResult}

@@ -67,3 +67,14 @@ hand-made reduction instead of merging lane numbers. Times, ids and note count n
 - Repeated bars always look identical.
 
 A shared song's chart is now used at either lane count, so everyone plays the sharer's notes.
+
+## Where the song starts and ends (`src/game/songBounds.ts`)
+
+Lead-in noise (hiss, room tone, rain) and silent tails are measured on the mix of all stems, vocals included, with SongFormer's `silence` sections as a second witness.
+
+- **Music counts** when it is loud, has drum-like hits, or is clearly pitched. Steady, shapeless noise does not. A quiet piano or pad intro is pitched, so it stays.
+- Inside a SongFormer `silence` section the audio needs to be much stronger to count.
+- Notes before the start or after the end are removed. If that would remove more than a quarter of the chart, the result is ignored.
+- A run closes about 2.5 s after the last sound (never sooner than 2 s after the last note), but only when that saves at least 4 s.
+- Saved tracks are measured once in the background. Their records are kept.
+- Changing the rules? Bump `BOUNDS_VERSION` so saved tracks are measured again. A version bump only re-measures; it cannot bring back notes already removed.

@@ -1,6 +1,7 @@
 import { getEffectiveLane, getLookaheadSec, projectTimeToDepth } from '../engine';
 import { judge } from '../scoring/scorer';
 import { Atmosphere, STEM_THEMES, paintVenue, rgba } from './atmosphere';
+import { SceneLights } from './sceneLights';
 import { GamePhase, LANE_KEYS_4, LANE_KEYS_5, LaneCount, StemId } from '../types';
 import {
   HighwayGeometry,
@@ -140,7 +141,11 @@ export class HighwayPainter {
   private deckCanvas: AnyCanvas | null = null;
   private staticLaneCount: number = 0;
   private staticStem: StemId = 'drums';
+  private staticSceneKey = '';
   private staticDirty = true;
+  /** This run's scene and lighting cues. */
+  private sceneSong: RoadSong | null = null;
+  private sceneLights: SceneLights;
   // Outgoing venue, cross-faded out over the new one on a stem switch.
   private fadeCanvas: AnyCanvas | null = null;
   private fadeLeft = 0;
@@ -230,6 +235,7 @@ export class HighwayPainter {
     this.createSurface = createSurface;
     this.atmosphere = new Atmosphere(createSurface);
     this.road = new Roadside(createSurface);
+    this.sceneLights = new SceneLights(createSurface);
     this.geom = computeGeometry(width, height, dpr);
     this.layouts = {
       4: computeLaneLayout(this.geom, 4),
@@ -434,6 +440,7 @@ export class HighwayPainter {
 
   setRoadSong(song: RoadSong | null): void {
     this.road.setSong(song);
+    this.sceneSong = song;
   }
 
   roadImpact(impact: RoadImpact): void {
@@ -515,7 +522,9 @@ export class HighwayPainter {
 
   private ensureStaticLayer(laneCount: LaneCount, stem: StemId): void {
     const sameShape = !this.staticDirty && this.staticLaneCount === laneCount;
-    if (sameShape && this.staticStem === stem && this.staticCanvas) {
+    const scene = this.sceneSong?.scene?.[stem];
+    const sceneKey = scene?.key ?? '';
+    if (sameShape && this.staticStem === stem && this.staticSceneKey === sceneKey && this.staticCanvas) {
       return;
     }
     if (sameShape && this.staticCanvas) {
@@ -538,6 +547,7 @@ export class HighwayPainter {
       this.fadeLeft = 0;
     }
     this.staticStem = stem;
+    this.staticSceneKey = sceneKey;
     this.staticDirty = false;
     this.staticLaneCount = laneCount;
 
@@ -560,7 +570,7 @@ export class HighwayPainter {
 
     // 1. The venue: sky, horizon glow and scenery for this stem
     const theme = STEM_THEMES[stem];
-    paintVenue(bctx, g, stem, this.createSurface);
+    paintVenue(bctx, g, stem, this.createSurface, scene);
 
     if (!this.deckCanvas) this.deckCanvas = this.createSurface(pw, ph);
     // Assigning the size also clears the previous deck.
@@ -802,6 +812,16 @@ export class HighwayPainter {
       energy: Math.min(1, this.road.energy),
       pulse,
     });
+    const scene = this.sceneSong?.scene?.[snap.activeStem];
+    if (scene && this.sceneSong) {
+      this.sceneLights.draw(ctx, g, snap.activeStem, scene, this.sceneSong.chapters, {
+        songTime: displaySongTime,
+        clock: this.roadClock,
+        pulse,
+        motion: snap.motion !== false,
+        presence: 1 - 0.6 * this.duckVisual,
+      });
+    }
 
     // The road itself: kerbs, barriers and roadside as far as this run has built them.
     this.road.draw(ctx, g, snap.activeStem, {

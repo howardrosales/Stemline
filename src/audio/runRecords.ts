@@ -150,6 +150,18 @@ export function commitRun(
   return { previous, record };
 }
 
+/**
+ * Keeps a record alive when notes in lead-in or tail noise are removed: the
+ * song is the same, so the bests carry over to the tidied chart.
+ */
+export function migrateRecordChart(songId: string, from: string, to: string): void {
+  if (typeof window === 'undefined' || from === to) return;
+  const records = loadRecords();
+  if (records[songId]?.chart !== from) return;
+  records[songId] = { ...records[songId], chart: to };
+  writeRecords(records);
+}
+
 export function deleteRecord(songId: string): void {
   if (typeof window === 'undefined') return;
   const records = loadRecords();

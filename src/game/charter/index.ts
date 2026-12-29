@@ -1,10 +1,11 @@
 /** Audio-driven charting for a whole song: one shared beat grid, one engine per stem. */
-import { analyse, Features, FPS, quickLoudness, SILENCE_RMS, trackBeats } from './dsp';
+import { analyse, Features, FPS, quickLoudness, SILENCE_RMS, SR, trackBeats } from './dsp';
 import { Grid, SourceEvent, Strike, maxIn, median } from './common';
 import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
 import { enforceTwoThumbs } from '../twoThumbs';
-import type { ChartNote, LaneCount, StemId } from '../types';
+import { SongBounds, analyseBounds, mixDown } from '../songBounds';
+import type { ChartNote, LaneCount, SongSection, StemId } from '../types';
 
 export interface SongChartInput {
   /** Mono PCM at 22 050 Hz for every stem that has audio. */
@@ -14,6 +15,12 @@ export interface SongChartInput {
   downbeats: number[];
   duration: number;
   laneCount: LaneCount;
+  /** Vocals PCM: never charted, but it counts as music when finding the start and end. */
+  backing?: Float32Array;
+  /** SongFormer structure, a second witness for where the song starts and ends. */
+  sections?: SongSection[];
+  /** Only find the start and end (for tracks charted before that was measured). */
+  measureOnly?: boolean;
 }
 
 export interface SongChartResult {
@@ -22,6 +29,7 @@ export interface SongChartResult {
   beats: number[];
   downbeats: number[];
   bpm: number;
+  bounds: SongBounds;
 }
 
 const DRUM_BAND = { lo: 30, hi: 10000, pick: 2500 };
@@ -101,6 +109,13 @@ function toNotes(stem: StemId, strikes: Strike[], duration: number, laneCount: L
 }
 
 export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId) => void): SongChartResult {
+  const bounds = analyseBounds(
+    mixDown([...Object.values(input.pcm), input.backing]),
+    SR,
+    input.sections ?? [],
+    input.duration,
+  );
+  if (input.measureOnly) return { stems: {}, beats: [], downbeats: [], bpm: input.bpm, bounds };
   const stems: Partial<Record<StemId, ChartNote[]>> = {};
   const order: StemId[] = ['guitar', 'bass', 'drums', 'piano', 'other'];
   const levels = order.map((stem) => {
@@ -117,7 +132,7 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
     const band = stem === 'drums' ? DRUM_BAND : PROFILES[stem as PitchedStem].band;
     playing.push([stem, analyse(input.pcm[stem]!, band, stem !== 'guitar')]);
   }
-  if (!playing.length) return { stems, beats: [], downbeats: [], bpm: input.bpm };
+  if (!playing.length) return { stems, beats: [], downbeats: [], bpm: input.bpm, bounds };
 
   const grid = sharedGrid(playing, input.bpm);
   const detected = playing
@@ -146,5 +161,5 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const beats = grid.beats.filter((b) => b >= 0 && b <= input.duration);
   const first = grid.beats.findIndex((b) => b >= 0);
   const downbeats = beats.filter((_, i) => (i + first - phase) % 4 === 0);
-  return { stems, beats, downbeats, bpm: Number((60 / grid.period).toFixed(2)) };
+  return { stems, beats, downbeats, bpm: Number((60 / grid.period).toFixed(2)), bounds };
 }

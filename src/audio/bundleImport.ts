@@ -4,7 +4,7 @@ import { RealStemSongBundle } from './stemSynth';
 import { makeTwoThumbPlayable } from '../game/twoThumbs';
 import { unpackChart } from '../library/sharedChart';
 import type { HighwaySong } from '../game/types';
-import { applyAudioCharts } from './audioCharting';
+import { applyAudioCharts, measureSongBounds } from './audioCharting';
 import {
   AudioSourceData,
   extractStemlineBatchZip,
@@ -80,12 +80,15 @@ async function chartImportedSong(
   carried: unknown,
   identity: { id: string; title: string },
   stemAudio: Partial<Record<StemId, AudioSourceData>>,
-  laneCount: LaneCount
+  laneCount: LaneCount,
+  backingAudio?: AudioSourceData
 ): Promise<HighwaySong> {
   const base = buildChartFromAnalysis(analysis, { ...identity, config: { laneCount } });
   const chart = unpackChart(carried);
-  if (chart) return makeTwoThumbPlayable({ ...base, ...chart });
-  return applyAudioCharts(base, stemAudio, analysis.events, laneCount);
+  if (chart) {
+    return measureSongBounds(makeTwoThumbPlayable({ ...base, ...chart }), stemAudio, backingAudio);
+  }
+  return applyAudioCharts(base, stemAudio, analysis.events, laneCount, backingAudio);
 }
 
 /**
@@ -173,7 +176,8 @@ export async function importStemlineBatch(
               carried,
               { id: nextImportId(entry.slug), title: entry.title },
               entry.stemAudio,
-              laneCount
+              laneCount,
+              entry.backingAudio
             );
             if (titleKey) seenTitles.add(titleKey);
             bundles.push({
@@ -253,7 +257,14 @@ export async function importStemlineBatch(
   await yieldToMain();
 
   const { chart: carried, ...plain } = analysis;
-  const song = await chartImportedSong(plain, carried, { id: nextImportId(title), title }, stemAudio, laneCount);
+  const song = await chartImportedSong(
+    plain,
+    carried,
+    { id: nextImportId(title), title },
+    stemAudio,
+    laneCount,
+    backingAudio
+  );
   onProgress?.({ phase: 'done', current: 1, total: 1, currentTitle: title });
   return {
     bundles: [{ song, audioBuffers: stemAudio, backingAudio, analysis: plain }],

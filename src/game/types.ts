@@ -61,6 +61,8 @@ export interface HighwaySong {
   downbeats: number[];
   sections: SongSection[];
   stems: Record<StemId, ChartNote[]>;
+  /** Where the music starts and ends inside the file (see songBounds.ts). */
+  bounds?: { v: number; start: number; end: number };
 }
 
 export type NoteStatus = 'pending' | 'holding' | 'hit' | 'missed';

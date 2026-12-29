@@ -13,6 +13,7 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Audio-driven charting:** Import your own `.zip` stem bundles and Stemline analyzes the separated stem audio directly (with `analysis.json` providing pitch and drum class). Includes built-in demo songs ready to play immediately.
 - **Two-thumb playability pass:** Charts keep chords and sustains comfortable on phone screens in both 4-lane and 5-lane modes.
 - **Five stem-reactive venues:** Each stem has its own quiet stage behind the highway—*The Foundry* (Drums), *The Abyss* (Bass), *Sunset Strip* (Guitar), *Moonlit Hall* (Piano), and *Aurora Field* (Other)—rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
+- **Fresh skies every run:** Each venue deals a new palette, weather and sky feature per run, and its lighting changes with the song's sections.
 - **A road you build by playing:** Clean hits, streaks, holds and locks raise the road through Kerbs, Guard rails, Roadside and Overdrive, each made from the current venue's materials. Milestones rumble the scenery and trigger a set piece (overpass, skyburst or light run). Misses wear the road back down.
 - **Scoring, locks & personal bests:** Pocket/Tight/Early/Late timing judgements, streak multipliers, per-stem lock meters (+1× each, +2× Full Band), live pace comparison against your best run, and local records saved in `localStorage`.
 - **Song cards:** The trophy button on each track shows bests, mastery, feats and goals without playing.

@@ -4,6 +4,7 @@
  */
 import type { SongChartInput, SongChartResult } from '../game/charter';
 import type { SourceEvent } from '../game/charter/common';
+import { applyBounds } from '../game/songBounds';
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import type { AudioSourceData } from './zipLoader';
 
@@ -46,13 +47,10 @@ async function runCharter(input: SongChartInput): Promise<SongChartResult> {
   }
 }
 
-export async function applyAudioCharts(
-  song: HighwaySong,
+async function decodeAll(
   audio: Partial<Record<StemId, AudioSourceData>>,
-  events: Partial<Record<StemId, SourceEvent[]>>,
-  laneCount: LaneCount
-): Promise<HighwaySong> {
-  if (typeof OfflineAudioContext === 'undefined') return song;
+  backing: AudioSourceData | undefined
+): Promise<{ pcm: Partial<Record<StemId, Float32Array>>; backing?: Float32Array }> {
   const pcm: Partial<Record<StemId, Float32Array>> = {};
   for (const stem of SPATIAL_STEM_ORDER) {
     const source = audio[stem];
@@ -63,6 +61,57 @@ export async function applyAudioCharts(
       // Undecodable stem: it keeps its analysis-only chart.
     }
   }
+  let vocals: Float32Array | undefined;
+  if (backing) {
+    try {
+      vocals = await decodeMono(backing);
+    } catch {
+      // Without vocals the start and end come from the instruments alone.
+    }
+  }
+  return { pcm, backing: vocals };
+}
+
+/**
+ * Start and end for a chart that is already made (saved or shared earlier):
+ * measures the audio, then drops notes that sit in the noise around the song.
+ */
+export async function measureSongBounds(
+  song: HighwaySong,
+  audio: Partial<Record<StemId, AudioSourceData>>,
+  backingAudio?: AudioSourceData
+): Promise<HighwaySong> {
+  if (typeof OfflineAudioContext === 'undefined') return song;
+  const { pcm, backing } = await decodeAll(audio, backingAudio);
+  if (!Object.keys(pcm).length) return song;
+  try {
+    const result = await runCharter({
+      pcm,
+      backing,
+      sections: song.sections,
+      events: {},
+      bpm: song.bpm,
+      downbeats: [],
+      duration: song.duration,
+      laneCount: song.nativeLaneCount ?? 5,
+      measureOnly: true,
+    });
+    return applyBounds(song, result.bounds);
+  } catch (err) {
+    console.warn('Could not measure where the song starts and ends.', err);
+    return song;
+  }
+}
+
+export async function applyAudioCharts(
+  song: HighwaySong,
+  audio: Partial<Record<StemId, AudioSourceData>>,
+  events: Partial<Record<StemId, SourceEvent[]>>,
+  laneCount: LaneCount,
+  backingAudio?: AudioSourceData
+): Promise<HighwaySong> {
+  if (typeof OfflineAudioContext === 'undefined') return song;
+  const { pcm, backing } = await decodeAll(audio, backingAudio);
   if (!Object.keys(pcm).length) return song;
 
   try {
@@ -73,6 +122,8 @@ export async function applyAudioCharts(
       downbeats: song.downbeats,
       duration: song.duration,
       laneCount,
+      backing,
+      sections: song.sections,
     });
     const stems = { ...song.stems };
     for (const stem of SPATIAL_STEM_ORDER) {
@@ -80,13 +131,14 @@ export async function applyAudioCharts(
       if (notes) stems[stem] = notes;
     }
     if (!SPATIAL_STEM_ORDER.some((stem) => stems[stem].length)) return song;
-    return {
+    const charted: HighwaySong = {
       ...song,
       stems,
       nativeLaneCount: laneCount,
       ...(result.beats.length ? { beats: result.beats, downbeats: result.downbeats, bpm: result.bpm } : {}),
       charterVersion: CHARTER_VERSION,
     };
+    return applyBounds(charted, result.bounds);
   } catch (err) {
     console.warn('Audio charting failed; keeping the analysis chart.', err);
     return song;

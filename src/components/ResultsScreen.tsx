@@ -1,6 +1,9 @@
-/** End-of-song breakdown: score, timing, route through the stems, and what to try next. */
-import { ReactNode, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+/**
+ * End-of-song summary. The headline answers "how did I do?" at a glance; the
+ * detail waits behind three tabs: highlights, timing and the band.
+ */
+import { useState } from 'react';
+import { ChevronDown, RotateCcw, Target } from 'lucide-react';
 import { SongRecord } from '../audio/runRecords';
 import { BestMissesResult } from '../audio/trackLibraryStorage';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
@@ -11,6 +14,17 @@ import {
   StemReport,
 } from '../game/scoring/report';
 import { STEM_LABELS } from '../game/types';
+import {
+  AccuracyRing,
+  Heading,
+  RecentScores,
+  StatTile,
+  TabPanel,
+  Tabs,
+  num,
+  percent,
+  useCountUp,
+} from './summaryUi';
 
 export interface RunResult {
   report: RunReport;
@@ -18,9 +32,6 @@ export interface RunResult {
   record: SongRecord | null;
   duration: number;
 }
-
-const num = (n: number) => n.toLocaleString('en-US');
-const percent = (v: number) => `${Math.floor(v * 100)}%`;
 
 function offsetText(ms: number): string {
   const v = Math.round(ms);
@@ -59,26 +70,6 @@ function nextGoals({ report, previous, record }: RunResult): string[] {
   }
   if (goals.length === 0) goals.push('Try a different route through the stems and see if it scores higher.');
   return goals.slice(0, 3);
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="mt-4">
-      <h3 className="mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-[#F4F2ED]/45">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-function Figure({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="rounded-lg bg-[#0B0D10]/70 px-2 py-2 text-center">
-      <div className="text-lg font-bold leading-tight tabular-nums text-[#F4F2ED]">{children}</div>
-      <div className="font-mono text-[10px] text-[#F4F2ED]/45">{label}</div>
-    </div>
-  );
 }
 
 function RouteRibbon({ report, duration }: { report: RunReport; duration: number }) {
@@ -124,83 +115,121 @@ function RouteRibbon({ report, duration }: { report: RunReport; duration: number
         ))}
       </div>
       <p className="mt-1.5 font-mono text-[10px] text-[#F4F2ED]/40">
-        Colour = where you played · bright = lock · red = miss · {report.switches} switches
+        Colour: where you played · pale: a lock · red: a miss
       </p>
     </div>
   );
 }
 
-function StemCard({ s, record }: { s: StemReport; record: SongRecord | null }) {
+type Tab = 'highlights' | 'timing' | 'band';
+
+/** A friendly word for the run, so the numbers do not have to be decoded first. */
+function headline({ accuracy, totalHits, totalMissed }: RunReport): string {
+  if (totalHits < 8) return 'Warm-up done';
+  if (totalMissed === 0 && accuracy >= MASTERY_ACCURACY) return 'Flawless!';
+  if (accuracy >= MASTERY_ACCURACY) return 'Brilliant set!';
+  if (accuracy >= 0.75) return 'Great set!';
+  if (accuracy >= 0.6) return 'Nice playing!';
+  if (accuracy >= 0.4) return 'Getting there!';
+  return 'Good start!';
+}
+
+/** The timing sentence in everyday words. */
+function timingStory(avgMs: number | null): string {
+  if (avgMs === null) return 'Play a few notes to see your timing.';
+  const v = Math.round(avgMs);
+  if (Math.abs(v) < 12) return 'Right on the beat.';
+  return `You tap about ${Math.abs(v)} ms ${v > 0 ? 'after' : 'before'} the beat.`;
+}
+
+function StemRow({ s, record }: { s: StemReport; record: SongRecord | null }) {
   const theme = STEM_THEMES[s.stem];
   const t = s.tally;
   const peak = Math.max(1, ...s.timingBins);
-  const missed = t.misses;
   const mastered = record?.mastered.includes(s.stem);
   const played = s.accuracy !== null;
 
+  const head = (
+    <>
+      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: theme.accent }} />
+      <span className="w-14 shrink-0 text-sm font-semibold text-[#F4F2ED]">{STEM_LABELS[s.stem]}</span>
+      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#F4F2ED]/8">
+        <span
+          className="block h-full rounded-full"
+          style={{ width: `${(s.accuracy ?? 0) * 100}%`, background: theme.accent }}
+        />
+      </span>
+      <span className="w-11 shrink-0 text-right text-sm font-bold tabular-nums text-[#F4F2ED]">
+        {played ? percent(s.accuracy ?? 0) : '–'}
+      </span>
+    </>
+  );
+
+  if (!played) {
+    return (
+      <div data-summary-stem={s.stem} className="flex min-h-[44px] items-center gap-2.5 px-3 opacity-55">
+        {head}
+        <span className="sr-only">Not played this run. {theme.venue} is waiting.</span>
+        <span className="h-4 w-4 shrink-0" />
+      </div>
+    );
+  }
+
   return (
-    <div
-      data-summary-stem={s.stem}
-      className="rounded-lg bg-[#0B0D10]/70 p-3"
-      style={{ borderTop: `2px solid ${theme.accent}` }}
-    >
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-sm font-semibold text-[#F4F2ED]">
-          {STEM_LABELS[s.stem]}
+    <details data-summary-stem={s.stem} className="group rounded-2xl bg-[#F4F2ED]/[0.04]">
+      <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2.5 rounded-2xl px-3 focus-visible:outline-2 focus-visible:outline-[#E5A93C] [&::-webkit-details-marker]:hidden">
+        {head}
+        <ChevronDown
+          className="h-4 w-4 shrink-0 text-[#F4F2ED]/45 transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="px-3 pb-3 pt-1">
+        <p className="flex justify-between gap-2 text-xs text-[#F4F2ED]/65">
+          <span>
+            {s.signature.label}{' '}
+            <span className="font-semibold tabular-nums text-[#F4F2ED]">{s.signature.value}</span>
+          </span>
           {mastered && (
-            <span className="ml-1.5 font-mono text-[9px] uppercase" style={{ color: theme.accent }}>
-              ● mastered
+            <span className="font-semibold" style={{ color: theme.accent }}>
+              Mastered
             </span>
           )}
-        </span>
-        <span className="text-lg font-bold tabular-nums" style={{ color: theme.accent }}>
-          {played ? percent(s.accuracy ?? 0) : '–'}
-        </span>
+        </p>
+        <div className="mt-2 flex h-8 items-end gap-px" role="img" aria-label="Timing spread, early to late">
+          {s.timingBins.map((v, i) => (
+            <span
+              key={i}
+              className="flex-1 rounded-t-sm"
+              style={{
+                height: `${Math.max(6, (v / peak) * 100)}%`,
+                background: theme.accent,
+                opacity: i === 4 ? 1 : 0.5,
+              }}
+            />
+          ))}
+        </div>
+        <div className="flex justify-between text-[10px] text-[#F4F2ED]/40">
+          <span>early</span>
+          <span>late</span>
+        </div>
+        <dl className="mt-2 grid grid-cols-3 gap-y-2 text-center">
+          {[
+            ['Hit', `${t.notesHit}/${t.chartNotes}`],
+            ['Missed', String(t.misses)],
+            ['Streak', String(t.bestStreak)],
+            ['Locks', String(t.locks)],
+            ['Time', `${Math.round(t.airtimeSec)}s`],
+            ['Points', num(t.points)],
+          ].map(([k, v]) => (
+            <div key={k} className="flex flex-col-reverse">
+              <dt className="text-[10px] text-[#F4F2ED]/45">{k}</dt>
+              <dd className="text-sm font-semibold tabular-nums text-[#F4F2ED]">{v}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
-      {!played ? (
-        <p className="mt-1 text-xs text-[#F4F2ED]/45">Not played this run. {theme.venue} is waiting.</p>
-      ) : (
-        <>
-          <div className="mt-1 flex justify-between gap-2 font-mono text-[11px] tabular-nums text-[#F4F2ED]/65">
-            <span>{s.signature.label}</span>
-            <span className="font-semibold text-[#F4F2ED]">{s.signature.value}</span>
-          </div>
-          <div className="mt-2 flex h-7 items-end gap-px" role="img" aria-label="Timing spread, early to late">
-            {s.timingBins.map((v, i) => (
-              <span
-                key={i}
-                className="flex-1 rounded-t-[1px]"
-                style={{
-                  height: `${Math.max(6, (v / peak) * 100)}%`,
-                  background: theme.accent,
-                  opacity: i === 4 ? 1 : 0.55,
-                }}
-              />
-            ))}
-          </div>
-          <div className="flex justify-between font-mono text-[9px] text-[#F4F2ED]/35">
-            <span>early</span>
-            <span>{s.avgOffsetMs === null ? '' : offsetText(s.avgOffsetMs)}</span>
-            <span>late</span>
-          </div>
-          <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums text-[#F4F2ED]/55">
-            {[
-              ['Hit', `${t.notesHit}/${t.chartNotes}`],
-              ['Missed', String(missed)],
-              ['Streak', String(t.bestStreak)],
-              ['Locks', String(t.locks)],
-              ['On stage', `${Math.round(t.airtimeSec)}s`],
-              ['Points', num(t.points)],
-            ].map(([k, v]) => (
-              <div key={k} className="flex justify-between">
-                <dt>{k}</dt>
-                <dd className={k === 'Missed' && missed > 0 ? 'text-[#FF8A7C]' : 'text-[#F4F2ED]/85'}>{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </>
-      )}
-    </div>
+    </details>
   );
 }
 
@@ -222,16 +251,19 @@ export function ResultsScreen({
   onReplay: () => void;
 }) {
   const { report, previous, record } = result;
+  const [tab, setTab] = useState<Tab>('highlights');
   const [appliedOffset, setAppliedOffset] = useState<number | null>(null);
+  const shownScore = useCountUp(report.score);
   const newBest = report.totalHits > 0 && previous !== null && report.score > previous.bestScore;
   const judged = [
-    ['Pocket', report.pocket, '#FFD86B'],
-    ['Tight', report.tight, '#63D9C9'],
-    ['Early', report.early, '#7BA7FF'],
-    ['Late', report.late, '#E89A6A'],
-    ['Missed', report.totalMissed, '#FF6A5C'],
-  ] as const;
-  const judgedTotal = Math.max(1, judged.reduce((a, j) => a + j[1], 0));
+    { name: 'Pocket', value: report.pocket, color: '#FFD86B', hint: 'spot on' },
+    { name: 'Tight', value: report.tight, color: '#63D9C9', hint: 'very close' },
+    { name: 'Early', value: report.early, color: '#7BA7FF', hint: 'a bit soon' },
+    { name: 'Late', value: report.late, color: '#E89A6A', hint: 'a bit behind' },
+    { name: 'Missed', value: report.totalMissed, color: '#FF6A5C', hint: 'went by' },
+  ];
+  const most = Math.max(1, ...judged.map((j) => j.value));
+  const targets = report.totalHits + report.totalMissed;
   // Only suggest calibration from a steady sample, so it is signal and not noise.
   const offsetAdvice =
     report.avgOffsetMs !== null &&
@@ -240,161 +272,239 @@ export function ResultsScreen({
     (report.jitterMs ?? 99) < 40
       ? Math.round((inputOffsetMs + report.avgOffsetMs) / 5) * 5
       : null;
+  const canCalibrate = offsetAdvice !== null && offsetAdvice !== inputOffsetMs && appliedOffset === null;
+  const star = report.stems
+    .filter((s) => s.accuracy !== null && s.tally.hits >= 8)
+    .sort((a, b) => (b.accuracy ?? 0) - (a.accuracy ?? 0))[0];
+  const [goal, ...moreGoals] = nextGoals(result);
 
   return (
     <div
       role="dialog"
       aria-label="Run results"
       data-testid="results"
-      className="fixed inset-0 z-20 flex items-center justify-center bg-black/55 px-3 pb-3 pt-16"
+      className="fixed inset-0 z-20 flex items-end justify-center bg-black/60 px-2 pb-2 pt-14 sm:items-center sm:pb-4 short:pt-2"
     >
-      <div className="flex max-h-full w-full max-w-xl flex-col rounded-2xl bg-[#13171E]/97 ring-1 ring-[#F4F2ED]/12">
-        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-          <div className="text-center">
-            <div className="truncate font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-[#E5A93C]">
-              {title}
-            </div>
-            <div data-testid="results-score" className="mt-1 text-5xl font-bold leading-none tabular-nums text-[#F4F2ED]">
-              {num(report.score)}
-            </div>
-            <div className="mt-1.5 font-mono text-xs text-[#F4F2ED]/55">
-              {newBest ? (
-                <span className="font-semibold text-[#FFD86B]">
-                  New record · +{num(report.score - previous.bestScore)}
-                </span>
-              ) : previous ? (
-                `Record ${num(previous.bestScore)}`
-              ) : (
-                'First run on the board'
-              )}
-            </div>
-            <h2 className="mt-3 text-lg font-semibold text-[#F4F2ED]">{report.identity.title}</h2>
-            <p className="text-xs text-[#F4F2ED]/55">{report.identity.line}</p>
-          </div>
+      <div className="sheet-in flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-3xl bg-[#13171E]/97 ring-1 ring-[#F4F2ED]/12 wide:h-[34rem] wide:max-w-3xl">
+        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto wide:grid wide:grid-cols-[18rem_minmax(0,1fr)] wide:grid-rows-[minmax(0,1fr)] wide:overflow-hidden">
+          {/* The whole story at a glance */}
+          <div className="scroll-slim px-4 pb-3 pt-4 text-center compact:pb-1 compact:pt-2.5 wide:overflow-y-auto wide:border-r wide:border-[#F4F2ED]/8">
+            <p className="truncate text-xs text-[#F4F2ED]/55">{title}</p>
+            <h2 className="mt-0.5 text-2xl font-bold leading-tight text-[#F4F2ED] compact:text-xl">{headline(report)}</h2>
 
-          <div className="mt-4 grid grid-cols-4 gap-1.5">
-            <Figure label="accuracy">{percent(report.accuracy)}</Figure>
-            <Figure label="best streak">{report.bestStreak}</Figure>
-            <Figure label="max locks">
-              {report.maxLayers}/{report.stems.length}
-            </Figure>
-            <Figure label="missed">
-              <span
-                data-testid="summary-total-missed"
-                className={report.totalMissed === 0 ? 'text-[#38B2AC]' : undefined}
-              >
-                {report.totalMissed}
-              </span>
-            </Figure>
-          </div>
-          {bestMissed && (
-            <p data-testid="summary-best" className="mt-1.5 text-center font-mono text-[11px] text-[#F4F2ED]/45">
-              {bestMissed.isNewBest
-                ? `Fewest misses yet${bestMissed.previousBest !== null ? ` (was ${bestMissed.previousBest})` : ''}`
-                : `Fewest misses: ${bestMissed.best}`}
-            </p>
-          )}
-
-          <Section title="Timing">
-            <div className="flex h-2 overflow-hidden rounded-full bg-[#0B0D10]">
-              {judged.map(([name, n, color]) => (
-                <span key={name} style={{ width: `${(n / judgedTotal) * 100}%`, background: color }} />
-              ))}
-            </div>
-            <div className="mt-1.5 grid grid-cols-5 text-center font-mono text-[10px]">
-              {judged.map(([name, n, color]) => (
-                <div key={name}>
-                  <div className="text-sm font-semibold tabular-nums" style={{ color }}>
-                    {n}
-                  </div>
-                  <div className="text-[#F4F2ED]/45">{name}</div>
-                </div>
-              ))}
-            </div>
-            {report.avgOffsetMs !== null && (
-              <p className="mt-2 text-center font-mono text-[11px] text-[#F4F2ED]/55">
-                Average {offsetText(report.avgOffsetMs)}
-                {report.jitterMs !== null && ` · spread ±${Math.round(report.jitterMs)} ms`}
-                {report.overstrums > 0 && ` · ${report.overstrums} bad strums`}
-              </p>
-            )}
-            {appliedOffset !== null ? (
-              <p role="status" className="mt-1 text-center text-xs text-[#63D9C9]">
-                Timing offset set to {appliedOffset} ms for your next run.
-              </p>
-            ) : (
-              offsetAdvice !== null &&
-              offsetAdvice !== inputOffsetMs && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onApplyOffset(offsetAdvice);
-                    setAppliedOffset(offsetAdvice);
-                  }}
-                  className="mx-auto mt-2 block rounded-md bg-[#1D222B] px-3 py-1.5 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37]"
+            <div className="mt-3 flex items-center justify-center gap-4 compact:mt-2 wide:flex-col wide:gap-2 short:flex-row short:gap-3">
+              <AccuracyRing accuracy={report.accuracy} slices={judged} />
+              <div className="min-w-0 text-left wide:text-center short:text-left">
+                <div
+                  data-testid="results-score"
+                  className="text-4xl font-bold leading-none tabular-nums text-[#F4F2ED] short:text-3xl"
                 >
-                  Always this way? Set timing offset to {offsetAdvice} ms
-                </button>
-              )
-            )}
-          </Section>
-
-          {report.feats.length > 0 && (
-            <Section title="Feats">
-              <div className="flex flex-wrap gap-1.5">
-                {report.feats.map((f) => (
-                  <span key={f.name} className="rounded-md bg-[#E5A93C]/14 px-2.5 py-1.5 ring-1 ring-[#E5A93C]/40">
-                    <span className="block text-xs font-semibold text-[#FFD86B]">{f.name}</span>
-                    <span className="block font-mono text-[10px] text-[#F4F2ED]/55">{f.detail}</span>
-                  </span>
-                ))}
+                  {num(shownScore)}
+                </div>
+                <div className="mt-1.5 text-xs text-[#F4F2ED]/55">
+                  {newBest ? (
+                    <span className="inline-block rounded-full bg-[#FFD86B] px-2.5 py-1 font-semibold text-[#1A1204]">
+                      New best +{num(report.score - previous.bestScore)}
+                    </span>
+                  ) : previous ? (
+                    `Your best: ${num(previous.bestScore)}`
+                  ) : (
+                    'First score on the board'
+                  )}
+                </div>
               </div>
-            </Section>
-          )}
-
-          <Section title="Your route">
-            <RouteRibbon report={report} duration={result.duration} />
-          </Section>
-
-          <Section title="Stem by stem">
-            <div className="grid gap-2 sm:grid-cols-2">
-              {report.stems.map((s) => (
-                <StemCard key={s.stem} s={s} record={record} />
-              ))}
             </div>
-          </Section>
 
-          {record && record.recent.length > 1 && (
-            <Section title="Recent runs on this track">
-              <div className="flex h-10 items-end gap-1" role="img" aria-label={record.recent.map(num).join(', ')}>
-                {record.recent.map((v, i) => (
-                  <span
-                    key={i}
-                    title={num(v)}
-                    className={`flex-1 rounded-t-sm ${i === record.recent.length - 1 ? 'bg-[#E5A93C]' : 'bg-[#F4F2ED]/22'}`}
-                    style={{ height: `${Math.max(6, (v / Math.max(1, ...record.recent)) * 100)}%` }}
-                  />
-                ))}
-              </div>
-            </Section>
-          )}
+            <div className="mt-3 grid grid-cols-3 gap-1.5 compact:mt-2">
+              <StatTile label="notes hit">
+                {report.totalHits}
+                <span className="text-xs font-normal text-[#F4F2ED]/45">/{targets}</span>
+              </StatTile>
+              <StatTile label="best streak">{report.bestStreak}</StatTile>
+              <StatTile label="missed">
+                <span
+                  data-testid="summary-total-missed"
+                  className={report.totalMissed === 0 ? 'text-[#63D9C9]' : undefined}
+                >
+                  {report.totalMissed}
+                </span>
+              </StatTile>
+            </div>
+            {bestMissed && (
+              <p data-testid="summary-best" className="mt-2 text-[11px] text-[#F4F2ED]/45">
+                {bestMissed.isNewBest
+                  ? `Fewest misses yet${bestMissed.previousBest !== null ? ` (was ${bestMissed.previousBest})` : ''}`
+                  : `Fewest misses: ${bestMissed.best}`}
+              </p>
+            )}
+          </div>
 
-          <Section title="Next run">
-            <ul className="space-y-1.5">
-              {nextGoals(result).map((g) => (
-                <li key={g} className="rounded-lg bg-[#0B0D10]/50 px-3 py-2 text-xs text-[#F4F2ED]/80">
-                  {g}
-                </li>
-              ))}
-            </ul>
-          </Section>
+          {/* The detail, one topic at a time */}
+          <div className="flex min-w-0 flex-col wide:min-h-0">
+            <div className="sticky top-0 z-10 bg-[#13171E] px-4 py-2 wide:static wide:pt-4">
+              <Tabs
+                name="results"
+                active={tab}
+                onChange={setTab}
+                items={[
+                  { id: 'highlights', label: 'Highlights' },
+                  { id: 'timing', label: 'Timing', dot: canCalibrate },
+                  { id: 'band', label: 'The band' },
+                ]}
+              />
+            </div>
+            <div className="scroll-slim px-4 pb-4 pt-2 wide:min-h-0 wide:flex-1 wide:overflow-y-auto">
+              <TabPanel name="results" id="highlights" active={tab}>
+                <div className="rounded-2xl bg-[#E5A93C]/10 px-4 py-3">
+                  <p className="text-xs text-[#F4F2ED]/55">Your style tonight</p>
+                  <p className="text-lg font-bold text-[#FFD86B]">{report.identity.title}</p>
+                  <p className="text-[13px] leading-snug text-[#F4F2ED]/75">{report.identity.line}</p>
+                </div>
+
+                {star && (
+                  <p className="flex items-center gap-2.5 px-1 text-[13px] text-[#F4F2ED]/75">
+                    <span
+                      aria-hidden="true"
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ background: STEM_THEMES[star.stem].accent }}
+                    />
+                    <span>
+                      Strongest part: <b className="text-[#F4F2ED]">{STEM_LABELS[star.stem]}</b> at{' '}
+                      {percent(star.accuracy ?? 0)}
+                    </span>
+                  </p>
+                )}
+
+                {report.feats.length > 0 && (
+                  <section>
+                    <Heading>Earned this run</Heading>
+                    <div className="flex flex-wrap gap-1.5">
+                      {report.feats.map((f) => (
+                        <span
+                          key={f.name}
+                          title={f.detail}
+                          className="rounded-full bg-[#E5A93C]/14 px-3 py-1.5 text-xs font-semibold text-[#FFD86B] ring-1 ring-[#E5A93C]/40"
+                        >
+                          ★ {f.name}
+                        </span>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                <section>
+                  <Heading>Try next</Heading>
+                  <p className="flex gap-2.5 rounded-2xl bg-[#F4F2ED]/[0.05] px-3 py-3 text-[13px] leading-snug text-[#F4F2ED]/85">
+                    <Target className="mt-0.5 h-4 w-4 shrink-0 text-[#63D9C9]" aria-hidden="true" />
+                    {goal}
+                  </p>
+                  {moreGoals.length > 0 && (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer px-1 py-2 text-xs text-[#F4F2ED]/50 hover:text-[#F4F2ED]">
+                        More ideas
+                      </summary>
+                      <ul className="space-y-1.5 px-1 text-xs leading-snug text-[#F4F2ED]/65">
+                        {moreGoals.map((g) => (
+                          <li key={g}>{g}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </section>
+              </TabPanel>
+
+              <TabPanel name="results" id="timing" active={tab}>
+                <section>
+                  <Heading>{timingStory(report.avgOffsetMs)}</Heading>
+                  {report.jitterMs !== null && (
+                    <p className="text-xs text-[#F4F2ED]/55">
+                      Your taps stay within about ±{Math.round(report.jitterMs)} ms of each other
+                      {report.avgOffsetMs !== null && ` (average ${offsetText(report.avgOffsetMs)})`}.
+                    </p>
+                  )}
+                </section>
+                <ul className="space-y-2.5">
+                  {judged.map((j) => (
+                    <li key={j.name} className="flex items-center gap-2.5">
+                      <span className="w-24 shrink-0 leading-tight">
+                        <span className="block text-[13px] font-semibold" style={{ color: j.color }}>
+                          {j.name}
+                        </span>
+                        <span className="block text-[10px] text-[#F4F2ED]/40">{j.hint}</span>
+                      </span>
+                      <span className="h-2 flex-1 overflow-hidden rounded-full bg-[#F4F2ED]/8">
+                        <span
+                          className="block h-full rounded-full"
+                          style={{ width: `${(j.value / most) * 100}%`, background: j.color }}
+                        />
+                      </span>
+                      <span className="w-9 text-right text-sm font-bold tabular-nums text-[#F4F2ED]">{j.value}</span>
+                    </li>
+                  ))}
+                </ul>
+                {report.overstrums > 0 && (
+                  <p className="text-xs text-[#F4F2ED]/55">
+                    {report.overstrums} bad {report.overstrums === 1 ? 'strum' : 'strums'}: taps with no note there.
+                  </p>
+                )}
+                {appliedOffset !== null ? (
+                  <p role="status" className="text-xs text-[#63D9C9]">
+                    Timing offset set to {appliedOffset} ms for your next run.
+                  </p>
+                ) : (
+                  canCalibrate && (
+                    <div className="rounded-2xl bg-[#F4F2ED]/[0.05] p-3">
+                      <p className="mb-2 text-xs text-[#F4F2ED]/65">
+                        If it feels this way on every song, your device may be adding delay.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onApplyOffset(offsetAdvice);
+                          setAppliedOffset(offsetAdvice);
+                        }}
+                        className="min-h-[40px] w-full rounded-xl bg-[#1D222B] px-3 text-xs font-semibold text-[#F4F2ED] hover:bg-[#252C37] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                      >
+                        Set timing offset to {offsetAdvice} ms
+                      </button>
+                    </div>
+                  )
+                )}
+              </TabPanel>
+
+              <TabPanel name="results" id="band" active={tab}>
+                <section>
+                  <Heading
+                    aside={`${report.switches} ${report.switches === 1 ? 'switch' : 'switches'} · locks ${report.maxLayers}/${report.stems.length}`}
+                  >
+                    Your route
+                  </Heading>
+                  <RouteRibbon report={report} duration={result.duration} />
+                </section>
+                <section>
+                  <Heading aside="tap for detail">Part by part</Heading>
+                  <div className="space-y-1.5">
+                    {report.stems.map((s) => (
+                      <StemRow key={s.stem} s={s} record={record} />
+                    ))}
+                  </div>
+                </section>
+                {record && record.recent.length > 1 && (
+                  <section>
+                    <Heading>Recent runs</Heading>
+                    <RecentScores scores={record.recent} />
+                  </section>
+                )}
+              </TabPanel>
+            </div>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 border-t border-[#F4F2ED]/8 p-3">
+        <div className="grid grid-cols-[1fr_1.4fr] gap-2.5 border-t border-[#F4F2ED]/8 p-3">
           <button
             type="button"
             onClick={onMenu}
-            className="flex min-h-[46px] items-center justify-center rounded-xl bg-[#1D222B] px-4 py-2.5 text-sm font-semibold text-[#F4F2ED]/85 transition-colors hover:bg-[#252C37] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+            className="flex min-h-[46px] items-center justify-center rounded-2xl bg-[#1D222B] px-4 text-sm font-semibold text-[#F4F2ED]/85 transition-colors hover:bg-[#252C37] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
           >
             Song menu
           </button>
@@ -402,10 +512,10 @@ export function ResultsScreen({
             type="button"
             data-testid="summary-replay"
             onClick={onReplay}
-            className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#F4F2ED] px-4 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform duration-150 hover:bg-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+            className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-[#F4F2ED] px-4 text-sm font-semibold text-[#0B0D10] transition-transform duration-150 hover:bg-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            Replay
+            Play again
           </button>
         </div>
       </div>
