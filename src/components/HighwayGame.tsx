@@ -2096,7 +2096,7 @@ export function HighwayGame() {
                 e.currentTarget.blur();
                 resumeGame();
               }}
-              className="pointer-events-auto flex min-h-[44px] items-center gap-2.5 rounded-full bg-[#0B0D10]/45 py-1 pl-1.5 pr-4 text-[#F4F2ED] ring-1 ring-[#F4F2ED]/30 backdrop-blur-[2px] transition-[transform,background-color] duration-150 hover:bg-[#0B0D10]/70 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              className="pointer-events-auto flex min-h-[44px] items-center gap-2.5 rounded-full bg-[#0B0D10]/65 py-1 pl-1.5 pr-4 text-[#F4F2ED] ring-1 ring-[#F4F2ED]/30 transition-[transform,background-color] duration-150 hover:bg-[#0B0D10]/85 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F4F2ED]/90 text-[#0B0D10]">
                 <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />

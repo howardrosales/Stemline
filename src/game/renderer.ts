@@ -9,6 +9,7 @@ import { HighwayPainter } from './rendering/painter';
 import {
   RenderFrameSnapshot,
   WorkerInMessage,
+  WorkerOutMessage,
   statusStringToCode,
 } from './rendering/protocol';
 import {
@@ -32,6 +33,20 @@ function canUseOffscreenWorker(): boolean {
     // ignore URL parsing errors in non-standard contexts
   }
   return true;
+}
+
+/** Largest backing store drawn, in pixels: about 1440p and a half. */
+const MAX_CANVAS_PIXELS = 5_000_000;
+
+/**
+ * Backing-store scale. Phones keep their usual 2x; only very large, dense screens
+ * (4K and the like) are eased down, where the extra pixels cannot be seen but
+ * still have to be filled every frame.
+ */
+function renderScale(w: number, h: number): number {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const budget = Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, w * h));
+  return Math.min(dpr, Math.max(1, budget));
 }
 
 /**
@@ -66,6 +81,8 @@ export class HighwayRenderer {
   };
   private lastFrameSignature = '';
   private road: RoadSignals = IDLE_ROAD;
+  /** The road object the painter already holds, so it is not copied every frame. */
+  private sentRoad: RoadSignals | null = null;
   private roadKey = '';
   private roadSongSource: ((song: EngineState['song']) => RoadSong) | null = null;
   private motion = true;
@@ -77,19 +94,19 @@ export class HighwayRenderer {
   private onRectInvalidate = () => {
     this.rectDirty = true;
   };
+  private onWindowResize = () => {
+    this.rectDirty = true;
+    // Zoom or a move to another screen changes the scale without resizing the host.
+    if (renderScale(this.geom.w, this.geom.h) !== this.geom.dpr) this.resize(this.geom.w, this.geom.h);
+  };
 
   constructor(host: HTMLElement) {
-    this.canvas = document.createElement('canvas');
-    this.canvas.setAttribute('data-testid', 'highway-canvas');
-    this.canvas.style.display = 'block';
-    this.canvas.style.width = '100%';
-    this.canvas.style.height = '100%';
-    this.canvas.style.touchAction = 'none';
+    this.canvas = this.createCanvas();
     host.appendChild(this.canvas);
 
     const w = host.clientWidth || window.innerWidth || 1;
     const h = host.clientHeight || window.innerHeight || 1;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = renderScale(w, h);
     this.geom = computeGeometry(w, h, dpr);
 
     if (canUseOffscreenWorker()) {
@@ -113,6 +130,7 @@ export class HighwayRenderer {
         worker.postMessage(initMsg, [offscreen]);
         this.worker = worker;
         this.mode = 'worker';
+        this.watchWorkerStart(worker);
       } catch {
         worker?.terminate();
         this.worker = null;
@@ -122,18 +140,10 @@ export class HighwayRenderer {
       this.mode = 'main';
     }
 
-    if (this.mode === 'main') {
-      const ctx = this.canvas.getContext('2d', {
-        alpha: false,
-      }) as CanvasRenderingContext2D | null;
-      if (!ctx) {
-        throw new Error('2D canvas context unavailable');
-      }
-      this.painter = new HighwayPainter(ctx, w, h, dpr);
-    }
+    if (this.mode === 'main') this.startMainPainter();
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('resize', this.onRectInvalidate, { passive: true });
+      window.addEventListener('resize', this.onWindowResize, { passive: true });
       window.addEventListener('scroll', this.onRectInvalidate, { passive: true });
     }
 
@@ -150,6 +160,61 @@ export class HighwayRenderer {
     }
   }
 
+  private createCanvas(): HTMLCanvasElement {
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('data-testid', 'highway-canvas');
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.touchAction = 'none';
+    return canvas;
+  }
+
+  private startMainPainter(): void {
+    const ctx = this.canvas.getContext('2d', { alpha: false }) as CanvasRenderingContext2D | null;
+    if (!ctx) {
+      throw new Error('2D canvas context unavailable');
+    }
+    const { w, h, dpr } = this.geom;
+    this.painter = new HighwayPainter(ctx, w, h, dpr);
+    this.canvas.addEventListener('contextrestored', () => {
+      this.painter?.invalidate();
+      this.needsWakeDraw = true;
+      this.lastFrameSignature = '';
+    });
+  }
+
+  /**
+   * A worker that cannot load (missing file, blocked by policy) only says so
+   * later, after the canvas has been handed over, which left the highway black.
+   * Swap in a fresh canvas and draw on this thread instead.
+   */
+  private watchWorkerStart(worker: Worker): void {
+    let ready = false;
+    const fallBack = () => {
+      if (ready || this.worker !== worker) return;
+      worker.terminate();
+      this.worker = null;
+      this.mode = 'main';
+      const fresh = this.createCanvas();
+      this.canvas.replaceWith(fresh);
+      this.canvas = fresh;
+      this.rectDirty = true;
+      this.startMainPainter();
+      // Everything the worker was told has to be said again.
+      this.songIndex = null;
+      this.lastSong = null;
+      this.sentRoad = null;
+      this.needsWakeDraw = true;
+      this.lastFrameSignature = '';
+    };
+    worker.onerror = fallBack;
+    worker.onmessage = (ev: MessageEvent<WorkerOutMessage>) => {
+      if (ev.data.type === 'ready') ready = true;
+      else fallBack();
+    };
+  }
+
   getElement(): HTMLCanvasElement {
     return this.canvas;
   }
@@ -159,7 +224,7 @@ export class HighwayRenderer {
   }
 
   private resize(w: number, h: number): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = renderScale(w, h);
     if (
       Math.abs(w - this.geom.w) < 0.5 &&
       Math.abs(h - this.geom.h) < 0.5 &&
@@ -319,9 +384,11 @@ export class HighwayRenderer {
       ducked: runtime.ducked,
       pressedMask,
       clockRate,
-      road: this.road,
       motion: this.motion,
     };
+    // Every snapshot built here is delivered, apart from a repeat of a frame
+    // already sent, and a changed road never counts as a repeat.
+    if (this.road !== this.sentRoad) snapshot.road = this.road;
 
     if (state.phase !== 'title' && this.songIndex) {
       // The mirror is what the painter has actually been sent. Always diff against
@@ -359,6 +426,11 @@ export class HighwayRenderer {
     return snapshot;
   }
 
+  private post(snapshot: RenderFrameSnapshot): void {
+    this.sentRoad = this.road;
+    this.worker?.postMessage({ type: 'frame', snapshot } satisfies WorkerInMessage);
+  }
+
   /**
    * Immediately forwards the latest state snapshot (note removals + pressed lanes)
    * on input events so hit bursts and note disappearance land on the exact same frame.
@@ -369,10 +441,10 @@ export class HighwayRenderer {
     this.needsWakeDraw = false;
     this.lastFrameSignature = '';
     if (this.worker) {
-      const msg: WorkerInMessage = { type: 'frame', snapshot };
-      this.worker.postMessage(msg);
+      this.post(snapshot);
       return;
     }
+    this.sentRoad = this.road;
     this.painter?.applySnapshot(snapshot);
   }
 
@@ -391,8 +463,7 @@ export class HighwayRenderer {
       }
       this.lastFrameSignature = sig;
       this.needsWakeDraw = false;
-      const msg: WorkerInMessage = { type: 'frame', snapshot };
-      this.worker.postMessage(msg);
+      this.post(snapshot);
       return;
     }
 
@@ -413,6 +484,7 @@ export class HighwayRenderer {
       this.lastFrameSignature = '';
     }
     this.needsWakeDraw = false;
+    this.sentRoad = this.road;
     this.painter.applySnapshot(snapshot);
     this.painter.render(dt);
   }
@@ -431,7 +503,7 @@ export class HighwayRenderer {
 
   dispose(): void {
     if (typeof window !== 'undefined') {
-      window.removeEventListener('resize', this.onRectInvalidate);
+      window.removeEventListener('resize', this.onWindowResize);
       window.removeEventListener('scroll', this.onRectInvalidate);
     }
     if (this.resizeObserver) {

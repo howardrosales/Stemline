@@ -93,6 +93,16 @@ interface TimingCue {
 const MAX_PARTICLES = 96;
 const MAX_RIPPLES = 16;
 const MAX_VISIBLE_NOTES = 256;
+/** The deck is see-through above this share of its length and solid below it. */
+const DECK_SOLID_AT = 0.22;
+/** Rows of blits used to hug the road's slanted edges. */
+const BLIT_BANDS = 8;
+/** A paused venue only drifts, and the menu preview needs no more than 60Hz. */
+const PAUSED_FRAME_SEC = 1 / 40;
+const TITLE_FRAME_SEC = 1 / 75;
+/** Frames slower than this while playing count against the effects budget. */
+const SLOW_FRAME_SEC = 0.0215;
+const SLOW_FRAMES_ALLOWED = 90;
 const TIMING_WINDOW_REF_SEC = 0.101;
 
 const DEFAULT_EMPTY_STATUS = new Uint8Array(0);
@@ -199,6 +209,11 @@ export class HighwayPainter {
     life: 0,
     maxLife: 0.42,
   };
+
+  /** Something visible changed since the last frame that was painted. */
+  private dirty = true;
+  private heldDt = 0;
+  private slowFrames = 0;
 
   private visiblePool: VisibleNoteSlot[] = [];
   private visibleCount = 0;
@@ -337,6 +352,21 @@ export class HighwayPainter {
     this.deckKey = '';
     this.veils.clear();
     this.glowDirty = true;
+    this.dirty = true;
+  }
+
+  /**
+   * Rebuilds everything painted ahead of time. Phones throw canvas memory away
+   * in the background; without this the venue or road can come back blank.
+   */
+  invalidate(): void {
+    this.atmosphere.invalidate();
+    this.road.invalidate();
+    this.sceneLights.invalidate();
+    this.holdFx.invalidate();
+    this.prevDeckCanvas = null;
+    this.deckFade = 0;
+    this.applyCanvasSize();
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -363,6 +393,7 @@ export class HighwayPainter {
   setSongIndex(index: SongRenderIndex): void {
     this.songIndex = index;
     this.hasVisualClock = false;
+    this.dirty = true;
     this.stemStatuses = {
       drums: new Uint8Array(index.stems.drums.count),
       bass: new Uint8Array(index.stems.bass.count),
@@ -435,6 +466,24 @@ export class HighwayPainter {
     const prevPhase = this.lastSnapshot.phase;
     const prevRate = this.lastSnapshot.clockRate ?? 0;
     const jumped = Math.abs(snapshot.songTime - this.lastSnapshot.songTime) > 0.12;
+    const last = this.lastSnapshot;
+    // The road is only sent when it changes; keep the one already in hand.
+    if (snapshot.road === undefined) snapshot.road = last.road;
+    if (
+      snapshot.phase !== last.phase ||
+      snapshot.activeStem !== last.activeStem ||
+      snapshot.laneCount !== last.laneCount ||
+      snapshot.scrollSpeed !== last.scrollSpeed ||
+      snapshot.songTime !== last.songTime ||
+      snapshot.pressedMask !== last.pressedMask ||
+      snapshot.ducked !== last.ducked ||
+      snapshot.motion !== last.motion ||
+      snapshot.road !== last.road ||
+      snapshot.fullStatus ||
+      snapshot.statusDeltas
+    ) {
+      this.dirty = true;
+    }
     this.lastSnapshot = snapshot;
     this.timeSinceSnap = 0;
 
@@ -467,15 +516,18 @@ export class HighwayPainter {
   }
 
   setRoadSong(song: RoadSong | null): void {
+    this.dirty = true;
     this.road.setSong(song);
     this.sceneSong = song;
   }
 
   roadImpact(impact: RoadImpact): void {
+    this.dirty = true;
     if (this.lastSnapshot.motion !== false) this.road.impact(impact);
   }
 
   spawnHitBurst(lane: number, laneCount: number, isChord: boolean): void {
+    this.dirty = true;
     if (this.lastSnapshot.motion !== false) this.road.hit(lane, laneCount, isChord);
     const g = this.geom;
     const layout = this.layouts[laneCount as LaneCount] ?? this.layouts[4];
@@ -522,6 +574,7 @@ export class HighwayPainter {
     const absDelta = Math.abs(deltaSec);
     if (!isMiss && absDelta > TIMING_WINDOW_REF_SEC + 0.001) return;
     const cue = this.timingCue;
+    this.dirty = true;
     cue.active = true;
     cue.grade = isMiss ? 'miss' : judge(deltaSec);
     const rawNorm = isMiss ? 0 : deltaSec / TIMING_WINDOW_REF_SEC;
@@ -531,6 +584,7 @@ export class HighwayPainter {
   }
 
   flare(): void {
+    this.dirty = true;
     this.atmosphere.flare();
   }
 
@@ -605,14 +659,25 @@ export class HighwayPainter {
     this.paintDeck(ctx, laneCount, this.layouts[laneCount], STEM_THEMES[stem]);
   }
 
-  /** Blits only the rows the road occupies; the sky above it is empty. */
+  /**
+   * Blits only the pixels the road occupies, cut on whole device pixels so the
+   * cached layer lands one to one (no resampling, no seams between rows).
+   */
   private drawDeck(ctx: AnyCanvasCtx, dt: number): void {
     const g = this.geom;
-    const top = Math.max(0, Math.floor(g.topY));
     const blit = (layer: AnyCanvas) => {
-      const sy = Math.floor(top * g.dpr);
-      const sh = layer.height - sy;
-      if (sh > 0) ctx.drawImage(layer, 0, sy, layer.width, sh, 0, sy / g.dpr, g.w, sh / g.dpr);
+      const top = Math.max(0, Math.floor(g.topY * g.dpr));
+      const rows = layer.height - top;
+      for (let i = 0; i < BLIT_BANDS; i++) {
+        const y0 = top + Math.floor((rows * i) / BLIT_BANDS);
+        const y1 = top + Math.floor((rows * (i + 1)) / BLIT_BANDS);
+        if (y1 <= y0) continue;
+        // The road is widest at the bottom of each band.
+        const half = halfSpanAtY(g, y1 / g.dpr) + 3;
+        const x0 = Math.max(0, Math.floor((g.centerX - half) * g.dpr));
+        const x1 = Math.min(layer.width, Math.ceil((g.centerX + half) * g.dpr));
+        this.copy(ctx, layer, x0, y0, x1 - x0, y1 - y0);
+      }
     };
     if (this.deckFade > 0 && this.prevDeckCanvas && this.deckCanvas) {
       this.deckFade = Math.max(0, this.deckFade - dt);
@@ -622,6 +687,37 @@ export class HighwayPainter {
       ctx.globalAlpha = 1;
     } else if (this.deckCanvas) {
       blit(this.deckCanvas);
+    }
+  }
+
+  /** Copies a device-pixel rectangle of a cached layer to the same place. */
+  private copy(ctx: AnyCanvasCtx, layer: AnyCanvas, x: number, y: number, w: number, h: number): void {
+    if (w <= 0 || h <= 0) return;
+    const r = this.geom.dpr;
+    ctx.drawImage(layer, x, y, w, h, x / r, y / r, w / r, h / r);
+  }
+
+  /**
+   * The cached venue, minus what the solid part of the road is about to cover:
+   * on a phone that is close to half the screen not painted twice.
+   */
+  private drawVenue(ctx: AnyCanvasCtx, layer: AnyCanvas): void {
+    const g = this.geom;
+    const pw = layer.width;
+    const ph = layer.height;
+    const solidY = g.topY + (g.bottomY - g.topY) * DECK_SOLID_AT + 1;
+    const split = Math.max(0, Math.min(ph, Math.ceil(solidY * g.dpr)));
+    this.copy(ctx, layer, 0, 0, pw, split);
+    for (let i = 0; i < BLIT_BANDS; i++) {
+      const y0 = split + Math.floor(((ph - split) * i) / BLIT_BANDS);
+      const y1 = split + Math.floor(((ph - split) * (i + 1)) / BLIT_BANDS);
+      if (y1 <= y0) continue;
+      // Narrowest at the top of the band; stay a little inside the road's edge.
+      const half = halfSpanAtY(g, y0 / g.dpr) - 2;
+      const left = Math.min(pw, Math.ceil((g.centerX - half) * g.dpr));
+      const right = Math.max(left, Math.floor((g.centerX + half) * g.dpr));
+      this.copy(ctx, layer, 0, y0, left, y1 - y0);
+      this.copy(ctx, layer, right, y0, pw - right, y1 - y0);
     }
   }
 
@@ -755,7 +851,43 @@ export class HighwayPainter {
     }
   }
 
-  render(dt: number, snapshotOverride?: RenderFrameSnapshot): void {
+  /** Thins ambient effects for good if the device keeps missing frames. */
+  private watchFrameRate(dt: number): void {
+    if (this.atmosphere.lowDetail || dt > 0.1) return;
+    this.slowFrames = Math.max(0, this.slowFrames + (dt > SLOW_FRAME_SEC ? 1 : -0.5));
+    if (this.slowFrames > SLOW_FRAMES_ALLOWED) {
+      this.atmosphere.lowDetail = true;
+      this.sceneLights.lowDetail = true;
+    }
+  }
+
+  /** How long a frame may be put off when nothing has changed on the chart. */
+  private frameInterval(): number {
+    const phase = this.lastSnapshot.phase;
+    if (phase === 'title') return TITLE_FRAME_SEC;
+    if (phase !== 'paused') return 0;
+    const lively =
+      this.activeParticleCount > 0 ||
+      this.activeRippleCount > 0 ||
+      this.timingCue.active ||
+      this.transition.busy ||
+      this.deckFade > 0 ||
+      this.atmosphere.busy ||
+      this.road.busy;
+    return lively ? 0 : PAUSED_FRAME_SEC;
+  }
+
+  render(frameDt: number, snapshotOverride?: RenderFrameSnapshot): void {
+    this.heldDt += frameDt;
+    if (!this.dirty && !snapshotOverride && this.heldDt < this.frameInterval()) return;
+    // Time held back by a skipped frame is paid out here, so nothing slows down.
+    const dt = this.heldDt;
+    this.heldDt = 0;
+    this.dirty = false;
+    if (this.lastSnapshot.phase === 'playing' && (this.lastSnapshot.clockRate ?? 0) > 0) {
+      this.watchFrameRate(frameDt);
+    }
+
     const snap = snapshotOverride ?? this.lastSnapshot;
     if (snapshotOverride) {
       this.lastSnapshot = snapshotOverride;
@@ -876,8 +1008,9 @@ export class HighwayPainter {
       ctx.translate(shakeX, shakeY);
     }
     if (this.venueCanvas) {
-      const m = shaking ? 14 : 0;
-      ctx.drawImage(this.venueCanvas, -m, -m, g.w + m * 2, g.h + m * 2);
+      // A rumble over-sizes it; otherwise it is copied pixel for pixel.
+      if (shaking) ctx.drawImage(this.venueCanvas, -14, -14, g.w + 28, g.h + 28);
+      else this.drawVenue(ctx, this.venueCanvas);
     }
     this.atmosphere.draw(ctx, g, venueStem, {
       energy: Math.min(1, this.road.energy),

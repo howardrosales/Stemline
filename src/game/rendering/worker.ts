@@ -1,11 +1,12 @@
 import { HighwayPainter } from './painter';
-import { WorkerInMessage } from './protocol';
+import { WorkerInMessage, WorkerOutMessage } from './protocol';
 import { buildSongRenderIndex } from './sceneBuilder';
 
 interface WorkerScopeLike {
   onmessage: ((ev: MessageEvent<WorkerInMessage>) => void) | null;
   requestAnimationFrame?: (cb: (ts: number) => void) => number;
   cancelAnimationFrame?: (id: number) => void;
+  postMessage: (msg: WorkerOutMessage) => void;
 }
 
 const scope = globalThis as unknown as WorkerScopeLike;
@@ -72,7 +73,15 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
       const ctx = msg.canvas.getContext('2d', {
         alpha: false,
       }) as OffscreenCanvasRenderingContext2D | null;
-      if (!ctx) return;
+      if (!ctx) {
+        scope.postMessage({ type: 'failed' });
+        return;
+      }
+      msg.canvas.addEventListener('contextrestored', () => {
+        painter?.invalidate();
+        paintImmediate();
+        ensureLoop();
+      });
       painter = new HighwayPainter(
         ctx,
         msg.width,
@@ -81,13 +90,15 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
         (w, h) => new OffscreenCanvas(Math.max(1, w), Math.max(1, h))
       );
       ensureLoop();
+      scope.postMessage({ type: 'ready' });
       break;
     }
     case 'resize': {
       if (!painter) return;
       painter.resize(msg.width, msg.height, msg.dpr);
-      if (painter.isIdle()) paintImmediate();
-      else ensureLoop();
+      // Resizing blanks the canvas: repaint now rather than showing a black frame.
+      painter.render(0);
+      if (!painter.isIdle()) ensureLoop();
       break;
     }
     case 'setSong': {

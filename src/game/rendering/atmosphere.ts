@@ -383,6 +383,45 @@ export function paintVenue(
     }
     paintAuroraScene(ctx, g);
   }
+
+  paintGround(ctx, g, th.glow);
+}
+
+/**
+ * Something for the roadside to stand on: the land settles into shade below the
+ * horizon, and a faint verge catches the venue's light beside the road. Both
+ * start from nothing, so neither draws a line across the view.
+ */
+function paintGround(ctx: Ctx, g: HighwayGeometry, light: Rgb): void {
+  const { w, h, centerX } = g;
+  const horizon = g.topY + g.depthSpan * 0.06;
+
+  const shade = ctx.createLinearGradient(0, horizon, 0, h);
+  shade.addColorStop(0, 'rgba(0,0,0,0)');
+  shade.addColorStop(0.45, 'rgba(0,0,0,0.16)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.26)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, horizon, w, h - horizon);
+
+  const verge = ctx.createLinearGradient(0, horizon, 0, g.judgeY);
+  verge.addColorStop(0, rgba(light, 0));
+  verge.addColorStop(0.3, rgba(light, 0.01));
+  verge.addColorStop(1, rgba(light, 0.008));
+  ctx.fillStyle = verge;
+  const top = g.topHalfW + ((horizon - g.topY) / g.depthSpan) * g.halfWDiff;
+  const bottom = g.topHalfW + ((h - g.topY) / g.depthSpan) * g.halfWDiff;
+  // Many faint nested bands read as a soft falloff without any blur or edge.
+  for (let reach = 1.12; reach < 2.05; reach += 0.085) {
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(centerX + side * top, horizon);
+      ctx.lineTo(centerX + side * top * reach, horizon);
+      ctx.lineTo(centerX + side * bottom * reach, h);
+      ctx.lineTo(centerX + side * bottom, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
 }
 
 /** Something in the sky that is not there every time. */
@@ -418,9 +457,14 @@ function paintSkyFeature(
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(5,6,12,0.45)';
+    // A curved, soft-edged night side: a straight split reads as a broken draw.
+    const night = ctx.createRadialGradient(x - r * 0.55, y - r * 0.35, r * 0.55, x - r * 0.55, y - r * 0.35, r * 1.75);
+    night.addColorStop(0, 'rgba(5,6,12,0)');
+    night.addColorStop(0.45, 'rgba(5,6,12,0.18)');
+    night.addColorStop(1, 'rgba(5,6,12,0.7)');
+    ctx.fillStyle = night;
     ctx.beginPath();
-    ctx.arc(x, y, r, -0.5 * Math.PI, 0.5 * Math.PI);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = rgba(lights[1], 0.55);
     ctx.lineWidth = 2 * unit;
@@ -463,6 +507,15 @@ interface Mote {
 
 const MOTES = 60;
 
+/** Fog banks: each venue's weather has its own weight and speed. */
+const WEATHER: Record<StemId, { banks: number; height: number; speed: number; drop: number; alpha: number }> = {
+  drums: { banks: 3, height: 0.13, speed: 0.05, drop: 0.02, alpha: 0.3 },
+  bass: { banks: 5, height: 0.24, speed: 0.022, drop: 0.09, alpha: 0.34 },
+  guitar: { banks: 4, height: 0.07, speed: 0.075, drop: 0.04, alpha: 0.32 },
+  piano: { banks: 4, height: 0.1, speed: 0.016, drop: 0.12, alpha: 0.24 },
+  other: { banks: 3, height: 0.17, speed: 0.03, drop: 0.06, alpha: 0.26 },
+};
+
 export interface VenueFrame {
   /** 0..1: how alive the room is (streak + locked stems). */
   energy: number;
@@ -479,6 +532,8 @@ export class Atmosphere {
   private curtain: Surface | null = null;
   /** The skyline part of Aurora Field, redrawn over the curtains so they stay behind it. */
   private skyline: { key: string; surface: Surface } | null = null;
+  /** Set when the device cannot hold frame rate: thins the weather. */
+  lowDetail = false;
 
   constructor(private createSurface: (w: number, h: number) => Surface) {
     const rand = seeded(4242);
@@ -491,6 +546,14 @@ export class Atmosphere {
         phase: rand() * Math.PI * 2,
       });
     }
+  }
+
+  /** Drops the cached sprites (the GPU can discard them). */
+  invalidate(): void {
+    this.fogSprites.clear();
+    this.dotSprites.clear();
+    this.curtain = null;
+    this.skyline = null;
   }
 
   /** A burst of light across the venue (stem locked / full band). */
@@ -586,7 +649,7 @@ export class Atmosphere {
     const horizon = g.topY + g.depthSpan * 0.06;
     const unit = Math.max(0.55, Math.min(1.4, Math.min(w, h) / 720));
     const { energy, pulse } = frame;
-    const count = Math.round(MOTES * (0.45 + 0.55 * energy));
+    const count = Math.round(MOTES * (0.45 + 0.55 * energy) * (this.lowDetail ? 0.5 : 1));
     const dot = this.softSprite(this.dotSprites, stem, th.spark, 32);
     const prevAlpha = ctx.globalAlpha;
 
@@ -680,15 +743,9 @@ export class Atmosphere {
       }
     }
 
-    // Fog banks: each venue's weather has its own weight and speed.
-    const weather = {
-      drums: { banks: 3, height: 0.13, speed: 0.05, drop: 0.02, alpha: 0.3 },
-      bass: { banks: 5, height: 0.24, speed: 0.022, drop: 0.09, alpha: 0.34 },
-      guitar: { banks: 4, height: 0.07, speed: 0.075, drop: 0.04, alpha: 0.32 },
-      piano: { banks: 4, height: 0.1, speed: 0.016, drop: 0.12, alpha: 0.24 },
-      other: { banks: 3, height: 0.17, speed: 0.03, drop: 0.06, alpha: 0.26 },
-    }[stem];
-    for (let i = 0; i < weather.banks; i++) {
+    const weather = WEATHER[stem];
+    const banks = this.lowDetail ? Math.ceil(weather.banks / 2) : weather.banks;
+    for (let i = 0; i < banks; i++) {
       const m = this.motes[MOTES - 1 - i];
       const run = (m.x + t * weather.speed * m.speed) % 1;
       const fw = w * (0.55 + 0.35 * m.size);

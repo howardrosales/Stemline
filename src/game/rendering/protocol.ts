@@ -41,7 +41,7 @@ export interface RenderFrameSnapshot {
   songTime: number;
   ducked: boolean;
   pressedMask: number; // bit i = lane i pressed
-  /** How far the current run has built the road. */
+  /** How far the current run has built the road. Sent only when it changes. */
   road?: RoadSignals;
   /** false = hold the venue still. */
   motion?: boolean;
@@ -70,3 +70,6 @@ export type WorkerInMessage =
   | { type: 'roadSong'; song: RoadSong | null }
   | { type: 'impact'; impact: RoadImpact }
   | { type: 'dispose' };
+
+/** The worker reports back once, so a silent failure can fall back to this thread. */
+export type WorkerOutMessage = { type: 'ready' } | { type: 'failed' };

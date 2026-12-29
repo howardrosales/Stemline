@@ -3,12 +3,13 @@
  *
  *   level 1  Kerbs        rumble strips in the venue's material
  *   level 2  Guard rails  barriers rise along both edges; locked stems add stripes
- *   level 3  Roadside     the venue's landmarks line the way
- *   level 4  Overdrive    lamps blaze, arms reach over, the sky turns, speed streaks
+ *   level 3  Roadside     the venue's landmarks mark every bar
+ *   level 4  Overdrive    lamps blaze, the sky turns, speed streaks
  *
  * From level 1 the road also grows things of its own out of how it is being
  * played (roadGrowth.ts, roadWild.ts), and the landmarks stand taller or
- * shorter with it.
+ * shorter with it. Landmarks stand one to a bar so the growth between them
+ * stays readable; a stalk whose spot a landmark takes steps aside.
  *
  * Rules that keep it out of the way:
  *   - everything stands OUTSIDE the lanes and is painted under beat lines and notes
@@ -50,10 +51,12 @@ const WALL_LEAN = 0.022;
 const WALL_H = 0.115;
 const POST_AT = 0.25;
 const POST_H = 0.72;
-/** Most a landmark reaches above its foot, Overdrive arm and lamp included. */
+/** Most a landmark reaches above its foot, lamp included. */
 const LANDMARK_TOP = 1;
-/** Closest any part of a landmark (arm, light pool) comes to the centre line. */
+/** Closest any part of a landmark (light pool) comes to the centre line. */
 const LANDMARK_INNER = 0.8;
+/** One landmark per bar. */
+const LANDMARK_EVERY = 4;
 
 interface Materials {
   kerb: readonly [string, string];
@@ -138,10 +141,24 @@ export class Roadside {
   private fades = new Map<string, CanvasGradient>();
   private skies = new Map<StemId, CanvasGradient>();
   private dots = new Map<string, Surface>();
+  private softs = new Map<string, Surface>();
+  private grounds = new Map<string, Surface>();
+  private dawns = new Map<StemId, string>();
   private landmarks = new Map<string, Landmark>();
   private wild = new RoadWild();
 
   constructor(private createSurface: (w: number, h: number) => Surface) {}
+
+  /** Drops everything painted ahead of time (the GPU can discard it). */
+  invalidate(): void {
+    this.geom = null;
+    this.fades.clear();
+    this.skies.clear();
+    this.dots.clear();
+    this.softs.clear();
+    this.grounds.clear();
+    this.landmarks.clear();
+  }
 
   setSong(song: RoadSong | null): void {
     this.song = song;
@@ -346,7 +363,41 @@ export class Roadside {
 
   /** A soft light with no hot centre, for glows large enough to sit behind things. */
   private soft(color: string): Surface {
-    return this.dot(color, `${parseInt(color.slice(1, 3), 16)},${parseInt(color.slice(3, 5), 16)},${parseInt(color.slice(5, 7), 16)}`);
+    let s = this.softs.get(color);
+    if (!s) {
+      s = this.dot(color, `${parseInt(color.slice(1, 3), 16)},${parseInt(color.slice(3, 5), 16)},${parseInt(color.slice(5, 7), 16)}`);
+      this.softs.set(color, s);
+    }
+    return s;
+  }
+
+  /**
+   * Where something growing meets the soil: a dark contact shadow inside a very
+   * faint spill of its own light, so it reads on dark and bright ground alike.
+   */
+  private ground(color: string): Surface {
+    let s = this.grounds.get(color);
+    if (s) return s;
+    s = this.createSurface(96, 96);
+    const c = s.getContext('2d') as Ctx | null;
+    if (c) {
+      const n = parseInt(color.slice(1), 16);
+      const rgb = `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+      const spill = c.createRadialGradient(48, 48, 0, 48, 48, 48);
+      spill.addColorStop(0, `rgba(${rgb},0.3)`);
+      spill.addColorStop(0.55, `rgba(${rgb},0.14)`);
+      spill.addColorStop(1, `rgba(${rgb},0)`);
+      c.fillStyle = spill;
+      c.fillRect(0, 0, 96, 96);
+      const shade = c.createRadialGradient(48, 48, 0, 48, 48, 30);
+      shade.addColorStop(0, 'rgba(0,0,0,0.85)');
+      shade.addColorStop(0.5, 'rgba(0,0,0,0.5)');
+      shade.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = shade;
+      c.fillRect(0, 0, 96, 96);
+    }
+    this.grounds.set(color, s);
+    return s;
   }
 
   private landmark(stem: StemId, variant: 0 | 1): Landmark {
@@ -420,11 +471,19 @@ export class Roadside {
       this.wild.draw(ctx, g, stem, this.signals.trail, this.signals.locked, {
         songTime: frame.songTime,
         lookahead: frame.lookahead,
-        beatSec,
         alpha: lights,
         trim: MATERIALS[stem].trim,
         built: (d) => this.built(1, d),
         dot: (color) => this.dot(color),
+        bark: MATERIALS[stem].wall,
+        ground: (color) => this.ground(color),
+        // A landmark takes the bar line: that beat's stalk gives way as it is
+        // built, so the two never tangle.
+        crowded: (at, d) => {
+          if (this.grow[3] <= 0) return 0;
+          const inBar = ((Math.round((at - first) / beatSec) % LANDMARK_EVERY) + LANDMARK_EVERY) % LANDMARK_EVERY;
+          return inBar === 0 ? this.built(3, d) : 0;
+        },
         farDepth: FAR_DEPTH,
         endDepth: this.landmarkEnd,
       });
@@ -476,7 +535,11 @@ export class Roadside {
 
     // A rising sun on the horizon, the thing you are driving toward.
     const { dawn } = MATERIALS[stem];
-    const color = `#${((1 << 24) | (dawn[0] << 16) | (dawn[1] << 8) | dawn[2]).toString(16).slice(1)}`;
+    let color = this.dawns.get(stem);
+    if (!color) {
+      color = `#${((1 << 24) | (dawn[0] << 16) | (dawn[1] << 8) | dawn[2]).toString(16).slice(1)}`;
+      this.dawns.set(stem, color);
+    }
     const size = g.judgeHalfW * (0.9 + 1.5 * energy + 0.08 * frame.pulse);
     ctx.globalAlpha = lights * (0.18 * energy + 0.14 * hot);
     ctx.drawImage(this.soft(color), g.centerX - size, g.topY - size * 0.34, size * 2, size * 0.8);
@@ -527,8 +590,12 @@ export class Roadside {
     const pool = this.soft(STEM_THEMES[stem].accent);
     const hot = this.grow[MAX_ROAD_LEVEL];
 
-    // Far to near, one per beat.
-    for (let beat = Math.floor(farBeat); beat >= nearBeat; beat--) {
+    // Far to near, one per bar.
+    for (
+      let beat = Math.floor(farBeat / LANDMARK_EVERY) * LANDMARK_EVERY;
+      beat >= nearBeat;
+      beat -= LANDMARK_EVERY
+    ) {
       const d = depthAt(beat);
       if (d < FAR_DEPTH || d > this.landmarkEnd) continue;
       const built = this.built(3, d);
@@ -537,8 +604,8 @@ export class Roadside {
       const y = g.topY + d * g.depthSpan;
       const fullHeight = half * POST_H * built;
       const fullWidth = half * POST_H * (SPRITE_W / SPRITE_H);
-      const fade = smoothstep(FAR_DEPTH, 0.24, d);
-      const bar = ((beat % 4) + 4) % 4 === 0;
+      // Held back a little at the horizon, where many would crowd into a smear.
+      const fade = smoothstep(FAR_DEPTH, 0.3, d);
 
       // The growth cell laid as this post appeared on the horizon, if any.
       const trail = this.signals.trail;
@@ -571,31 +638,11 @@ export class Roadside {
         }
 
         const glow =
-          half * (0.2 + 0.16 * hot + 0.08 * this.heat + (bar ? 0.06 * frame.pulse : 0)) * built * mark.lampScale;
+          half * (0.2 + 0.16 * hot + 0.08 * this.heat + 0.06 * frame.pulse) * built * mark.lampScale;
         ctx.globalAlpha = fade * lights * (0.55 + 0.35 * hot);
         ctx.drawImage(lamp, lampX - glow / 2, lampY - glow / 2, glow, glow);
       }
 
-      // Overdrive: every other post reaches an arm in, up to the edge and no further.
-      if (hot > 0 && beat % 2 === 0) {
-        const reach = this.built(4, d);
-        if (reach <= 0) continue;
-        ctx.strokeStyle = mat.trim;
-        ctx.lineWidth = Math.max(1, half * 0.016);
-        for (const side of SIDES) {
-          const sx = g.centerX + side * half * (1 + POST_AT);
-          const sy = y - fullHeight * 0.66;
-          const ex = g.centerX + side * half * (1 + POST_AT - 0.27 * reach);
-          const ey = y - fullHeight * (0.66 + 0.5 * reach);
-          ctx.globalAlpha = fade * lights * 0.75;
-          ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.quadraticCurveTo(sx, ey, ex, ey);
-          ctx.stroke();
-          const tip = half * (0.13 + 0.06 * frame.pulse);
-          ctx.drawImage(lamp, ex - tip / 2, ey - tip / 2, tip, tip);
-        }
-      }
     }
   }
 

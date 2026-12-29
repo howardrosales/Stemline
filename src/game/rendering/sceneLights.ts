@@ -16,6 +16,7 @@ type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const TAU = Math.PI * 2;
 const DROPS = 44;
 const FADE_SEC = 2.2;
+const SNOW: Rgb = [230, 240, 255];
 
 export interface SceneFrame {
   songTime: number;
@@ -31,6 +32,10 @@ export interface SceneFrame {
 export class SceneLights {
   private sprites = new Map<string, Surface>();
   private seeds = new Float32Array(DROPS * 3);
+  /** Palette colours are constants, so their sprites are found by identity. */
+  private byColor = new WeakMap<Rgb, Surface>();
+  /** Set when the device cannot hold frame rate: thins the weather. */
+  lowDetail = false;
 
   constructor(private createSurface: (w: number, h: number) => Surface) {
     let s = 7331;
@@ -40,10 +45,21 @@ export class SceneLights {
     }
   }
 
+  /** Drops the cached sprites (the GPU can discard them). */
+  invalidate(): void {
+    this.sprites.clear();
+    this.byColor = new WeakMap();
+  }
+
   private dot(color: Rgb): Surface {
+    const known = this.byColor.get(color);
+    if (known) return known;
     const key = color.join(',');
     let sprite = this.sprites.get(key);
-    if (sprite) return sprite;
+    if (sprite) {
+      this.byColor.set(color, sprite);
+      return sprite;
+    }
     sprite = this.createSurface(64, 64);
     const c = sprite.getContext('2d') as Ctx | null;
     if (c) {
@@ -55,6 +71,7 @@ export class SceneLights {
       c.fillRect(0, 0, 64, 64);
     }
     this.sprites.set(key, sprite);
+    this.byColor.set(color, sprite);
     return sprite;
   }
 
@@ -195,7 +212,7 @@ export class SceneLights {
         ctx.lineWidth = 1;
         ctx.globalAlpha = 0.17 * dim;
         ctx.beginPath();
-        for (let i = 0; i < DROPS; i++) {
+        for (let i = 0; i < (this.lowDetail ? DROPS / 2 : DROPS); i++) {
           const fall = (s[i * 3] + t * (0.75 + s[i * 3 + 1] * 0.45)) % 1;
           const x = s[i * 3 + 2] * (w + 80) - fall * 70;
           const y = fall * h;
@@ -209,8 +226,8 @@ export class SceneLights {
       case 'bubbles':
       case 'rising': {
         const up = scene.weather !== 'snow';
-        const sprite = this.dot(scene.weather === 'snow' ? [230, 240, 255] : color);
-        for (let i = 0; i < DROPS - 12; i++) {
+        const sprite = this.dot(scene.weather === 'snow' ? SNOW : color);
+        for (let i = 0; i < (this.lowDetail ? 16 : DROPS - 12); i++) {
           const travel = (s[i * 3] + t * (0.035 + s[i * 3 + 1] * 0.05)) % 1;
           const x = s[i * 3 + 2] * w + Math.sin(t * 0.8 + i * 2.1) * 16;
           const y = (up ? 1 - travel : travel) * h;

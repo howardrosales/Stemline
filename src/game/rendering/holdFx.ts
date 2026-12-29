@@ -54,6 +54,11 @@ export class HoldFx {
 
   constructor(private createSurface: (w: number, h: number) => Surface) {}
 
+  /** Drops the cached sprites (the GPU can discard them). */
+  invalidate(): void {
+    this.sprites.clear();
+  }
+
   draw(ctx: Ctx, g: HighwayGeometry, layout: LaneLayoutCache, hold: LaneHold, frame: HoldFrame): void {
     if (this.geom !== g || this.laneCount !== layout.laneCount) {
       this.geom = g;
