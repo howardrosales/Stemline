@@ -40,7 +40,8 @@ function barIndex(downbeats: readonly number[], time: number): number {
   let hi = downbeats.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (downbeats[mid] <= time + 0.02) lo = mid + 1;
+    // Notes sit on the audio attack, which can lead the bar line slightly.
+    if (downbeats[mid] <= time + 0.07) lo = mid + 1;
     else hi = mid;
   }
   return lo;

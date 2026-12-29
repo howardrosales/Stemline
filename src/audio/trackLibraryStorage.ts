@@ -25,6 +25,8 @@ export interface UserPrefs {
   lastSongId?: string;
   /** Timing calibration in ms. Positive = taps arrive late. */
   inputOffsetMs?: number;
+  /** true = draw and judge against what is heard, not the raw audio clock. */
+  latencySync?: boolean;
   /** false = calm, static venue backgrounds. */
   venueMotion?: boolean;
 }
@@ -48,6 +50,7 @@ export function clampInputOffsetMs(v: unknown): number {
 function optionalPrefs(p: Partial<UserPrefs>): Partial<UserPrefs> {
   const out: Partial<UserPrefs> = {};
   if (p.inputOffsetMs !== undefined) out.inputOffsetMs = clampInputOffsetMs(p.inputOffsetMs);
+  if (typeof p.latencySync === 'boolean') out.latencySync = p.latencySync;
   if (typeof p.venueMotion === 'boolean') out.venueMotion = p.venueMotion;
   return out;
 }

@@ -33,6 +33,8 @@ export interface Profile {
   eventAssist: boolean;
   /** Soft-attack instruments: trust a weak or unclear peak only with a transcribed note. */
   requireEvent?: boolean;
+  /** Place a dominant pitch mid-highway rather than at the low edge. */
+  centredLanes?: boolean;
   /** Smallest distance between notes, in 16ths. */
   minSlotGap: number;
   /** Hold rules: minimum ring, minimum gap to the next note (beats), ring floor (of attack level). */
@@ -56,7 +58,7 @@ export const PROFILES: Record<PitchedStem, Profile> = {
     threshold: 0.1, minAttack: 1.2, attackMix: 0.35, sixteenthPenalty: 0.8, sixteenthFloor: 0.6,
     ringStrength: 2.2, gate: 0.35, consensus: 0.35,
     chords: 'none', voice: 'low', eventAssist: true, minSlotGap: 1,
-    holdMinBeats: 1, holdGapBeats: 1.4, ringFloor: 0.4,
+    holdMinBeats: 1, holdGapBeats: 1.4, ringFloor: 0.4, centredLanes: true,
   },
   // Hammered and decaying: melody on top, real chords as two-lane bars.
   piano: {
@@ -64,7 +66,7 @@ export const PROFILES: Record<PitchedStem, Profile> = {
     threshold: 0.1, minAttack: 1.2, attackMix: 0.4, sixteenthPenalty: 0.6, sixteenthFloor: 0.4,
     ringStrength: 2.2, gate: 0.25, consensus: 0.4,
     chords: 'poly', voice: 'high', eventAssist: true, minSlotGap: 1,
-    holdMinBeats: 0.9, holdGapBeats: 1, ringFloor: 0.2,
+    holdMinBeats: 0.9, holdGapBeats: 1, ringFloor: 0.2, centredLanes: true,
   },
   // Synths / strings / pads: soft attacks, long notes, never busier than 8ths.
   other: {
@@ -72,7 +74,7 @@ export const PROFILES: Record<PitchedStem, Profile> = {
     threshold: 0.15, minAttack: 1.0, attackMix: 0.2, sixteenthPenalty: 1, sixteenthFloor: 0.8,
     ringStrength: 2.4, gate: 0.3, consensus: 0.4,
     chords: 'none', voice: 'high', eventAssist: true, requireEvent: true, minSlotGap: 2,
-    holdMinBeats: 0.6, holdGapBeats: 0.7, ringFloor: 0.35,
+    holdMinBeats: 0.6, holdGapBeats: 0.7, ringFloor: 0.35, centredLanes: true,
   },
 };
 
@@ -232,7 +234,8 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile): void {
         const audible = m.level > 0.25 && !(profile.requireEvent && !m.on);
         m.on = keep ? audible : false;
         if (m.on) {
-          m.chord = chordVotes * 2 >= onCount;
+          // Keys need a clear majority: a tie must not turn single notes into chords.
+          m.chord = profile.chords === 'poly' ? chordVotes * 2 > onCount : chordVotes * 2 >= onCount;
           if (top && top[1] * 2 >= onCount) m.root = top[0];
         }
       }
@@ -278,7 +281,7 @@ function chordShapes(hits: Slot[], laneCount: number): Map<number, number[]> {
 }
 
 /** Single-note lines follow the melodic contour: same pitch = same lane, up = right. */
-function assignLanes(hits: Slot[], laneCount: number): number[][] {
+function assignLanes(hits: Slot[], laneCount: number, centred = false): number[][] {
   const shapes = chordShapes(hits, laneCount);
   const sorted = hits.filter((s) => !s.chord && s.root >= 0).map((s) => s.root).sort((a, b) => a - b);
   const top = laneCount - 1;
@@ -286,6 +289,13 @@ function assignLanes(hits: Slot[], laneCount: number): number[][] {
     if (!sorted.length) return 1;
     let r = 0;
     while (r < sorted.length && sorted[r] < p) r++;
+    // A pitch that fills much of the part sits in the middle of its own share,
+    // so a one-note line is not pinned to the left edge.
+    if (centred) {
+      let end = r;
+      while (end < sorted.length && sorted[end] === p) end++;
+      r = (r + end) / 2;
+    }
     return Math.min(top, Math.floor((r / sorted.length) * laneCount));
   };
 
@@ -353,7 +363,7 @@ export function finishPitched(
   if (profile.chords === 'power') decidePowerChords(hits);
   else if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
   else hits.forEach((h, k) => (h.chord = h.chord && (k === 0 || h.i - hits[k - 1].i > 1)));
-  const lanes = assignLanes(hits, laneCount);
+  const lanes = assignLanes(hits, laneCount, profile.centredLanes);
   const { period } = grid;
 
   return hits.map((s, k) => {

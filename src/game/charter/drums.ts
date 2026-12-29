@@ -55,12 +55,17 @@ interface Hit {
   kinds: Set<Kind>;
 }
 
-function eventKind(cls: number): Kind | null {
+/**
+ * General MIDI class -> drum piece. A ride keeps time, so it charts like a hat.
+ * Hand percussion (tambourine, cowbell, shaker, congas) has no lane, as in
+ * Guitar Hero and Rock Band drum charts.
+ */
+export function eventKind(cls: number): Kind | null {
   if (cls === 35 || cls === 36) return 'kick';
   if (cls >= 37 && cls <= 40) return 'snare';
-  if (cls === 42 || cls === 44 || cls === 46) return 'hat';
+  if (cls === 42 || cls === 44 || cls === 46 || cls === 51 || cls === 53 || cls === 59) return 'hat';
   if ([41, 43, 45, 47, 48, 50].includes(cls)) return 'tom';
-  if (cls >= 49 && cls <= 59) return 'crash';
+  if (cls === 49 || cls === 52 || cls === 55 || cls === 57) return 'crash';
   return null;
 }
 
@@ -114,11 +119,12 @@ export function chartDrums(
     if (rel(0) > 0.4) h.kinds.add('kick');
     if (rel(1) > 0.45) h.kinds.add('snare');
     if (rel(2) > 0.2 && !h.kinds.has('snare')) h.kinds.add('hat');
-    // A crash is a high-band hit that keeps washing for a while.
+    // A crash is a high-band hit that keeps washing for a while. Only guessed
+    // without a transcription: a ringing tambourine or open hat washes too.
     const c = Math.round(h.t * FPS);
     const head = maxIn(env[2], c - 2, c + 6).v;
     const tail = env[2][c + Math.round(0.35 * FPS)] ?? 0;
-    if (h.i % 4 === 0 && head > ref[2] * 0.8 && tail > head * 0.3 && h.kinds.has('hat')) {
+    if (!events.length && h.i % 4 === 0 && head > ref[2] * 0.8 && tail > head * 0.3 && h.kinds.has('hat')) {
       h.kinds.delete('hat');
       h.kinds.add('crash');
     }

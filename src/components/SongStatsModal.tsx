@@ -31,6 +31,7 @@ export function SongStatsModal({
   onPlay,
   onClose,
   onDrill,
+  rechart,
 }: {
   song: HighwaySong;
   record: SongRecord | null;
@@ -40,6 +41,8 @@ export function SongStatsModal({
   onPlay: () => void;
   onClose: () => void;
   onDrill: (spot: { section: Section; stem: HighwayStem }) => void;
+  /** Offered for saved songs charted before the latest engines. */
+  rechart?: { busy: boolean; run: () => void };
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => closeRef.current?.focus(), []);
@@ -309,6 +312,21 @@ export function SongStatsModal({
         </div>
 
         <div className="border-t border-[#F4F2ED]/8 p-3">
+          {rechart && (
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <p className="text-[11px] leading-snug text-[#F4F2ED]/55">
+                Newer charting: tighter timing and fixed drums. Resets this song&apos;s bests.
+              </p>
+              <button
+                type="button"
+                disabled={rechart.busy}
+                onClick={rechart.run}
+                className="min-h-[36px] shrink-0 rounded-xl bg-[#232934] px-3 text-xs font-semibold text-[#F4F2ED] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+              >
+                {rechart.busy ? 'Updating…' : 'Update chart'}
+              </button>
+            </div>
+          )}
           <button
             type="button"
             disabled={playDisabled}

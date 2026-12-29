@@ -386,9 +386,9 @@ export class RunScorer {
     let hi = d.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (d[mid] < noteTime - 0.04) lo = mid + 1;
+      if (d[mid] < noteTime - 0.07) lo = mid + 1;
       else hi = mid;
     }
-    return lo < d.length && d[lo] <= noteTime + 0.04;
+    return lo < d.length && d[lo] <= noteTime + 0.07;
   }
 }

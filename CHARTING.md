@@ -19,6 +19,22 @@ scores are cleared, since the notes change). The saved records do not contain th
 transcription, so delete and re-import a song for the best chart.
 Built-in demo songs keep their hand-written charts.
 
+## Note timing (`charter/timing.ts`)
+The 16th-note grid decides which notes exist. The audio decides when: each strike moves
+onto the attack next to its grid line (at most 45 ms), falling back to the transcribed
+onset, then to the grid. Soft parts ("other") ask the transcription first. Beat lines
+follow the notes on them.
+
+## Drum classes (`game/drumClasses.ts`)
+adt-str writes its own class numbers, not General MIDI (50 = tambourine, 46 = crash).
+They are converted once, when `analysis.json` is read, and marked `drumMap: "gm"`.
+Ride charts like a hat; hand percussion has no lane; crashes are only guessed from
+audio when there is no transcription.
+
+## Updating saved tracks
+`CHARTER_VERSION` re-charts every saved track and clears its bests. Smaller engine
+changes bump `CHART_REVISION` instead: the song card offers "Update chart" per song.
+
 ## Miss and recovery feel (Guitar Hero style)
 - Missed note or dropped sustain: the part you are playing is cut completely.
   No filter, no added sound. Backing and other stems carry on.

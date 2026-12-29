@@ -16,6 +16,8 @@ import {
   StemId,
   StemRuntimeState,
   SWITCH_GRACE_SEC,
+  DEAD_ON_SEC,
+  STALE_LATE_SEC,
 } from './types';
 import { laneView } from './laneLayout';
 
@@ -616,10 +618,12 @@ export function handleLanePress(
   const stemNotes = state.song.stems[activeId];
   const stemRuntime = state.stems[activeId];
 
-  // Find closest pending note whose effective lane matches OR belongs to a chord with a member in this lane.
+  // Notes are taken in order: the oldest pending one in this lane's window, unless
+  // it is already well late and a newer one is dead on (the player skipped it).
   const judgeTime = songTime - (state.inputOffsetSec ?? 0);
-  let bestNote: ChartNote | null = null;
-  let bestDist = Infinity;
+  let oldest: ChartNote | null = null;
+  let closest: ChartNote | null = null;
+  let closestDist = Infinity;
 
   for (const note of stemNotes) {
     if (stemRuntime.noteStatus[note.id] !== 'pending') continue;
@@ -628,12 +632,15 @@ export function handleLanePress(
 
     const delta = judgeTime - note.spotTime;
     if (delta < -HIT_WINDOW_EARLY || delta > HIT_WINDOW_LATE) continue;
+    if (!oldest || note.spotTime < oldest.spotTime) oldest = note;
     const absDelta = Math.abs(delta);
-    if (absDelta < bestDist) {
-      bestDist = absDelta;
-      bestNote = note;
+    if (absDelta < closestDist) {
+      closestDist = absDelta;
+      closest = note;
     }
   }
+  const bestNote =
+    oldest && closestDist <= DEAD_ON_SEC && judgeTime - oldest.spotTime > STALE_LATE_SEC ? closest : oldest;
 
   if (!bestNote) {
     const overstrum = isOverstrum(state, lane, judgeTime);

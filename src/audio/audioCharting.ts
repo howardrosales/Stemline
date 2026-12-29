@@ -10,9 +10,9 @@ import { applyBounds } from '../game/songBounds';
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import type { AudioSourceData } from './zipLoader';
 
-import { CHARTER_VERSION } from './charterVersion';
+import { CHARTER_VERSION, CHART_REVISION } from './charterVersion';
 
-export { CHARTER_VERSION };
+export { CHARTER_VERSION, CHART_REVISION };
 
 const SAMPLE_RATE = 22050;
 /** Samples mixed between chances to yield. */
@@ -174,6 +174,7 @@ export async function applyAudioCharts(
         nativeLaneCount: laneCount,
         ...(result.beats.length ? { beats: result.beats, downbeats: result.downbeats, bpm: result.bpm } : {}),
         charterVersion: CHARTER_VERSION,
+        chartRevision: CHART_REVISION,
       };
       return applyBounds(charted, result.bounds);
     } catch (err) {

@@ -8,6 +8,7 @@ import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '.
 
 export interface SharedChart {
   charterVersion: number;
+  chartRevision?: number;
   nativeLaneCount: LaneCount;
   bpm: number;
   beats: number[];
@@ -22,6 +23,7 @@ export function packChart(song: HighwaySong): SharedChart | undefined {
   if (song.charterVersion !== CHARTER_VERSION) return undefined;
   return {
     charterVersion: song.charterVersion,
+    ...(song.chartRevision ? { chartRevision: song.chartRevision } : {}),
     nativeLaneCount: song.nativeLaneCount ?? 5,
     bpm: song.bpm,
     beats: song.beats,
@@ -76,6 +78,7 @@ export function unpackChart(raw: unknown): SharedChart | undefined {
 
   return {
     charterVersion: chart.charterVersion,
+    ...(Number.isInteger(chart.chartRevision) ? { chartRevision: chart.chartRevision } : {}),
     nativeLaneCount: lanes,
     bpm: chart.bpm,
     beats: chart.beats!,

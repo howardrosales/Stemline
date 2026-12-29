@@ -14,7 +14,9 @@ import { addActivity, removeActivity, updateActivity } from '../background/activ
 import { beforeHeavyStep, createLock, setGameplayActive } from '../background/pacing';
 import { TaskPill } from './TaskTray';
 import { PlayableSongBundle, RealStemSongBundle, StemAudioEngine } from '../audio/stemSynth';
-import { CHARTER_VERSION, applyAudioCharts, measureSongBounds } from '../audio/audioCharting';
+import { heardSongTime } from '../audio/outputLatency';
+import { CHARTER_VERSION, CHART_REVISION, applyAudioCharts, measureSongBounds } from '../audio/audioCharting';
+import { normalizeDrumClasses } from '../game/drumClasses';
 import {
   BestMissesResult,
   deleteBestMisses,
@@ -239,6 +241,17 @@ export function HighwayGame() {
       !(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   );
   const inputOffsetRef = useRef<number>(inputOffsetMs);
+  // Players who already dialled in an offset keep their feel; everyone else gets
+  // the automatic correction. Decided once, then remembered.
+  const [latencySync, setLatencySync] = useState<boolean>(
+    () => initialPrefs.latencySync ?? !initialPrefs.inputOffsetMs
+  );
+  const latencySyncRef = useRef<boolean>(latencySync);
+  /** True while the song position waits for the sound to reach the speaker. */
+  const clockHeldRef = useRef<boolean>(false);
+  useEffect(() => {
+    saveUserPrefs({ latencySync: latencySyncRef.current });
+  }, []);
   const venueMotionRef = useRef<boolean>(venueMotion);
   const scorerRef = useRef<RunScorer | null>(null);
   const bestPaceRef = useRef<number[] | null>(null);
@@ -411,11 +424,25 @@ export function HighwayGame() {
   }, []);
 
   /** Tap time straight from the audio clock, not the last animation frame. */
-  const liveSongTime = useCallback((s: EngineState) => {
-    const now = audioRef.current?.getSongTime();
-    if (s.songTime < 0 || countdownRef.current > 0 || now === undefined) return s.songTime;
-    return now > s.songTime && now - s.songTime < 0.1 ? now : s.songTime;
-  }, []);
+  const outputLagSec = useCallback(
+    () => (latencySyncRef.current ? (audioRef.current?.getOutputLagSec() ?? 0) : 0),
+    []
+  );
+
+  /** `eventMs` is when the finger or key moved, which can be before the handler runs. */
+  const liveSongTime = useCallback(
+    (s: EngineState, eventMs: number) => {
+      const audio = audioRef.current;
+      if (s.songTime < 0 || countdownRef.current > 0 || !audio) return s.songTime;
+      const now = heardSongTime(s.songTime, audio.getSongTime(), outputLagSec());
+      const live = now > s.songTime && now - s.songTime < 0.1 ? now : s.songTime;
+      const waited = (performance.now() - eventMs) / 1000;
+      // Ignore timestamps from another time base.
+      if (!(waited > 0 && waited < 0.1) || clockHeldRef.current) return live;
+      return live - waited * (drillRef.current?.view.rate ?? 1);
+    },
+    [outputLagSec]
+  );
 
   const applyFeedbackEffects = useCallback(
     (events: EngineFeedbackEvent[], flushNow = false) => {
@@ -434,7 +461,9 @@ export function HighwayGame() {
         }
         if (flushNow || hasDelta) {
           const rate =
-            s.phase === 'playing' && countdownRef.current <= 0 ? (drillRef.current?.view.rate ?? 1) : 0;
+            s.phase === 'playing' && countdownRef.current <= 0 && !clockHeldRef.current
+              ? (drillRef.current?.view.rate ?? 1)
+              : 0;
           renderer.flushSnapshot(s, rate);
         }
       }
@@ -1243,6 +1272,13 @@ export function HighwayGame() {
     saveUserPrefs({ inputOffsetMs: ms });
   }, []);
 
+  const handleToggleLatencySync = useCallback(() => {
+    const next = !latencySyncRef.current;
+    latencySyncRef.current = next;
+    setLatencySync(next);
+    saveUserPrefs({ latencySync: next });
+  }, []);
+
   const handleToggleVenueMotion = useCallback(() => {
     const next = !venueMotionRef.current;
     venueMotionRef.current = next;
@@ -1271,7 +1307,7 @@ export function HighwayGame() {
         ? await applyAudioCharts(
             bundle.song,
             bundle.audioBuffers,
-            {},
+            bundle.analysis ? normalizeDrumClasses(bundle.analysis).events : {},
             stateRef.current.laneCount,
             bundle.backingAudio
           )
@@ -1294,6 +1330,54 @@ export function HighwayGame() {
       await updateStoredSong(song);
     }
   }, []);
+
+  const [rechartingId, setRechartingId] = useState<string | null>(null);
+  /** Player asked for this saved song to be charted with the latest engines. */
+  const handleRechart = useCallback(
+    async (songId: string) => {
+      const bundle = importedRef.current.find((b) => b.song.id === songId);
+      if (!bundle?.analysis) return;
+      setRechartingId(songId);
+      try {
+        const analysis = normalizeDrumClasses(bundle.analysis);
+        const song = await applyAudioCharts(
+          {
+            ...bundle.song,
+            bpm: analysis.bpm,
+            downbeats: analysis.downbeats,
+            sections: analysis.sections ?? bundle.song.sections,
+            chartRevision: undefined,
+          },
+          bundle.audioBuffers,
+          analysis.events,
+          bundle.song.nativeLaneCount ?? stateRef.current.laneCount,
+          bundle.backingAudio
+        );
+        // Charting failed: the old chart and its bests stay.
+        if (song.chartRevision !== CHART_REVISION) return;
+        while (stateRef.current.phase === 'playing') {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        // Deleted in the meantime.
+        if (!importedRef.current.some((b) => b.song.id === songId)) return;
+        const updated = { ...bundle, song };
+        const next = importedRef.current.map((b) => (b.song.id === songId ? updated : b));
+        importedRef.current = next;
+        setImportedBundles(next);
+        deleteBestMisses(songId);
+        deleteRecord(songId);
+        setRecords(loadRecords());
+        setBestMissesMap(loadBestMissesMap());
+        await updateStoredSong(song);
+        if (stateRef.current.phase === 'title' && bundleRef.current.song.id === songId) {
+          void selectAndPreviewBundle(updated, false);
+        }
+      } finally {
+        setRechartingId(null);
+      }
+    },
+    [selectAndPreviewBundle]
+  );
 
   // Today's goals, picked once the saved songs are known. Re-checked on each visit
   // to the menu, so a tab left open overnight gets the new day's list.
@@ -1448,6 +1532,7 @@ export function HighwayGame() {
       if (s.phase === 'title') {
         audio.tick();
       } else if (s.phase === 'playing') {
+        clockHeldRef.current = false;
         if (countdownRef.current > 0) {
           // Hold highway & audio frozen at s.songTime while 3 -> 2 -> 1 counts down
           countdownRef.current = Math.max(0, countdownRef.current - dt);
@@ -1481,13 +1566,16 @@ export function HighwayGame() {
             setCountdownDisplay(null);
           }
           const tick = audio.tick();
+          const lag = outputLagSec();
+          const heard = heardSongTime(s.songTime, tick.songTime, lag);
+          clockHeldRef.current = lag > 0 && tick.songTime - lag < s.songTime - 0.001;
           // Usually the end of the file; earlier when only silence is left.
           const finishAt = finishTime(s.song);
           const drill = drillRef.current;
-          if (drill && (tick.wrapped || tick.songTime >= Math.min(drill.section.end + 0.3, finishAt))) {
+          if (drill && (tick.wrapped || heard >= Math.min(drill.section.end + 0.3, finishAt))) {
             // A drill loops instead of ending, and is never scored or recorded.
             finishPassRef.current();
-          } else if (tick.wrapped || tick.songTime >= finishAt) {
+          } else if (tick.wrapped || heard >= finishAt) {
             if (tick.wrapped || finishAt >= s.song.duration) audio.pause();
             else audio.fadeOut(END_FADE_SEC);
             countdownRef.current = 0;
@@ -1564,7 +1652,7 @@ export function HighwayGame() {
               timeDisplayRef.current.textContent = lastClockText;
             }
           } else {
-            const { state: advanced, events } = advancePlayback(s, tick.songTime);
+            const { state: advanced, events } = advancePlayback(s, heard);
             stateRef.current = advanced;
             if (events.length > 0) {
               applyFeedbackEffects(events);
@@ -1597,7 +1685,7 @@ export function HighwayGame() {
 
       const renderState = stateRef.current;
       const clockRate =
-        renderState.phase === 'playing' && countdownRef.current <= 0
+        renderState.phase === 'playing' && countdownRef.current <= 0 && !clockHeldRef.current
           ? (drillRef.current?.view.rate ?? 1)
           : 0;
       renderer.render(renderState, dt, clockRate);
@@ -1823,7 +1911,7 @@ export function HighwayGame() {
           stateRef.current = setLanePressed(s, lane, true);
           return;
         }
-        const { state: next, events } = handleLanePress(s, lane, liveSongTime(s));
+        const { state: next, events } = handleLanePress(s, lane, liveSongTime(s, e.timeStamp));
         stateRef.current = next;
         applyFeedbackEffects(events, true);
       }
@@ -1836,7 +1924,7 @@ export function HighwayGame() {
       // Only release what was actually pressed: the Space that resumes a paused
       // 5-lane run must not drop the sustain waiting in the middle lane.
       if (lane !== undefined && lane < s.laneCount && s.pressedLanes[lane]) {
-        const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s));
+        const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s, e.timeStamp));
         stateRef.current = next;
         applyFeedbackEffects(events, true);
       }
@@ -1886,7 +1974,7 @@ export function HighwayGame() {
         return;
       }
 
-      const { state: next, events } = handleLanePress(s, lane, liveSongTime(s));
+      const { state: next, events } = handleLanePress(s, lane, liveSongTime(s, e.timeStamp));
       stateRef.current = next;
       applyFeedbackEffects(events, true);
     },
@@ -1904,7 +1992,7 @@ export function HighwayGame() {
       }
 
       const s = stateRef.current;
-      const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s));
+      const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s, e.timeStamp));
       stateRef.current = next;
       applyFeedbackEffects(events, true);
     },
@@ -2270,6 +2358,17 @@ export function HighwayGame() {
             void playBundle(statsBundle);
           }}
           onClose={() => setStatsSongId(null)}
+          rechart={
+            'analysis' in statsBundle &&
+            statsBundle.analysis &&
+            statsBundle.song.charterVersion === CHARTER_VERSION &&
+            (statsBundle.song.chartRevision ?? 0) < CHART_REVISION
+              ? {
+                  busy: rechartingId === statsBundle.song.id,
+                  run: () => void handleRechart(statsBundle.song.id),
+                }
+              : undefined
+          }
           onDrill={(spot) => {
             setStatsSongId(null);
             void playBundle(statsBundle, spot);
@@ -2402,6 +2501,30 @@ export function HighwayGame() {
                 />
                 <p className="text-[11px] text-[#F4F2ED]/45">
                   Raise it if you keep reading LATE (common with Bluetooth audio).
+                </p>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={latencySync}
+                  onClick={handleToggleLatencySync}
+                  className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85"
+                >
+                  Audio latency sync
+                  <span
+                    className={`rounded-md px-3 py-1.5 font-semibold tabular-nums ${latencySync ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
+                  >
+                    {latencySync
+                      ? audioRef.current?.getOutputLatencyMs()
+                        ? `Auto · ${audioRef.current.getOutputLatencyMs()} ms`
+                        : 'Auto'
+                      : 'Off'}
+                  </span>
+                </button>
+                <p className="mt-1 text-[11px] text-[#F4F2ED]/45">
+                  Lines notes up with what you hear. Set Timing offset for anything left over.
                 </p>
               </div>
 

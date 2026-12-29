@@ -1,3 +1,4 @@
+import { normalizeDrumClasses } from '../game/drumClasses';
 import { AnalysisJson } from '../game/charting';
 import { SPATIAL_STEM_ORDER, StemId } from '../game/types';
 
@@ -368,7 +369,7 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
       : undefined;
   const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : undefined;
 
-  return {
+  return normalizeDrumClasses({
     version: obj.version ?? 2,
     ...(title ? { title } : {}),
     duration: obj.duration,
@@ -380,8 +381,9 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
     events: obj.events,
     stemsReady: Boolean(obj.stemsReady),
     modelsRun: Array.isArray(obj.modelsRun) ? obj.modelsRun : [],
+    ...(obj.drumMap === 'gm' ? { drumMap: 'gm' as const } : {}),
     ...(obj.chart ? { chart: obj.chart } : {}),
-  };
+  });
 }
 
 /**

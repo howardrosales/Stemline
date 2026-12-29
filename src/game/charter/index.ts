@@ -3,6 +3,7 @@ import { analyse, Features, FPS, quickLoudness, SILENCE_RMS, SR, trackBeats } fr
 import { Grid, SourceEvent, Strike, maxIn, median } from './common';
 import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
+import { alignBeats, placeOnAttacks } from './timing';
 import { enforceTwoThumbs } from '../twoThumbs';
 import { SongBounds, analyseBounds, mixDown } from '../songBounds';
 import type { ChartNote, LaneCount, SongSection, StemId } from '../types';
@@ -146,20 +147,29 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const lead = detected.find((d) => d.stem === 'guitar' && d.slots.some((s) => s.on)) ?? detected[0];
   const phase = barPhase(grid.beats, lead?.slots ?? [], input.downbeats);
 
+  // Charted on the grid, then each strike is moved onto the attack it stands for.
+  const placed = new Map<StemId, { from: Strike[]; to: Strike[] }>();
+  const place = (stem: StemId, strikes: Strike[]) => {
+    const soft = stem !== 'drums' && Boolean(PROFILES[stem as PitchedStem].requireEvent);
+    const to = placeOnAttacks(strikes, input.pcm[stem]!, input.events[stem] ?? [], grid, soft);
+    placed.set(stem, { from: strikes, to });
+    stems[stem] = toNotes(stem, to, input.duration, input.laneCount);
+  };
   for (const d of detected) {
-    const strikes = finishPitched(
+    place(d.stem, finishPitched(
       d.slots, d.f, input.pcm[d.stem]!, input.events[d.stem] ?? [], grid, PROFILES[d.stem], phase, input.laneCount,
-    );
-    stems[d.stem] = toNotes(d.stem, strikes, input.duration, input.laneCount);
+    ));
   }
   const drums = playing.find(([stem]) => stem === 'drums');
   if (drums) {
-    const strikes = chartDrums(input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, input.laneCount);
-    stems.drums = toNotes('drums', strikes, input.duration, input.laneCount);
+    place('drums', chartDrums(input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, input.laneCount));
   }
 
-  const beats = grid.beats.filter((b) => b >= 0 && b <= input.duration);
-  const first = grid.beats.findIndex((b) => b >= 0);
+  // Beat lines follow the clearest clocks first.
+  const clocks = (['drums', 'guitar', 'bass', 'piano', 'other'] as const).flatMap((s) => placed.get(s) ?? []);
+  const aligned = alignBeats(grid.beats, clocks);
+  const beats = aligned.filter((b) => b >= 0 && b <= input.duration);
+  const first = aligned.findIndex((b) => b >= 0);
   const downbeats = beats.filter((_, i) => (i + first - phase) % 4 === 0);
   return { stems, beats, downbeats, bpm: Number((60 / grid.period).toFixed(2)), bounds };
 }

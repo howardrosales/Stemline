@@ -1,3 +1,4 @@
+import { OutputLatencyTracker } from './outputLatency';
 import { holdForForeground } from '../background/pacing';
 import { DemoSongBundle, SynthEvent } from '../game/demoSongs';
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
@@ -173,6 +174,7 @@ export class StemAudioEngine {
   private nextEventIdx = 0;
   private sortedEvents: SynthEvent[] = [];
   private loopCount = 0;
+  private latency = new OutputLatencyTracker();
   /** Song seconds per real second. Below 1 only in practice drills. */
   private rate = 1;
   private focusMode = false;
@@ -552,6 +554,20 @@ export class StemAudioEngine {
       source.start(now);
       source.stop(now + 0.12);
     }
+  }
+
+  /**
+   * How far the song position reads ahead of what is being heard, in song
+   * seconds. 0 while the audio clock is not driving.
+   */
+  getOutputLagSec(): number {
+    if (!this.running || !this.usingCtxClock || !this.ctx) return 0;
+    return this.latency.read(this.ctx, performance.now()) * this.rate;
+  }
+
+  /** The same figure in real milliseconds, for the settings panel. */
+  getOutputLatencyMs(): number {
+    return this.ctx ? Math.round(this.latency.read(this.ctx, performance.now()) * 1000) : 0;
   }
 
   /** Live song position for judging a tap (no side effects, unlike tick()). */

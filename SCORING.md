@@ -37,8 +37,13 @@ Chords pay up to 2x.
 ## Fairness rules
 - Notes that passed before you could react to a switch (under 0.25 s) are never
   misses, never cut the audio. You can still hit them if they are in the window.
-- Taps are judged against the live audio clock.
-- Timing offset (Settings) shifts judging only, never the chart or visuals.
+- Taps are judged against the live audio clock, at the time the finger or key moved.
+- Notes in a lane are taken oldest first. The newer one wins only if it is within 35 ms
+  and the older one is already more than 65 ms late.
+- Audio latency sync (Settings) draws and judges against what is heard: the audio clock
+  minus the output latency the browser reports (capped at 300 ms). It starts on, except
+  for players who had already set a timing offset.
+- Timing offset (Settings) covers what is left over: it shifts judging only, never the chart or visuals.
 - Venues are drawn behind beat lines, receptors and notes. Note colours never change.
 
 ## The road (visual only)

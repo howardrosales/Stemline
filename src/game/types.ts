@@ -57,6 +57,8 @@ export interface HighwaySong {
   nativeLaneCount?: LaneCount;
   /** Set when the chart came from the audio-driven engines. */
   charterVersion?: number;
+  /** CHART_REVISION the notes were made with; missing on older charts. */
+  chartRevision?: number;
   beats: number[];
   downbeats: number[];
   sections: SongSection[];
@@ -159,6 +161,13 @@ export const LANE_KEYS_4: readonly string[] = ['D', 'F', 'J', 'K'] as const;
 
 export const HIT_WINDOW_EARLY = 0.101; // seconds before spotTime (75% of 0.135s)
 export const HIT_WINDOW_LATE = 0.101; // seconds after spotTime (75% of 0.135s)
+/**
+ * When two notes in a lane are both inside the window, the older one is hit,
+ * unless it is already later than STALE_LATE and the newer one is dead on
+ * (within DEAD_ON). Keeps a late run of fast notes from skipping ahead.
+ */
+export const STALE_LATE_SEC = 0.065;
+export const DEAD_ON_SEC = 0.035;
 export const HOLD_TAIL_GRACE = 0.12; // lifting this close to the tail end counts as carried
 /** Time to get a finger back on a sustain after a pause. */
 export const HOLD_REGRAB_SEC = 0.6;
