@@ -9,6 +9,11 @@
  *   5. add sustains only where the stem really keeps ringing.
  *
  * The guitar profile is the tuned "charter v2" behaviour.
+ *
+ * Bass, piano and other set `eventAssist`, which also lets the transcription
+ * act as a second witness: it confirms quiet notes, new pitches under a ringing
+ * one and written sustains, and repeated bars may not gain an unheard note.
+ * Guitar does not use any of those paths.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
 import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
@@ -29,10 +34,12 @@ export interface Profile {
   chords: 'power' | 'poly' | 'none';
   /** Which voice of a cluster drives the lane: the bass note or the melody on top. */
   voice: 'low' | 'high';
-  /** Let a transcribed onset confirm a soft attack (legato / slow envelopes). */
+  /** Let the transcription back up the audio (legato, slow or quiet parts). */
   eventAssist: boolean;
   /** Soft-attack instruments: trust a weak or unclear peak only with a transcribed note. */
   requireEvent?: boolean;
+  /** A note an octave above another one sounding with it does not steer the lane. */
+  foldOctaves?: boolean;
   /** Place a dominant pitch mid-highway rather than at the low edge. */
   centredLanes?: boolean;
   /** Smallest distance between notes, in 16ths. */
@@ -66,7 +73,7 @@ export const PROFILES: Record<PitchedStem, Profile> = {
     threshold: 0.1, minAttack: 1.2, attackMix: 0.4, sixteenthPenalty: 0.6, sixteenthFloor: 0.4,
     ringStrength: 2.2, gate: 0.25, consensus: 0.4,
     chords: 'poly', voice: 'high', eventAssist: true, minSlotGap: 1,
-    holdMinBeats: 0.9, holdGapBeats: 1, ringFloor: 0.2, centredLanes: true,
+    holdMinBeats: 0.9, holdGapBeats: 1, ringFloor: 0.2, centredLanes: true, foldOctaves: true,
   },
   // Synths / strings / pads: soft attacks, long notes, never busier than 8ths.
   other: {
@@ -87,6 +94,8 @@ export interface Slot {
   chord: boolean;
   /** midi pitch, -1 unknown */
   root: number;
+  /** This very bar has some sign of a note here (transcribed, or a clear peak). */
+  heard: boolean;
 }
 
 /** What is sounding at time t according to the transcription. */
@@ -98,6 +107,15 @@ function harmony(events: SourceEvent[], t: number, profile: Profile): { root: nu
   if (!pitches.length) return { root: -1, chord: false };
   const low = pitches[0];
   const high = pitches[pitches.length - 1];
+  // Transcribers often report a ghost an octave up, which would yank the lane.
+  let melody = high;
+  if (profile.foldOctaves) {
+    for (let k = pitches.length - 1; k >= 0; k--) {
+      if (pitches.includes(pitches[k] - 12)) continue;
+      melody = pitches[k];
+      break;
+    }
+  }
   let chord = false;
   if (profile.chords === 'power') chord = high - low >= 3;
   // Piano: a triad, or two hands far apart. Octave doubling alone is one note.
@@ -105,7 +123,7 @@ function harmony(events: SourceEvent[], t: number, profile: Profile): { root: nu
     const classes = new Set(pitches.map((p) => p % 12)).size;
     chord = classes >= 3 || (classes === 2 && high - low >= 7);
   }
-  return { root: profile.voice === 'low' ? low : high, chord };
+  return { root: profile.voice === 'low' ? low : melody, chord };
 }
 
 /** Autocorrelation pitch estimate, used when the transcription has nothing for a note. */
@@ -153,27 +171,29 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     const isPeak = peak.v > 0 && maxIn(novelty, peak.i - 4, peak.i + 4).v <= peak.v;
     const rms = maxIn(f.rms, c, c + 8).v;
     const level = rms / f.loud;
-    const audible = t >= 0 && level > profile.gate && rms > SILENCE_RMS;
+    const backed = profile.eventAssist && sorted.some((e) => Math.abs(e.onset - t) <= 0.05);
+    // A transcribed note in a quiet passage is playing, not bleed.
+    const audible = t >= 0 && level > profile.gate * (backed ? 0.5 : 1) && rms > SILENCE_RMS;
     const need = profile.threshold + (i % 2 ? profile.sixteenthPenalty : 0);
     const strength = peak.v - (floor[peak.i] || 0);
     let on = audible && isPeak && peak.v > profile.minAttack + (i % 2 ? profile.sixteenthFloor : 0) && strength > need;
-    if (!on && audible && profile.eventAssist && i % 2 === 0 && peak.v > profile.minAttack * 0.45) {
-      on = sorted.some((e) => Math.abs(e.onset - t) <= 0.05);
-    }
+    // Soft attacks on beats and 8ths; swelling parts need no peak at all.
+    if (!on && backed && audible && i % 2 === 0) on = Boolean(profile.requireEvent) || peak.v > profile.minAttack * 0.45;
     if (on && profile.requireEvent && sorted.length) on = sorted.some((e) => Math.abs(e.onset - t) <= 0.07);
     const h = on ? harmony(sorted, t, profile) : { root: -1, chord: false };
-    return { i, t, strength, level, on, chord: h.chord, root: h.root };
+    const heard = backed || (isPeak && peak.v > profile.minAttack * 0.8);
+    return { i, t, strength, level, on, chord: h.chord, root: h.root, heard };
   });
 
-  muteRinging(slots, novelty, f, profile.ringStrength);
+  muteRinging(slots, novelty, f, profile);
   return slots;
 }
 
 /** Long stretches of weak peaks with no level drop are one ringing note, not strumming. */
-function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, strong: number): void {
+function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile: Profile): void {
   const hard = (s: Slot) => {
     const c = Math.round(s.t * FPS);
-    return maxIn(novelty, c - 4, c + 4).v >= strong;
+    return maxIn(novelty, c - 4, c + 4).v >= profile.ringStrength;
   };
   const on = slots.filter((s) => s.on);
   let a = 0;
@@ -185,7 +205,14 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, strong: 
       const level = maxIn(f.rms, start - 8, start + 8).v;
       let low = Infinity;
       for (let i = start; i < Math.min(end, start + Math.round(2 * FPS)); i++) low = Math.min(low, f.rms[i]);
-      if (low > level * 0.55) for (let k = a + 1; k < b; k++) on[k].on = false;
+      if (low > level * 0.55) {
+        // A melody moving over a sustained level is played, not ringing.
+        let pitch = on[a].root;
+        for (let k = a + 1; k < b; k++) {
+          if (profile.eventAssist && on[k].root >= 0 && on[k].root !== pitch) pitch = on[k].root;
+          else on[k].on = false;
+        }
+      }
     }
     a = b;
   }
@@ -231,7 +258,11 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile): void {
       for (const m of members) {
         // Never invent notes where this particular bar is silent.
         // Soft-attack parts may not gain a note the transcription does not have.
-        const audible = m.level > 0.25 && !(profile.requireEvent && !m.on);
+        // Transcription-assisted parts keep their own quiet notes, and gain one
+        // only where this bar shows a sign of it.
+        const audible = profile.eventAssist
+          ? m.on || (m.level > 0.25 && m.heard && !profile.requireEvent)
+          : m.level > 0.25;
         m.on = keep ? audible : false;
         if (m.on) {
           // Keys need a clear majority: a tie must not turn single notes into chords.
@@ -333,6 +364,13 @@ function assignLanes(hits: Slot[], laneCount: number, centred = false): number[]
   return out;
 }
 
+/** Longest transcribed note starting at t, 0 when there is none. */
+function writtenLength(events: SourceEvent[], t: number): number {
+  let longest = 0;
+  for (const e of events) if (Math.abs(e.onset - t) <= 0.07) longest = Math.max(longest, (e.offset ?? e.onset) - e.onset);
+  return longest;
+}
+
 /** Steps 3-5: slots -> playable strikes. */
 export function finishPitched(
   slots: Slot[],
@@ -385,6 +423,12 @@ export function finishPitched(
       const fillsGap = ring >= Math.min(gap * 0.85, period * 6);
       if (fillsGap && ring >= period * profile.holdMinBeats) len = Math.min(ring, room, 11 * period);
       if (len < period * 0.65) len = 0;
+      // A long written note that is heard ringing is held even when a rest follows.
+      if (!len && profile.eventAssist) {
+        const both = Math.min(ring, writtenLength(sorted, s.t));
+        if (both >= period * 1.2) len = Math.min(both, room, 11 * period);
+        if (len < period * 0.65) len = 0;
+      }
     }
     return { t: s.t, lanes: lanes[k], len, chord: lanes[k].length > 1 };
   });

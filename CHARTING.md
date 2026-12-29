@@ -25,6 +25,20 @@ onto the attack next to its grid line (at most 45 ms), falling back to the trans
 onset, then to the grid. Soft parts ("other") ask the transcription first. Beat lines
 follow the notes on them.
 
+## Bass, piano and other: the transcription as second witness
+Guitar is charted from the audio alone (the transcription only names pitches).
+Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
+
+- keep a transcribed note in a quiet passage (half the usual loudness gate);
+- keep a new pitch played over a level that never drops (otherwise read as ringing);
+- hold a long written note that is heard ringing, even when a rest follows
+  (at least 1.2 beats);
+- stop repeated bars from adding a note this bar shows no sign of;
+- piano only: ignore a note an octave above another when choosing the lane
+  (a common transcription ghost).
+
+Without a transcription these parts chart from the audio, as before.
+
 ## Drum classes (`game/drumClasses.ts`)
 adt-str writes its own class numbers, not General MIDI (50 = tambourine, 46 = crash).
 They are converted once, when `analysis.json` is read, and marked `drumMap: "gm"`.
@@ -51,8 +65,11 @@ Tuning constants are at the top of `src/audio/stemSynth.ts`.
 ## What has been validated
 - Guitar: note-for-note identical to the improved guitar charter on
   "I Love Rock N Roll" (382/382 strikes, same time and lanes, 5 lanes).
-- Bass, piano, other, drums: tested on **synthesized** stems with known notes only.
-  Tune them against real separated stems.
+- Bass, piano, other, drums: measured on 14 Slakh2100 multitrack songs
+  (sample-library renders with exact MIDI), with exact, degraded and no
+  transcription. Not yet tuned against real separated stems or real Harmonica
+  output, so judge them by ear on your own songs.
+- Guitar and drum charts are unchanged by the bass / piano / other rules above.
 
 ## Stem separation issue (not fixed here)
 In the supplied "I Love Rock N Roll" bundle `bass.mp3` is silent and `drums.mp3`
