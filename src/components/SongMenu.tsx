@@ -203,7 +203,7 @@ export function SongMenu(props: SongMenuProps) {
 
   return (
     <div
-      className="fixed inset-0 z-20 flex flex-col bg-[#0B0D10]/80 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      className="fixed inset-0 z-20 flex flex-col bg-[#0B0D10]/80 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] sheet:justify-between sheet:bg-transparent"
       onPointerDown={props.onUnlockAudio}
       onDragOver={(e) => {
         e.preventDefault();
@@ -221,7 +221,7 @@ export function SongMenu(props: SongMenuProps) {
         }
       }}
     >
-      <header className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-3 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-6">
+      <header className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-3 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-6 sheet:bg-gradient-to-b sheet:from-[#0B0D10]/90 sheet:to-transparent">
         <svg width="132" height="32" viewBox="0 0 148 36" role="img" aria-label="Stemline" className="shrink-0">
           <line x1="2" y1="31" x2="146" y2="31" stroke="#F4F2ED" strokeOpacity="0.2" strokeWidth="1.5" />
           <line x1="2" y1="31" x2="54" y2="31" stroke="#E5A93C" strokeWidth="2.5" strokeLinecap="round" />
@@ -258,7 +258,9 @@ export function SongMenu(props: SongMenuProps) {
         </div>
       </header>
 
-      <main className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col justify-center sm:px-6 sm:py-3">
+      {/* Grows to full height while typing, so the on-screen keyboard cannot bury the search.
+          It shrinks back late, so a tap that ends the typing still lands on its button. */}
+      <main className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col justify-center sm:px-6 sm:py-3 sheet:grow-0 sheet:basis-[var(--menu-sheet)] sheet:transition-[flex-basis] sheet:delay-300 sheet:duration-150 sheet:has-[input:focus]:basis-full sheet:has-[input:focus]:delay-0">
         <div
           className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-2xl bg-[#11151C]/95 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] ring-1 transition-colors sm:max-h-[760px] sm:rounded-2xl sm:p-5 ${
             dragActive ? 'ring-[#E5A93C]' : 'ring-[#F4F2ED]/10'
@@ -292,7 +294,7 @@ export function SongMenu(props: SongMenuProps) {
                 type="button"
                 disabled={bundleLoading}
                 onClick={props.onImportClick}
-                className="flex min-h-[52px] w-full shrink-0 items-center gap-3 rounded-xl border border-dashed border-[#F4F2ED]/20 bg-[#171C25] px-4 py-2 text-left transition-colors hover:bg-[#1E242E] disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                className="flex min-h-[52px] w-full shrink-0 items-center gap-3 rounded-xl border border-dashed sheet:min-h-[44px] sheet:py-1 border-[#F4F2ED]/20 bg-[#171C25] px-4 py-2 text-left transition-colors hover:bg-[#1E242E] disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
               >
                 {bundleLoading && !decodingId ? (
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#E5A93C]" aria-hidden="true" />

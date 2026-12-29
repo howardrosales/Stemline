@@ -2,8 +2,8 @@
  * The moving part of a run's scene: weather, and light that follows the song.
  *
  * Same budget as the venues: a few dozen sprite blits and short strokes, nothing
- * allocated per frame, no shadowBlur or filters, nothing strobes. Everything is
- * clipped or kept faint so the lanes and notes stay the clearest thing on screen.
+ * allocated per frame, no shadowBlur or filters, nothing strobes. Everything sits
+ * behind the road or stays faint so the lanes and notes stay the clearest thing on screen.
  */
 import { HighwayGeometry } from './geometry';
 import { rgba } from './atmosphere';
@@ -72,17 +72,10 @@ export class SceneLights {
     while (index + 1 < chapters.length && chapters[index + 1].start <= frame.songTime) index++;
 
     ctx.save();
-    // Light shows live in the sky and beside the road, never on the lanes.
+    // The light show is painted before the road, so the deck itself keeps it off
+    // the lanes. Never cut a road-shaped hole in it: the far deck is see-through,
+    // and any edge of that hole shows as a second, narrower road.
     const horizon = g.topY + g.depthSpan * 0.06;
-    const bottomHalf = g.topHalfW + ((g.h - g.topY) / g.depthSpan) * g.halfWDiff;
-    ctx.beginPath();
-    ctx.rect(0, 0, g.w, g.h);
-    ctx.moveTo(g.centerX - g.topHalfW, horizon);
-    ctx.lineTo(g.centerX + g.topHalfW, horizon);
-    ctx.lineTo(g.centerX + bottomHalf, g.h);
-    ctx.lineTo(g.centerX - bottomHalf, g.h);
-    ctx.closePath();
-    ctx.clip('evenodd');
 
     const current = chapters[index];
     if (current) {

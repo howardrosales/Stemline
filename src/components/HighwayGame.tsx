@@ -1578,9 +1578,12 @@ export function HighwayGame() {
       />
 
       {/* Isolated Canvas2D highway host — full-bleed whole-column touch surface */}
+      {/* On upright phones the menu preview sits above the song sheet (it tucks 1rem under its corners). */}
       <div
         ref={mountRef}
-        className="highway-surface absolute inset-0"
+        className={`highway-surface absolute inset-0 ${
+          phase === 'title' ? 'sheet:bottom-[calc(var(--menu-sheet)-1rem)]' : ''
+        }`}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUpOrCancel}
         onPointerCancel={handlePointerUpOrCancel}

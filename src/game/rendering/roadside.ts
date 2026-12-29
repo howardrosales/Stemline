@@ -45,6 +45,10 @@ const WALL_LEAN = 0.022;
 const WALL_H = 0.115;
 const POST_AT = 0.25;
 const POST_H = 0.72;
+/** Most a landmark reaches above its foot, Overdrive arm and lamp included. */
+const LANDMARK_TOP = 1;
+/** Closest any part of a landmark (arm, light pool) comes to the centre line. */
+const LANDMARK_INNER = 0.8;
 
 interface Materials {
   kerb: readonly [string, string];
@@ -121,6 +125,8 @@ export class Roadside {
   private y = new Float32Array(ROWS);
   private half = new Float32Array(ROWS);
   private rowEnd = 1;
+  /** Depth at which the last part of a landmark has left the screen. */
+  private landmarkEnd = 1;
   /** Built height of the barrier per row, this frame. */
   private rise = new Float32Array(ROWS);
 
@@ -272,6 +278,14 @@ export class Roadside {
       g.bottomDepth,
       (g.h + 4 - g.topY + g.topHalfW * WALL_H) / Math.max(1, g.depthSpan - g.halfWDiff * WALL_H)
     );
+    // A landmark is tall, so its foot leaves the screen long before the rest does.
+    // It is kept until its top has dropped off the bottom, or all of it has passed
+    // a side edge, whichever comes first. Wide screens need the extra travel; on
+    // phones it is already off the sides by the time its foot is gone.
+    const offBottom =
+      (g.h - g.topY + LANDMARK_TOP * g.topHalfW) / Math.max(1, g.depthSpan - LANDMARK_TOP * g.halfWDiff);
+    const offSides = (g.w / 2 / LANDMARK_INNER - g.topHalfW) / Math.max(1, g.halfWDiff);
+    this.landmarkEnd = Math.max(g.bottomDepth + 0.2, Math.min(offBottom, offSides));
     for (let i = 0; i < ROWS; i++) {
       // Rows crowd toward the horizon, where perspective changes fastest.
       const f = Math.pow(i / (ROWS - 1), 1.35);
@@ -395,7 +409,10 @@ export class Roadside {
     const farBeat = beatAt(FAR_DEPTH);
     const nearBeat = beatAt(g.bottomDepth + 0.25);
 
-    if (this.grow[3] > 0) this.drawLandmarks(ctx, g, stem, frame, lights, depthAt, nearBeat, farBeat);
+    if (this.grow[3] > 0) {
+      const lastBeat = beatAt(this.landmarkEnd);
+      this.drawLandmarks(ctx, g, stem, frame, lights, depthAt, lastBeat, farBeat);
+    }
     if (this.grow[2] > 0) this.drawBarrier(ctx, g, stem, frame, lights, depthAt, nearBeat, farBeat);
     if (this.grow[1] > 0) this.drawKerbs(ctx, g, stem, master, depthAt, nearBeat, farBeat);
     this.drawFlashes(ctx, g, stem, master);
@@ -491,7 +508,7 @@ export class Roadside {
     // Far to near, one per beat.
     for (let beat = Math.floor(farBeat); beat >= nearBeat; beat--) {
       const d = depthAt(beat);
-      if (d < FAR_DEPTH || d > g.bottomDepth + 0.2) continue;
+      if (d < FAR_DEPTH || d > this.landmarkEnd) continue;
       const built = this.built(3, d);
       if (built <= 0) continue;
       const half = g.topHalfW + d * g.halfWDiff;

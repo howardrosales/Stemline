@@ -11,6 +11,20 @@
 @custom-variant compact (@media (max-height: 700px));
 /* A phone held sideways: every row of height counts. */
 @custom-variant short (@media (max-height: 540px));
+/* A phone held upright: the song menu is a bottom sheet and the highway preview
+   is laid out in the space above it. */
+@custom-variant sheet (@media (max-width: 639.98px) and (orientation: portrait) and (min-height: 560px));
+
+:root {
+  /* Height of that sheet. The menu and the preview both read it. */
+  --menu-sheet: clamp(360px, 56vh, 520px);
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --menu-sheet: clamp(360px, 56dvh, 520px);
+  }
+}
 
 html,
 body,
