@@ -120,6 +120,7 @@ export class Roadside {
   private depth = new Float32Array(ROWS);
   private y = new Float32Array(ROWS);
   private half = new Float32Array(ROWS);
+  private rowEnd = 1;
   /** Built height of the barrier per row, this frame. */
   private rise = new Float32Array(ROWS);
 
@@ -192,6 +193,13 @@ export class Roadside {
       if (this.stem !== null && motion) this.grow.fill(0);
       this.stem = stem;
       this.deckSeed = -1;
+      // A rumble, shockwave or set piece belonged to the venue just left.
+      this.trauma = 0;
+      this.waveAge = -1;
+      this.waveSize = 0;
+      this.event = null;
+      this.flashLeft = 0;
+      this.flashRight = 0;
     }
     const style = this.style();
     if (this.deckSeed !== style.seed) {
@@ -258,10 +266,16 @@ export class Roadside {
     this.geom = g;
     this.fades.clear();
     this.skies.clear();
+    // Rows run on past the screen until even the top of a barrier has left it,
+    // so walls and rails never stop in mid-air beside the road.
+    this.rowEnd = Math.max(
+      g.bottomDepth,
+      (g.h + 4 - g.topY + g.topHalfW * WALL_H) / Math.max(1, g.depthSpan - g.halfWDiff * WALL_H)
+    );
     for (let i = 0; i < ROWS; i++) {
       // Rows crowd toward the horizon, where perspective changes fastest.
       const f = Math.pow(i / (ROWS - 1), 1.35);
-      this.depth[i] = FAR_DEPTH + f * (g.bottomDepth - FAR_DEPTH);
+      this.depth[i] = FAR_DEPTH + f * (this.rowEnd - FAR_DEPTH);
       this.y[i] = g.topY + this.depth[i] * g.depthSpan;
       this.half[i] = g.topHalfW + this.depth[i] * g.halfWDiff;
     }
@@ -328,17 +342,19 @@ export class Roadside {
     return mark;
   }
 
-  draw(ctx: Ctx, g: HighwayGeometry, stem: StemId, frame: RoadFrame): void {
-    this.ensureRows(g);
-    const master = frame.presence;
-    if (master <= 0.01) return;
-    const song = this.song;
-    const beatSec = song?.beatSec ?? 0.5;
-    const first = song?.firstBeat ?? 0;
-    const intensity = song?.intensity ?? [];
+  /** Brightness of the run's lights this frame. */
+  private lightLevel(frame: RoadFrame): number {
+    const intensity = this.song?.intensity ?? [];
     const surge = intensity[Math.max(0, Math.min(intensity.length - 1, Math.floor(frame.songTime)))] ?? 0.5;
     // Recent misses dim the lights; they recover within seconds.
-    const lights = master * (1 - 0.6 * this.signals.scar) * (0.78 + 0.22 * surge);
+    return frame.presence * (1 - 0.6 * this.signals.scar) * (0.78 + 0.22 * surge);
+  }
+
+  /** The parts that live in the sky. Paint before the road surface. */
+  drawBackdrop(ctx: Ctx, g: HighwayGeometry, stem: StemId, frame: RoadFrame): void {
+    const master = frame.presence;
+    if (master <= 0.01) return;
+    const lights = this.lightLevel(frame);
 
     this.drawSky(ctx, g, stem, frame, lights);
     if (this.event?.kind === 'skyburst') {
@@ -355,6 +371,18 @@ export class Roadside {
       );
     }
     this.drawStreaks(ctx, g, stem, frame, lights);
+    ctx.globalAlpha = 1;
+  }
+
+  /** Kerbs, barriers and everything that stands on or beside the road. */
+  draw(ctx: Ctx, g: HighwayGeometry, stem: StemId, frame: RoadFrame): void {
+    this.ensureRows(g);
+    const master = frame.presence;
+    if (master <= 0.01) return;
+    const song = this.song;
+    const beatSec = song?.beatSec ?? 0.5;
+    const first = song?.firstBeat ?? 0;
+    const lights = this.lightLevel(frame);
 
     /** Beats from `firstBeat` at a given depth, and the reverse. */
     const q = g.perspectiveRatio;
@@ -602,7 +630,7 @@ export class Roadside {
     ctx.strokeStyle = detail;
     for (let n = Math.floor(farBeat * 2); n >= nearBeat * 2; n--) {
       const d = depthAt(n / 2);
-      if (d < 0.08 || d > g.bottomDepth) continue;
+      if (d < 0.08 || d > this.rowEnd) continue;
       const built = this.built(2, d);
       if (built <= 0) continue;
       const half = g.topHalfW + d * g.halfWDiff;
@@ -650,8 +678,8 @@ export class Roadside {
     for (let beat = Math.floor(farBeat); beat >= nearBeat - 1; beat--) {
       const a = depthAt(beat + 0.22);
       const b = depthAt(beat);
-      if (a < 0.1 || a > g.bottomDepth || b < a) continue;
-      const nearD = Math.min(b, g.bottomDepth);
+      if (a < 0.1 || a > this.rowEnd || b < a) continue;
+      const nearD = Math.min(b, this.rowEnd);
       const built = this.built(4, a);
       if (built <= 0) continue;
       ctx.globalAlpha = lights * built * smoothstep(0.1, 0.4, a) * (0.55 + 0.45 * this.heat);

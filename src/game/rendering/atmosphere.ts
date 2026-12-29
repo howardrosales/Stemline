@@ -479,8 +479,6 @@ export class Atmosphere {
   private curtain: Surface | null = null;
   /** The skyline part of Aurora Field, redrawn over the curtains so they stay behind it. */
   private skyline: { key: string; surface: Surface } | null = null;
-  private skylineFade = 1;
-  private lastStem: StemId | null = null;
 
   constructor(private createSurface: (w: number, h: number) => Surface) {
     const rand = seeded(4242);
@@ -501,13 +499,12 @@ export class Atmosphere {
   }
 
   get busy(): boolean {
-    return this.flareLife > 0 || this.skylineFade < 1;
+    return this.flareLife > 0;
   }
 
   update(dt: number, moving: boolean): void {
     if (moving) this.clock += dt;
     this.flareLife = Math.max(0, this.flareLife - dt * 1.6);
-    this.skylineFade = Math.min(1, this.skylineFade + dt * 2.4);
   }
 
   private skylineSprite(g: HighwayGeometry): Surface {
@@ -590,10 +587,6 @@ export class Atmosphere {
     const unit = Math.max(0.55, Math.min(1.4, Math.min(w, h) / 720));
     const { energy, pulse } = frame;
     const count = Math.round(MOTES * (0.45 + 0.55 * energy));
-    if (stem !== this.lastStem) {
-      if (stem === 'other' && this.lastStem) this.skylineFade = 0;
-      this.lastStem = stem;
-    }
     const dot = this.softSprite(this.dotSprites, stem, th.spark, 32);
     const prevAlpha = ctx.globalAlpha;
 
@@ -677,7 +670,7 @@ export class Atmosphere {
         ctx.drawImage(sprite, x - cw / 2, horizon + 30 * unit - ch, cw, ch);
       }
       const skyline = this.skylineSprite(g);
-      ctx.globalAlpha = this.skylineFade;
+      ctx.globalAlpha = 1;
       ctx.drawImage(skyline, 0, auroraStripTop(g), skyline.width / g.dpr, skyline.height / g.dpr);
       for (let i = 7; i < count; i++) {
         const m = this.motes[i];

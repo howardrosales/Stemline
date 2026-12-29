@@ -94,7 +94,10 @@ import {
 const END_FADE_SEC = 1.8;
 const SCENE_TAKE_KEY = 'stemline-scene-take';
 
-/** Counts runs, so each one is dealt a different sky (see sceneMood.ts). */
+/**
+ * The next scene not yet played. Each run is dealt a different sky (see
+ * sceneMood.ts), and the menu preview shows it BEFORE the run does.
+ */
 function readSceneTake(): number {
   try {
     return Number(window.localStorage.getItem(SCENE_TAKE_KEY)) || 0;
@@ -143,6 +146,8 @@ export function HighwayGame() {
   const countdownRef = useRef<number>(0);
   const roadRef = useRef(new RoadProgress());
   const sceneTakeRef = useRef<number>(readSceneTake());
+  /** True once a run has used the scene above; the next preview deals a new one. */
+  const sceneUsedRef = useRef<boolean>(false);
   /** True for the short "song complete" beat before the summary. */
   const [finale, setFinale] = useState<boolean>(false);
   const finaleRef = useRef<boolean>(false);
@@ -285,6 +290,14 @@ export function HighwayGame() {
     }
   }, []);
 
+  /** Moves on to an unplayed scene, if the current one has had its run. */
+  const dealFreshScene = useCallback(() => {
+    if (!sceneUsedRef.current) return;
+    sceneUsedRef.current = false;
+    sceneTakeRef.current += 1;
+    rendererRef.current?.refreshRoadSong();
+  }, []);
+
   /** Fresh scorer for a run that starts from the top. */
   const startRun = useCallback(() => {
     stateRef.current = { ...stateRef.current, inputOffsetSec: inputOffsetRef.current / 1000 };
@@ -292,9 +305,12 @@ export function HighwayGame() {
     scorerRef.current = new RunScorer(song, stem);
     bestPaceRef.current = recordFor(loadRecords(), song)?.pace ?? null;
     roadRef.current.reset(roadGoal(song));
-    sceneTakeRef.current += 1;
+    // Play keeps the previewed scene. A restart or replay has no preview in
+    // between, so it moves straight on to a new one.
+    dealFreshScene();
+    sceneUsedRef.current = true;
     try {
-      window.localStorage.setItem(SCENE_TAKE_KEY, String(sceneTakeRef.current));
+      window.localStorage.setItem(SCENE_TAKE_KEY, String(sceneTakeRef.current + 1));
     } catch {
       // Private mode: the scene still changes, it just is not remembered.
     }
@@ -310,7 +326,7 @@ export function HighwayGame() {
         STEM_THEMES[stem].accent
       );
     }, 350);
-  }, [refreshRunUi]);
+  }, [dealFreshScene, refreshRunUi]);
 
   const celebrate = useCallback((callout: ScoreCallout) => {
     const theme = STEM_THEMES[callout.stem];
@@ -522,6 +538,7 @@ export function HighwayGame() {
       next.muted = stateRef.current.muted;
       next.phase = 'title';
       stateRef.current = next;
+      dealFreshScene();
       setScrollSpeedState(next.scrollSpeed);
       scorerRef.current = null;
       refreshRunUi();
@@ -583,7 +600,7 @@ export function HighwayGame() {
         }
       }, 250);
     },
-    [refreshRunUi, syncBodyState, syncStemUi]
+    [dealFreshScene, refreshRunUi, syncBodyState, syncStemUi]
   );
 
   const handlePreviewIconClick = useCallback(
@@ -645,6 +662,7 @@ export function HighwayGame() {
     );
     next.muted = stateRef.current.muted;
     stateRef.current = next;
+    dealFreshScene();
     setScrollSpeedState(next.scrollSpeed);
     scorerRef.current = null;
     refreshRunUi();
@@ -669,7 +687,7 @@ export function HighwayGame() {
       audio.setFocusMix(false, next.activeStem);
       audio.start(0);
     }
-  }, [refreshRunUi, syncBodyState, syncStemUi]);
+  }, [dealFreshScene, refreshRunUi, syncBodyState, syncStemUi]);
 
   /**
    * Launches the playable chart for `bundle`. Reuses already-decoded menu preview

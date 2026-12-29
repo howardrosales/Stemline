@@ -67,7 +67,8 @@ export class SceneLights {
     frame: SceneFrame
   ): void {
     const palette = PALETTES[stem][scene.palette] ?? PALETTES[stem][0];
-    let index = -1;
+    // The opening look is there from the first frame, lead-in included.
+    let index = chapters.length > 0 ? 0 : -1;
     while (index + 1 < chapters.length && chapters[index + 1].start <= frame.songTime) index++;
 
     ctx.save();
@@ -85,7 +86,7 @@ export class SceneLights {
 
     const current = chapters[index];
     if (current) {
-      const into = frame.motion ? Math.min(1, (frame.songTime - current.start) / FADE_SEC) : 1;
+      const into = frame.motion && index > 0 ? Math.min(1, (frame.songTime - current.start) / FADE_SEC) : 1;
       const previous = chapters[index - 1];
       if (previous && into < 1) this.show(ctx, g, previous, palette.lights, horizon, frame, 1 - into);
       this.show(ctx, g, current, palette.lights, horizon, frame, Math.max(0, into));

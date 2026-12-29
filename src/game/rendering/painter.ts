@@ -2,6 +2,9 @@ import { getEffectiveLane, getLookaheadSec, projectTimeToDepth } from '../engine
 import { judge } from '../scoring/scorer';
 import { Atmosphere, STEM_THEMES, paintVenue, rgba } from './atmosphere';
 import { SceneLights } from './sceneLights';
+import { HoldFx } from './holdFx';
+import { PALETTES, StemScene } from './sceneMood';
+import { VenueTransition, VenueView } from './venueTransition';
 import { GamePhase, LANE_KEYS_4, LANE_KEYS_5, LaneCount, StemId } from '../types';
 import {
   HighwayGeometry,
@@ -42,6 +45,8 @@ interface Particle {
   size: number;
   lane: number;
   isWhite: boolean;
+  /** Drawn as a streak along its flight instead of a square chip. */
+  streak: boolean;
 }
 
 interface HitRipple {
@@ -75,7 +80,7 @@ const CUE_STYLE = {
   late: { label: 'LATE', color: '#E89A6A', size: 12 },
   miss: { label: 'MISS', color: '#FF6A5C', size: 14 },
 } as const;
-const VENUE_FADE_SEC = 0.35;
+const DECK_FADE_SEC = 0.3;
 
 interface TimingCue {
   active: boolean;
@@ -123,6 +128,11 @@ function trapezoidQuadPath(
   ctx.closePath();
 }
 
+/** Half-width of the highway on a given screen row. */
+function halfSpanAtY(g: HighwayGeometry, y: number): number {
+  return g.topHalfW + ((y - g.topY) / g.depthSpan) * g.halfWDiff;
+}
+
 /**
  * Pure, DOM-free Canvas2D / OffscreenCanvas highway renderer.
  * Runs identically inside a Dedicated Web Worker (OffscreenCanvas) or on the main thread.
@@ -135,20 +145,22 @@ export class HighwayPainter {
   private geom: HighwayGeometry;
   private layouts: Record<LaneCount, LaneLayoutCache>;
 
-  // Cached static layers rebuilt ONLY on resize / laneCount change
-  private staticCanvas: AnyCanvas | null = null;
-  // The deck on its own, redrawn over the scenery so a rumble never moves the lanes.
+  // Cached layers, rebuilt only when what they show changes.
+  private venueCanvas: AnyCanvas | null = null;
+  private venueKey = '';
   private deckCanvas: AnyCanvas | null = null;
-  private staticLaneCount: number = 0;
-  private staticStem: StemId = 'drums';
-  private staticSceneKey = '';
-  private staticDirty = true;
+  private prevDeckCanvas: AnyCanvas | null = null;
+  private deckKey = '';
+  private deckFade = 0;
   /** This run's scene and lighting cues. */
   private sceneSong: RoadSong | null = null;
   private sceneLights: SceneLights;
-  // Outgoing venue, cross-faded out over the new one on a stem switch.
-  private fadeCanvas: AnyCanvas | null = null;
-  private fadeLeft = 0;
+  private transition = new VenueTransition();
+  private veils = new Map<string, CanvasGradient>();
+  private holdFx: HoldFx;
+  private holdStart = new Float64Array(5);
+  private holdEnd = new Float64Array(5);
+  private holdTail = new Float32Array(5);
   private atmosphere: Atmosphere;
   private road: Roadside;
   private roadClock = 0;
@@ -236,6 +248,7 @@ export class HighwayPainter {
     this.atmosphere = new Atmosphere(createSurface);
     this.road = new Roadside(createSurface);
     this.sceneLights = new SceneLights(createSurface);
+    this.holdFx = new HoldFx(createSurface);
     this.geom = computeGeometry(width, height, dpr);
     this.layouts = {
       4: computeLaneLayout(this.geom, 4),
@@ -254,6 +267,7 @@ export class HighwayPainter {
         size: 3,
         lane: 0,
         isWhite: false,
+        streak: false,
       });
     }
     for (let i = 0; i < MAX_RIPPLES; i++) {
@@ -319,7 +333,9 @@ export class HighwayPainter {
 
     this.railGradNormal = null;
 
-    this.staticDirty = true;
+    this.venueKey = '';
+    this.deckKey = '';
+    this.veils.clear();
     this.glowDirty = true;
   }
 
@@ -403,7 +419,19 @@ export class HighwayPainter {
     }
   }
 
+  /** A hit flash, spark or judgement belongs to the part it was played on. */
+  private clearLaneEffects(): void {
+    for (const p of this.particles) p.active = false;
+    for (const r of this.ripples) r.active = false;
+    this.activeParticleCount = 0;
+    this.activeRippleCount = 0;
+    this.laneGlow.fill(0);
+    this.receptorPop.fill(0);
+    this.timingCue.active = false;
+  }
+
   applySnapshot(snapshot: RenderFrameSnapshot): void {
+    if (snapshot.activeStem !== this.lastSnapshot.activeStem) this.clearLaneEffects();
     const prevPhase = this.lastSnapshot.phase;
     const prevRate = this.lastSnapshot.clockRate ?? 0;
     const jumped = Math.abs(snapshot.songTime - this.lastSnapshot.songTime) > 0.12;
@@ -482,6 +510,7 @@ export class HighwayPainter {
       p.size = 2.4 + Math.random() * (isChord ? 3.2 : 2.2);
       p.lane = lane;
       p.isWhite = i % 3 === 0;
+      p.streak = false;
     }
   }
 
@@ -511,7 +540,7 @@ export class HighwayPainter {
     if (this.activeParticleCount > 0 || this.activeRippleCount > 0 || this.timingCue.active) {
       return false;
     }
-    if (this.fadeLeft > 0 || this.atmosphere.busy || this.road.busy) return false;
+    if (this.transition.busy || this.deckFade > 0 || this.atmosphere.busy || this.road.busy) return false;
     const targetDuck = 0;
     if (Math.abs(this.duckVisual - targetDuck) > 0.005) return false;
     for (let i = 0; i < 5; i++) {
@@ -520,68 +549,103 @@ export class HighwayPainter {
     return true;
   }
 
-  private ensureStaticLayer(laneCount: LaneCount, stem: StemId): void {
-    const sameShape = !this.staticDirty && this.staticLaneCount === laneCount;
-    const scene = this.sceneSong?.scene?.[stem];
-    const sceneKey = scene?.key ?? '';
-    if (sameShape && this.staticStem === stem && this.staticSceneKey === sceneKey && this.staticCanvas) {
-      return;
+  private layerSurface(current: AnyCanvas | null, pw: number, ph: number): AnyCanvas {
+    if (!current) return this.createSurface(pw, ph);
+    if (current.width !== pw || current.height !== ph) {
+      current.width = pw;
+      current.height = ph;
     }
-    if (sameShape && this.staticCanvas) {
-      // Stem change: keep the old venue around to fade out, reuse the other surface.
-      // If a fade is still running, bake it in first so the picture never jumps.
-      if (this.fadeLeft > 0 && this.fadeCanvas) {
-        const mix = get2dCtx(this.staticCanvas, false);
-        if (mix) {
-          mix.setTransform(1, 0, 0, 1, 0, 0);
-          mix.globalAlpha = this.fadeLeft / VENUE_FADE_SEC;
-          mix.drawImage(this.fadeCanvas, 0, 0);
-          mix.globalAlpha = 1;
-        }
-      }
-      const spare = this.fadeCanvas;
-      this.fadeCanvas = this.staticCanvas;
-      this.staticCanvas = spare;
-      this.fadeLeft = this.lastSnapshot.motion !== false ? VENUE_FADE_SEC : 0;
-    } else {
-      this.fadeLeft = 0;
-    }
-    this.staticStem = stem;
-    this.staticSceneKey = sceneKey;
-    this.staticDirty = false;
-    this.staticLaneCount = laneCount;
+    return current;
+  }
 
+  /** The venue's sky and scenery. Never includes the road. */
+  private ensureVenueLayer(view: VenueView): void {
+    const key = `${view.stem}|${view.scene?.key ?? ''}`;
+    if (this.venueKey === key && this.venueCanvas) return;
     const g = this.geom;
-    const layout = this.layouts[laneCount];
     const pw = Math.max(1, Math.floor(g.w * g.dpr));
     const ph = Math.max(1, Math.floor(g.h * g.dpr));
+    this.venueCanvas = this.layerSurface(this.venueCanvas, pw, ph);
+    const ctx = get2dCtx(this.venueCanvas, false);
+    if (!ctx) return;
+    this.venueKey = key;
+    ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+    paintVenue(ctx, g, view.stem, this.createSurface, view.scene);
+  }
 
-    if (!this.staticCanvas) {
-      this.staticCanvas = this.createSurface(pw, ph);
-    } else if (this.staticCanvas.width !== pw || this.staticCanvas.height !== ph) {
-      // Only reallocate on a real size change; the sky fill repaints every pixel anyway.
-      this.staticCanvas.width = pw;
-      this.staticCanvas.height = ph;
+  /**
+   * The road surface, on its own layer above everything the venue does, so no
+   * effect tints it and no rumble can show a second, shifted copy of it.
+   */
+  private ensureDeckLayer(laneCount: LaneCount, stem: StemId): void {
+    const key = `${stem}|${laneCount}`;
+    if (this.deckKey === key && this.deckCanvas) return;
+    const g = this.geom;
+    const pw = Math.max(1, Math.floor(g.w * g.dpr));
+    const ph = Math.max(1, Math.floor(g.h * g.dpr));
+    // Same shape, new colours: blend over from the old surface.
+    const recolour =
+      this.deckCanvas !== null &&
+      this.deckKey.endsWith(`|${laneCount}`) &&
+      this.lastSnapshot.motion !== false;
+    if (recolour) {
+      const spare = this.prevDeckCanvas;
+      this.prevDeckCanvas = this.deckCanvas;
+      this.deckCanvas = spare;
+      this.deckFade = DECK_FADE_SEC;
+    } else {
+      this.deckFade = 0;
     }
-    const bctx = get2dCtx(this.staticCanvas, false);
-    if (!bctx) return;
+    this.deckCanvas = this.layerSurface(this.deckCanvas, pw, ph);
+    const ctx = get2dCtx(this.deckCanvas, true);
+    if (!ctx) return;
+    this.deckKey = key;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect?.(0, 0, pw, ph);
+    this.paintDeck(ctx, laneCount, this.layouts[laneCount], STEM_THEMES[stem]);
+  }
 
-    bctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+  /** Blits only the rows the road occupies; the sky above it is empty. */
+  private drawDeck(ctx: AnyCanvasCtx, dt: number): void {
+    const g = this.geom;
+    const top = Math.max(0, Math.floor(g.topY));
+    const blit = (layer: AnyCanvas) => {
+      const sy = Math.floor(top * g.dpr);
+      const sh = layer.height - sy;
+      if (sh > 0) ctx.drawImage(layer, 0, sy, layer.width, sh, 0, sy / g.dpr, g.w, sh / g.dpr);
+    };
+    if (this.deckFade > 0 && this.prevDeckCanvas && this.deckCanvas) {
+      this.deckFade = Math.max(0, this.deckFade - dt);
+      blit(this.prevDeckCanvas);
+      ctx.globalAlpha = 1 - this.deckFade / DECK_FADE_SEC;
+      blit(this.deckCanvas);
+      ctx.globalAlpha = 1;
+    } else if (this.deckCanvas) {
+      blit(this.deckCanvas);
+    }
+  }
 
-    // 1. The venue: sky, horizon glow and scenery for this stem
-    const theme = STEM_THEMES[stem];
-    paintVenue(bctx, g, stem, this.createSurface, scene);
-
-    if (!this.deckCanvas) this.deckCanvas = this.createSurface(pw, ph);
-    // Assigning the size also clears the previous deck.
-    this.deckCanvas.width = pw;
-    this.deckCanvas.height = ph;
-    const venueCtx = bctx;
-    const deckCtx = get2dCtx(this.deckCanvas, true);
-    if (!deckCtx) return;
-    this.paintDeck(deckCtx, laneCount, layout, theme);
-    venueCtx.setTransform(1, 0, 0, 1, 0, 0);
-    venueCtx.drawImage(this.deckCanvas, 0, 0);
+  /** The haze a new venue arrives through, in the colours of the one coming. */
+  private drawVeil(ctx: AnyCanvasCtx, stem: StemId, scene: StemScene | undefined, alpha: number): void {
+    const g = this.geom;
+    const key = `${stem}|${scene?.palette ?? -1}`;
+    let grad = this.veils.get(key);
+    if (!grad) {
+      const theme = STEM_THEMES[stem];
+      const palette = scene ? PALETTES[stem][scene.palette] : undefined;
+      const sky = palette?.sky ?? theme.sky;
+      const horizon = Math.min(0.85, Math.max(0.1, (g.topY + g.depthSpan * 0.06) / g.h));
+      grad = ctx.createLinearGradient(0, 0, 0, g.h);
+      grad.addColorStop(0, sky[0]);
+      grad.addColorStop(horizon, sky[1]);
+      grad.addColorStop(Math.min(1, horizon + 0.35), sky[2]);
+      grad.addColorStop(1, sky[2]);
+      this.veils.set(key, grad);
+    }
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, g.w, g.h);
+    ctx.globalAlpha = 1;
   }
 
   private paintDeck(
@@ -729,35 +793,6 @@ export class HighwayPainter {
       this.receptorPop[i] = pv > 0.008 ? pv : 0;
     }
 
-    // 1. Blit cached static backdrop + fretboard + lane dividers (1 drawImage, 0 gradients!)
-    this.ensureStaticLayer(laneCount, snap.activeStem);
-    this.ensureGlowLayers(laneCount);
-    this.ensureVenuePaint(snap.activeStem);
-
-    // Construction, set pieces and the rumble are settled before anything is drawn.
-    // The menu preview always shows the open road, not the last run's.
-    this.road.setSignals(isTitle ? IDLE_ROAD : (snap.road ?? IDLE_ROAD));
-    this.road.update(dt, snap.activeStem, snap.motion !== false);
-    const { shakeX, shakeY } = this.road;
-    const shaking = shakeX !== 0 || shakeY !== 0;
-
-    if (this.staticCanvas) {
-      if (shaking) {
-        // Scenery jolts (slightly over-sized so no edge shows); the deck stays put.
-        const m = 14;
-        ctx.drawImage(this.staticCanvas, shakeX - m, shakeY - m, g.w + m * 2, g.h + m * 2);
-        if (this.deckCanvas) ctx.drawImage(this.deckCanvas, 0, 0, g.w, g.h);
-      } else {
-        ctx.drawImage(this.staticCanvas, 0, 0, g.w, g.h);
-      }
-    }
-    if (this.fadeLeft > 0 && this.fadeCanvas) {
-      this.fadeLeft = Math.max(0, this.fadeLeft - dt);
-      ctx.globalAlpha = this.fadeLeft / VENUE_FADE_SEC;
-      ctx.drawImage(this.fadeCanvas, 0, 0, g.w, g.h);
-      ctx.globalAlpha = 1;
-    }
-
     const lookahead = getLookaheadSec(snap.scrollSpeed) * g.lookaheadScale;
     const clockRate = snap.phase === 'playing' ? (snap.clockRate ?? 0) : 0;
 
@@ -794,45 +829,78 @@ export class HighwayPainter {
       displaySongTime = snap.songTime;
     }
 
+    const motion = snap.motion !== false;
+    const sceneNow = this.sceneSong?.scene?.[snap.activeStem];
+    // One venue at a time: while the haze rises this is still the previous one.
+    const venue = this.transition.update(
+      { stem: snap.activeStem, scene: sceneNow, chapters: this.sceneSong?.chapters ?? [] },
+      dt,
+      motion
+    );
+    const veil = this.transition.veil;
+    const venueStem = venue.stem;
+    this.ensureVenueLayer(venue);
+    this.ensureDeckLayer(laneCount, venueStem);
+    this.ensureGlowLayers(laneCount);
+    this.ensureVenuePaint(venueStem);
+
+    // Construction, set pieces and the rumble are settled before anything is drawn.
+    // The menu preview always shows the open road, not the last run's.
+    this.road.setSignals(isTitle ? IDLE_ROAD : (snap.road ?? IDLE_ROAD));
+    this.road.update(dt, venueStem, motion);
+    const { shakeX, shakeY } = this.road;
+    const shaking = shakeX !== 0 || shakeY !== 0;
+
     // Living venue, painted under everything the player has to read.
     // The venue keeps drifting while paused and through countdowns, when the chart is
     // held still (clockRate 0). The beat pulse stays quiet until playback resumes.
-    const ambientMoving = snap.motion !== false && snap.phase !== 'ended';
-    const beatMoving =
-      snap.motion !== false &&
-      (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
+    const ambientMoving = motion && snap.phase !== 'ended';
+    const beatMoving = motion && (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
     const pulse = beatMoving && song ? this.beatPulse(song, snap, isTitle) : 0;
     this.atmosphere.update(dt, ambientMoving);
     if (ambientMoving) this.roadClock += dt;
-    if (shaking) {
-      ctx.save();
-      ctx.translate(shakeX, shakeY);
-    }
-    this.atmosphere.draw(ctx, g, snap.activeStem, {
-      energy: Math.min(1, this.road.energy),
-      pulse,
-    });
-    const scene = this.sceneSong?.scene?.[snap.activeStem];
-    if (scene && this.sceneSong) {
-      this.sceneLights.draw(ctx, g, snap.activeStem, scene, this.sceneSong.chapters, {
-        songTime: displaySongTime,
-        clock: this.roadClock,
-        pulse,
-        motion: snap.motion !== false,
-        presence: 1 - 0.6 * this.duckVisual,
-      });
-    }
 
-    // The road itself: kerbs, barriers and roadside as far as this run has built them.
-    this.road.draw(ctx, g, snap.activeStem, {
+    const roadFrame = {
       songTime: displaySongTime,
       lookahead,
       clock: this.roadClock,
       pulse,
       presence: (1 - 0.7 * this.duckVisual) * (isTitle ? 0.7 : 1),
-      motion: snap.motion !== false,
+      motion,
+    };
+
+    // 1. BACKDROP: everything behind the road. Only this jolts in a rumble,
+    // slightly over-sized so no screen edge shows.
+    if (shaking) {
+      ctx.save();
+      ctx.translate(shakeX, shakeY);
+    }
+    if (this.venueCanvas) {
+      const m = shaking ? 14 : 0;
+      ctx.drawImage(this.venueCanvas, -m, -m, g.w + m * 2, g.h + m * 2);
+    }
+    this.atmosphere.draw(ctx, g, venueStem, {
+      energy: Math.min(1, this.road.energy),
+      pulse,
     });
+    if (venue.scene) {
+      this.sceneLights.draw(ctx, g, venueStem, venue.scene, venue.chapters, {
+        // The menu shows the lighting the song opens with: what Play will look like.
+        songTime: isTitle ? 0 : Math.max(0, displaySongTime),
+        clock: this.roadClock,
+        pulse,
+        motion,
+        presence: 1 - 0.6 * this.duckVisual,
+      });
+    }
+    this.road.drawBackdrop(ctx, g, venueStem, roadFrame);
     if (shaking) ctx.restore();
+    if (veil > 0.004) this.drawVeil(ctx, snap.activeStem, sceneNow, veil);
+
+    // 2. GROUND: the deck, then the kerbs and roadside attached to its edges.
+    this.drawDeck(ctx, dt);
+    roadFrame.presence *= 1 - veil;
+    this.road.draw(ctx, g, venueStem, roadFrame);
 
     // 2. Pre-baked lane press / hit glow overlays (0 gradients, 1x soft texture!)
     for (let i = 0; i < laneCount; i++) {
@@ -911,7 +979,7 @@ export class HighwayPainter {
     );
 
     // 6. Pooled hit ripples & spark particles
-    if (!isTitle) this.drawSustains(ctx, g, layout, laneCount, snap, dt);
+    if (!isTitle) this.drawSustains(ctx, g, layout, laneCount, snap, displaySongTime, dt);
     this.drawEffects(ctx, g, layout, dt);
 
     // 7. Key labels beneath receptors on desktop
@@ -1152,7 +1220,12 @@ export class HighwayPainter {
         const dropped = spent[ni] === 1;
         // A held tail drains into the receptor, however early it was struck.
         const headTime = status === NOTE_HOLDING ? songTime : spotTime;
-        if (status === NOTE_HOLDING) this.holdMask |= 1 << effLane;
+        if (status === NOTE_HOLDING) {
+          this.holdMask |= 1 << effLane;
+          this.holdStart[effLane] = spotTime;
+          this.holdEnd[effLane] = tailTime;
+          this.holdTail[effLane] = projectTimeToDepth(tailTime, songTime, lookahead, q);
+        }
 
         const headDepth = projectTimeToDepth(headTime, songTime, lookahead, q);
         const tailDepth = projectTimeToDepth(tailTime, songTime, lookahead, q);
@@ -1298,10 +1371,10 @@ export class HighwayPainter {
 
         const halfW = halfWidthAtDepth(g, depth);
         const scale = halfW * g.invJudgeHalfW;
-        const elev = 6.2 * scale * u;
-        const y = depthToY(g, depth) - elev;
-        const x1 = g.centerX - halfW + ((minLane + 0.5) / laneCount) * halfW * 2;
-        const x2 = g.centerX - halfW + ((maxLane + 0.5) / laneCount) * halfW * 2;
+        const y = depthToY(g, depth) - 4.8 * scale * u;
+        const span = halfSpanAtY(g, y);
+        const x1 = g.centerX - span + ((minLane + 0.5) / laneCount) * span * 2;
+        const x2 = g.centerX - span + ((maxLane + 0.5) / laneCount) * span * 2;
         const barH = Math.max(1.8, 8.2 * scale * u);
         const fade = depth < 0.69 ? depth * 1.45 : 1;
 
@@ -1389,23 +1462,34 @@ export class HighwayPainter {
       const effLane = item.effLane;
       const pal = isMissed ? MISSED_PALETTE : LANE_PALETTE[effLane];
 
-      const frontHalfSpanW = halfWidthAtDepth(g, frontDepth);
-      const backHalfSpanW = halfWidthAtDepth(g, backDepth);
-      const frontScale = frontHalfSpanW * g.invJudgeHalfW;
-      const backScale = backHalfSpanW * g.invJudgeHalfW;
-      const frontLaneW = (frontHalfSpanW * 2) / laneCount;
-      const backLaneW = (backHalfSpanW * 2) / laneCount;
-
-      const laneFrac = (effLane + 0.5) / laneCount;
-      const frontCx = g.centerX - frontHalfSpanW + laneFrac * frontHalfSpanW * 2;
-      const backCx = g.centerX - backHalfSpanW + laneFrac * backHalfSpanW * 2;
-      const frontY = depthToY(g, frontDepth);
-      const backY = depthToY(g, backDepth);
-
-      const frontHalfW = frontLaneW * 0.35;
-      const backHalfW = backLaneW * 0.335;
+      const frontScale = halfWidthAtDepth(g, frontDepth) * g.invJudgeHalfW;
+      const backScale = halfWidthAtDepth(g, backDepth) * g.invJudgeHalfW;
       const frontElev = 10.5 * frontScale * u;
       const backElev = 9.2 * backScale * u;
+
+      // The puck stands up off the road, so it is set down until the MIDDLE of
+      // what you see sits on the note's timing position: centred on the line
+      // exactly when it should be struck.
+      const rawFrontY = depthToY(g, frontDepth);
+      const rawBackY = depthToY(g, backDepth);
+      const shift = depthToY(g, centerDepth) - (rawBackY - backElev + rawFrontY) / 2;
+      const frontY = rawFrontY + shift;
+      const backY = rawBackY + shift;
+      const capTopY = backY - backElev;
+      const capBotY = frontY - frontElev;
+
+      // Each edge takes the lane's width and centre at the row it is DRAWN on,
+      // so the sides run true to the lane dividers instead of drifting outward.
+      const laneFrac = (effLane + 0.5) / laneCount;
+      const topSpan = halfSpanAtY(g, capTopY);
+      const botSpan = halfSpanAtY(g, capBotY);
+      const baseSpan = halfSpanAtY(g, frontY);
+      const backCx = g.centerX - topSpan + laneFrac * topSpan * 2;
+      const frontCx = g.centerX - botSpan + laneFrac * botSpan * 2;
+      const baseCx = g.centerX - baseSpan + laneFrac * baseSpan * 2;
+      const backHalfW = ((topSpan * 2) / laneCount) * 0.34;
+      const frontHalfW = ((botSpan * 2) / laneCount) * 0.35;
+      const baseHalfW = ((baseSpan * 2) / laneCount) * 0.34;
       const outlineW = Math.max(0.9, 1.8 * frontScale * u);
 
       const noteAlpha = stageAlpha * (isMissed ? 0.44 * fade : fade * (0.66 + 0.34 * dimFactor));
@@ -1417,8 +1501,8 @@ export class HighwayPainter {
         backCx - backHalfW * 1.08,
         backCx + backHalfW * 1.08,
         backY,
-        frontCx - frontHalfW * 1.09,
-        frontCx + frontHalfW * 1.09,
+        baseCx - baseHalfW * 1.09,
+        baseCx + baseHalfW * 1.09,
         frontY + 2.5 * frontScale * u
       );
       ctx.fillStyle = 'rgba(5, 6, 9, 0.72)';
@@ -1429,9 +1513,9 @@ export class HighwayPainter {
         ctx,
         frontCx - frontHalfW,
         frontCx + frontHalfW,
-        frontY - frontElev,
-        frontCx - frontHalfW * 0.96,
-        frontCx + frontHalfW * 0.96,
+        capBotY,
+        baseCx - baseHalfW,
+        baseCx + baseHalfW,
         frontY
       );
       ctx.fillStyle = pal.frontWall;
@@ -1441,8 +1525,6 @@ export class HighwayPainter {
       ctx.stroke();
 
       // 3) Top cap face — ZERO setTransform matrix flushes per note for rock-solid mobile FPS!
-      const capTopY = backY - backElev;
-      const capBotY = frontY - frontElev;
       const capH = capBotY - capTopY;
 
       trapezoidQuadPath(
@@ -1498,7 +1580,7 @@ export class HighwayPainter {
 
   /**
    * Lights the receptor for as long as a sustain runs, and asks for the finger
-   * back when one is waiting (after a pause).
+   * back when one is waiting (after a pause). The look lives in holdFx.ts.
    */
   private drawSustains(
     ctx: AnyCanvasCtx,
@@ -1506,10 +1588,10 @@ export class HighwayPainter {
     layout: LaneLayoutCache,
     laneCount: number,
     snap: RenderFrameSnapshot,
+    songTime: number,
     dt: number
   ): void {
     if (this.holdMask === 0) return;
-    const u = g.unitScale;
     const motion = snap.motion !== false;
     const running = snap.phase === 'playing' && (snap.clockRate ?? 0) > 0;
     const waiting = snap.phase !== 'ended' && (snap.pressedMask & this.holdMask) === 0;
@@ -1517,66 +1599,34 @@ export class HighwayPainter {
       this.sustainClock += dt;
       this.sparkClock += dt;
     }
-    const spark = motion && running && !waiting && this.sparkClock >= 0.05;
+    const spark = motion && running && !waiting && this.sparkClock >= 0.045;
     if (spark) this.sparkClock = 0;
-    const laneW = (g.judgeHalfW * 2) / laneCount;
+    const frame = { clock: this.sustainClock, waiting, motion };
 
     for (let lane = 0; lane < laneCount; lane++) {
       if ((this.holdMask & (1 << lane)) === 0) continue;
-      const cx = layout.judgeCenters[lane];
-      const pulse = motion ? 0.5 + 0.5 * Math.sin(this.sustainClock * 18 + lane) : 0.5;
+      const length = Math.max(0.001, this.holdEnd[lane] - this.holdStart[lane]);
+      const progress = Math.max(0, Math.min(1, (songTime - this.holdStart[lane]) / length));
+      this.holdFx.draw(ctx, g, layout, { lane, progress, tailDepth: this.holdTail[lane] }, frame);
+      if (waiting) continue;
 
-      if (waiting) {
-        ctx.beginPath();
-        ctx.ellipse(cx, g.judgeY, laneW * (0.36 + 0.05 * pulse), 12 * u, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = whiteRgba(0.6 + 0.4 * pulse);
-        ctx.lineWidth = Math.max(1.5, 2.5 * u);
-        ctx.stroke();
-        ctx.font = '600 12px "IBM Plex Mono", ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = darkRgba(0.88);
-        ctx.fillRect(cx - 22, g.receptorBackY - 28, 44, 20);
-        ctx.fillStyle = '#F4F2ED';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('HOLD', cx, g.receptorBackY - 18);
-        ctx.textBaseline = 'alphabetic';
-        ctx.textAlign = 'start';
-        continue;
-      }
-
-      if (running) this.laneGlow[lane] = Math.max(this.laneGlow[lane], 0.7 + 0.3 * pulse);
-      // Wider than a fingertip, so the sustain still reads under a thumb.
-      ctx.beginPath();
-      ctx.ellipse(cx, g.judgeY, laneW * (0.56 + 0.08 * pulse), (19 + 6 * pulse) * u, 0, 0, Math.PI * 2);
-      ctx.fillStyle = laneRgba(lane, 0.24);
-      ctx.fill();
-      ctx.strokeStyle = laneRgba(lane, 0.55 + 0.35 * pulse);
-      ctx.lineWidth = Math.max(1.2, 2 * u);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(cx, g.judgeY, laneW * (0.34 + 0.07 * pulse), (10 + 4 * pulse) * u, 0, 0, Math.PI * 2);
-      ctx.fillStyle = laneRgba(lane, 0.6);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(cx, g.judgeY, laneW * (0.17 + 0.03 * pulse), (4 + 2 * pulse) * u, 0, 0, Math.PI * 2);
-      ctx.fillStyle = whiteRgba(0.92);
-      ctx.fill();
-
-      // One spark off each side of the flare.
+      if (running) this.laneGlow[lane] = Math.max(this.laneGlow[lane], 0.55);
+      // A thin spray off each end of the blade.
       for (let side = -1; spark && side <= 1; side += 2) {
         const p = this.particles[this.particleCursor];
         this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
         if (!p.active) this.activeParticleCount++;
         p.active = true;
-        p.x = cx + side * laneW * (0.2 + Math.random() * 0.2);
+        p.x = layout.judgeCenters[lane] + side * layout.judgeLaneW * (0.3 + Math.random() * 0.16);
         p.y = g.judgeY;
-        p.vx = side * (30 + Math.random() * 90);
-        p.vy = -(80 + Math.random() * 120);
+        p.vx = side * (60 + Math.random() * 150) * Math.max(0.6, g.unitScale);
+        p.vy = -(60 + Math.random() * 190) * Math.max(0.6, g.unitScale);
         p.life = 0;
-        p.maxLife = 0.24 + Math.random() * 0.2;
-        p.size = 3 + Math.random() * 2.5;
+        p.maxLife = 0.2 + Math.random() * 0.18;
+        p.size = 3.2 + Math.random() * 2.4;
         p.lane = lane;
-        p.isWhite = Math.random() < 0.35;
+        p.isWhite = Math.random() < 0.4;
+        p.streak = true;
       }
     }
   }
@@ -1652,6 +1702,15 @@ export class HighwayPainter {
         const alpha = inv * inv;
         ctx.fillStyle = p.isWhite ? whiteRgba(alpha) : laneRgba(p.lane, alpha);
         const size = p.size * (0.55 + 0.45 * inv);
+        if (p.streak) {
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * 0.045, p.y - p.vy * 0.045);
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.lineWidth = Math.max(1, size * 0.45);
+          ctx.stroke();
+          continue;
+        }
         const half = size * 0.5;
         ctx.fillRect(p.x - half, p.y - half, size, size);
       }
@@ -1715,8 +1774,9 @@ export class HighwayPainter {
   }
 
   dispose(): void {
-    this.staticCanvas = null;
-    this.fadeCanvas = null;
+    this.venueCanvas = null;
+    this.deckCanvas = null;
+    this.prevDeckCanvas = null;
     this.laneGlowLayers = [];
     this.songIndex = null;
   }
