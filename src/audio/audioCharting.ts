@@ -2,56 +2,82 @@
  * Bridges the app to the audio-driven chart engines: decodes each stem, charts in
  * a worker, and falls back to the analysis-only chart wherever audio is unusable.
  */
+import { beforeHeavyStep, createLock, createSlicer, whenNotPlaying } from '../background/pacing';
+import { runInWorker, WorkerCrashed, WorkerUnavailable } from '../background/workerJob';
 import type { SongChartInput, SongChartResult } from '../game/charter';
 import type { SourceEvent } from '../game/charter/common';
 import { applyBounds } from '../game/songBounds';
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import type { AudioSourceData } from './zipLoader';
 
-/** Bump when the engines change so saved library tracks get re-charted. */
-export const CHARTER_VERSION = 2;
+import { CHARTER_VERSION } from './charterVersion';
+
+export { CHARTER_VERSION };
 
 const SAMPLE_RATE = 22050;
+/** Samples mixed between chances to yield. */
+const MIX_CHUNK = 32_768;
+/** One song is charted at a time: its audio is large. */
+const exclusive = createLock();
+
+type Pcm = Partial<Record<StemId, Float32Array>>;
+interface Decoded {
+  pcm: Pcm;
+  backing?: Float32Array;
+}
 
 async function decodeMono(source: AudioSourceData): Promise<Float32Array> {
+  await beforeHeavyStep();
   const bytes = source instanceof ArrayBuffer ? source.slice(0) : await source.arrayBuffer();
   // An offline context resamples on decode and needs no user gesture.
   const ctx = new OfflineAudioContext(1, 1, SAMPLE_RATE);
   const audio = await ctx.decodeAudioData(bytes);
   const mono = new Float32Array(audio.length);
-  for (let c = 0; c < audio.numberOfChannels; c++) {
+  const pause = createSlicer();
+  const channels = audio.numberOfChannels;
+  for (let c = 0; c < channels; c++) {
     const data = audio.getChannelData(c);
-    for (let i = 0; i < mono.length; i++) mono[i] += data[i] / audio.numberOfChannels;
+    for (let start = 0; start < mono.length; start += MIX_CHUNK) {
+      const end = Math.min(mono.length, start + MIX_CHUNK);
+      for (let i = start; i < end; i++) mono[i] += data[i] / channels;
+      await pause();
+    }
   }
   return mono;
 }
 
-async function runCharter(input: SongChartInput): Promise<SongChartResult> {
+/**
+ * Charts in a worker. The audio is transferred, not copied, so `reload` decodes
+ * it again in the rare case the worker dies holding it.
+ */
+async function runCharter(input: SongChartInput, reload: () => Promise<Decoded>): Promise<SongChartResult> {
   try {
-    const { default: CharterWorker } = await import('../game/charter/worker.ts?worker&inline');
-    const worker = new CharterWorker();
-    try {
-      return await new Promise<SongChartResult>((resolve, reject) => {
-        worker.onmessage = (e: MessageEvent<{ result?: SongChartResult; error?: string }>) =>
-          e.data.result ? resolve(e.data.result) : reject(new Error(e.data.error));
-        worker.onerror = () => reject(new Error('Chart worker failed.'));
-        worker.postMessage(input);
-      });
-    } finally {
-      worker.terminate();
-    }
-  } catch {
+    await beforeHeavyStep();
+    const audio = [...Object.values(input.pcm), input.backing].flatMap((a) =>
+      a ? [a.buffer as ArrayBuffer] : []
+    );
+    return await runInWorker<SongChartResult>(
+      async () => (await import('../game/charter/worker.ts?worker&inline')).default,
+      input,
+      audio
+    );
+  } catch (err) {
+    // An error from the charter itself would only happen again.
+    if (!(err instanceof WorkerUnavailable || err instanceof WorkerCrashed)) throw err;
     // Workers blocked (strict CSP, old webview): chart on the main thread instead.
+    // That freezes the page for seconds, so never during a run.
+    const retry = err instanceof WorkerCrashed ? { ...input, ...(await reload()) } : input;
     const { chartSongFromAudio } = await import('../game/charter');
-    return chartSongFromAudio(input);
+    await whenNotPlaying();
+    return chartSongFromAudio(retry);
   }
 }
 
 async function decodeAll(
   audio: Partial<Record<StemId, AudioSourceData>>,
   backing: AudioSourceData | undefined
-): Promise<{ pcm: Partial<Record<StemId, Float32Array>>; backing?: Float32Array }> {
-  const pcm: Partial<Record<StemId, Float32Array>> = {};
+): Promise<Decoded> {
+  const pcm: Pcm = {};
   for (const stem of SPATIAL_STEM_ORDER) {
     const source = audio[stem];
     if (!source) continue;
@@ -82,25 +108,31 @@ export async function measureSongBounds(
   backingAudio?: AudioSourceData
 ): Promise<HighwaySong> {
   if (typeof OfflineAudioContext === 'undefined') return song;
-  const { pcm, backing } = await decodeAll(audio, backingAudio);
-  if (!Object.keys(pcm).length) return song;
-  try {
-    const result = await runCharter({
-      pcm,
-      backing,
-      sections: song.sections,
-      events: {},
-      bpm: song.bpm,
-      downbeats: [],
-      duration: song.duration,
-      laneCount: song.nativeLaneCount ?? 5,
-      measureOnly: true,
-    });
-    return applyBounds(song, result.bounds);
-  } catch (err) {
-    console.warn('Could not measure where the song starts and ends.', err);
-    return song;
-  }
+  return exclusive(async () => {
+    const reload = () => decodeAll(audio, backingAudio);
+    const { pcm, backing } = await reload();
+    if (!Object.keys(pcm).length) return song;
+    try {
+      const result = await runCharter(
+        {
+          pcm,
+          backing,
+          sections: song.sections,
+          events: {},
+          bpm: song.bpm,
+          downbeats: [],
+          duration: song.duration,
+          laneCount: song.nativeLaneCount ?? 5,
+          measureOnly: true,
+        },
+        reload
+      );
+      return applyBounds(song, result.bounds);
+    } catch (err) {
+      console.warn('Could not measure where the song starts and ends.', err);
+      return song;
+    }
+  });
 }
 
 export async function applyAudioCharts(
@@ -111,36 +143,42 @@ export async function applyAudioCharts(
   backingAudio?: AudioSourceData
 ): Promise<HighwaySong> {
   if (typeof OfflineAudioContext === 'undefined') return song;
-  const { pcm, backing } = await decodeAll(audio, backingAudio);
-  if (!Object.keys(pcm).length) return song;
+  return exclusive(async () => {
+    const reload = () => decodeAll(audio, backingAudio);
+    const { pcm, backing } = await reload();
+    if (!Object.keys(pcm).length) return song;
 
-  try {
-    const result = await runCharter({
-      pcm,
-      events,
-      bpm: song.bpm,
-      downbeats: song.downbeats,
-      duration: song.duration,
-      laneCount,
-      backing,
-      sections: song.sections,
-    });
-    const stems = { ...song.stems };
-    for (const stem of SPATIAL_STEM_ORDER) {
-      const notes = result.stems[stem];
-      if (notes) stems[stem] = notes;
+    try {
+      const result = await runCharter(
+        {
+          pcm,
+          events,
+          bpm: song.bpm,
+          downbeats: song.downbeats,
+          duration: song.duration,
+          laneCount,
+          backing,
+          sections: song.sections,
+        },
+        reload
+      );
+      const stems = { ...song.stems };
+      for (const stem of SPATIAL_STEM_ORDER) {
+        const notes = result.stems[stem];
+        if (notes) stems[stem] = notes;
+      }
+      if (!SPATIAL_STEM_ORDER.some((stem) => stems[stem].length)) return song;
+      const charted: HighwaySong = {
+        ...song,
+        stems,
+        nativeLaneCount: laneCount,
+        ...(result.beats.length ? { beats: result.beats, downbeats: result.downbeats, bpm: result.bpm } : {}),
+        charterVersion: CHARTER_VERSION,
+      };
+      return applyBounds(charted, result.bounds);
+    } catch (err) {
+      console.warn('Audio charting failed; keeping the analysis chart.', err);
+      return song;
     }
-    if (!SPATIAL_STEM_ORDER.some((stem) => stems[stem].length)) return song;
-    const charted: HighwaySong = {
-      ...song,
-      stems,
-      nativeLaneCount: laneCount,
-      ...(result.beats.length ? { beats: result.beats, downbeats: result.downbeats, bpm: result.bpm } : {}),
-      charterVersion: CHARTER_VERSION,
-    };
-    return applyBounds(charted, result.bounds);
-  } catch (err) {
-    console.warn('Audio charting failed; keeping the analysis chart.', err);
-    return song;
-  }
+  });
 }

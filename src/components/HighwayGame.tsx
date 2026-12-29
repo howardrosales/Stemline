@@ -9,7 +9,10 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { ImportProgress, importStemlineBatch } from '../audio/bundleImport';
+import { importStemlineBatch } from '../audio/bundleImport';
+import { addActivity, removeActivity, updateActivity } from '../background/activity';
+import { beforeHeavyStep, createLock, setGameplayActive } from '../background/pacing';
+import { TaskPill } from './TaskTray';
 import { PlayableSongBundle, RealStemSongBundle, StemAudioEngine } from '../audio/stemSynth';
 import { CHARTER_VERSION, applyAudioCharts, measureSongBounds } from '../audio/audioCharting';
 import {
@@ -204,10 +207,8 @@ export function HighwayGame() {
   const [importedBundles, setImportedBundles] = useState<RealStemSongBundle[]>([]);
   const [libraryReady, setLibraryReady] = useState<boolean>(false);
   const [bundleLoading, setBundleLoading] = useState<boolean>(false);
-  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
   const [decodingId, setDecodingId] = useState<string | null>(null);
   const [decodingTitle, setDecodingTitle] = useState<string | null>(null);
-  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
 
   const [songId, setSongId] = useState<string>(initialBundle.song.id);
@@ -271,6 +272,21 @@ export function HighwayGame() {
   const showBackendFilesRef = useRef<boolean>(false);
   showBackendFilesRef.current = showBackendFiles;
   const previewDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Imports run one after another, behind whatever the player is doing.
+  const importLock = useMemo(() => createLock(), []);
+  /** Counts the player's own picks, so a finished import never overrides one. */
+  const selectionTickRef = useRef<number>(0);
+  /** Resolves once saved tracks are known; duplicates are judged against them. */
+  const savedLoaded = useMemo(() => {
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+      // Storage that never answers must not block imports for good.
+      setTimeout(done, 5000);
+    });
+    return { promise, resolve };
+  }, []);
 
   // Saved user tracks come first so uploaded music is immediately at hand
   const allBundles = useMemo<PlayableSongBundle[]>(
@@ -766,6 +782,7 @@ export function HighwayGame() {
   const handlePreviewIconClick = useCallback(
     (e: React.MouseEvent, bundle: PlayableSongBundle) => {
       e.stopPropagation();
+      selectionTickRef.current += 1;
       const audio = audioRef.current;
       if (bundleRef.current.song.id !== bundle.song.id) {
         void selectAndPreviewBundle(bundle, true);
@@ -797,6 +814,7 @@ export function HighwayGame() {
 
   const handleRowSelectClick = useCallback(
     (bundle: PlayableSongBundle) => {
+      selectionTickRef.current += 1;
       if (bundleRef.current.song.id === bundle.song.id) {
         return;
       }
@@ -866,11 +884,11 @@ export function HighwayGame() {
       const seq = ++decodeSeqRef.current;
       countdownRef.current = 0;
       endDrill();
+      selectionTickRef.current += 1;
       bundleRef.current = bundle;
       setSongId(bundle.song.id);
       saveUserPrefs({ lastSongId: bundle.song.id });
       setBundleError(null);
-      setImportNotice(null);
       setSettingsOpen(false);
       resumeAfterSettingsRef.current = false;
       activePointersRef.current.clear();
@@ -1000,87 +1018,136 @@ export function HighwayGame() {
 
   const handleTriggerImport = useCallback(() => {
     setBundleError(null);
-    setImportNotice(null);
     fileInputRef.current?.click();
   }, []);
 
+  /**
+   * Adds songs in the background. Nothing here blocks the menu or a run; the
+   * new track is only previewed if the player is still idle on the menu.
+   */
   const processImportedFiles = useCallback(
-    async (fileList: FileList | File[]): Promise<ImportOutcome> => {
+    (fileList: FileList | File[]): Promise<ImportOutcome> => {
+      // Copied now: the picker's list empties when the input is reset.
       const files = Array.from(fileList);
-      if (files.length === 0) return { ok: false, message: 'No file selected.' };
+      if (files.length === 0) return Promise.resolve({ ok: false, message: 'No file selected.' });
 
-      setBundleLoading(true);
-      setBundleError(null);
-      setImportNotice(null);
-      setImportProgress({
-        phase: 'reading',
-        current: 0,
-        total: files.length,
-        currentTitle: files[0].name,
+      const tick = selectionTickRef.current;
+      let cancelled = false;
+      const task = addActivity({
+        kind: 'import',
+        title: files.length === 1 ? files[0].name : `${files.length} files`,
+        detail: 'Waiting to be added',
+        state: 'waiting',
+        progress: null,
+        action: {
+          label: 'Cancel',
+          run: () => {
+            cancelled = true;
+            removeActivity(task);
+          },
+        },
       });
 
-      try {
-        const { bundles, failed, duplicates } = await importStemlineBatch(
-          files,
-          stateRef.current.laneCount,
-          (prog) => setImportProgress(prog),
-          { existingTitles: importedBundles.map((b) => b.song.title) }
-        );
-        setImportProgress(null);
-
-        if (bundles.length === 0) {
-          const parts: string[] = [];
-          if (duplicates.length > 0) {
-            parts.push(
-              `Skipped ${duplicates.length} ${duplicates.length === 1 ? 'duplicate' : 'duplicates'}`
-            );
-          }
-          if (failed.length > 0) {
-            parts.push(`${failed.length} failed`);
-          }
-          const message = parts.join(' · ') || 'No new tracks to add';
-          setImportNotice(message);
-          setBundleLoading(false);
-          return { ok: false, message };
-        }
+      return importLock(async (): Promise<ImportOutcome> => {
+        await savedLoaded.promise;
+        if (cancelled) return { ok: false, message: 'Cancelled.' };
+        updateActivity(task, { state: 'running', detail: 'Reading…', action: undefined });
 
         try {
-          await saveStoredTracks(bundles);
-        } catch {
-          setBundleError('Loaded tracks for this session, but browser storage is full.');
+          const { bundles, failed, duplicates } = await importStemlineBatch(
+            files,
+            stateRef.current.laneCount,
+            ({ phase: step, current, total, currentTitle }) => {
+              if (step === 'done') return;
+              const verb = step === 'reading' ? 'Reading' : 'Charting';
+              updateActivity(task, {
+                title: currentTitle,
+                detail: total > 1 ? `${verb} ${current} of ${total}` : `${verb}…`,
+                progress: total > 1 && step === 'charting' ? (current - 1) / total : null,
+              });
+            },
+            { existingTitles: importedRef.current.map((b) => b.song.title) }
+          );
+
+          const skipped =
+            duplicates.length > 0
+              ? `${duplicates.length} ${duplicates.length === 1 ? 'duplicate' : 'duplicates'}`
+              : '';
+
+          if (bundles.length === 0) {
+            const parts: string[] = [];
+            if (skipped) parts.push(`Skipped ${skipped}`);
+            if (failed.length > 0) parts.push(`${failed.length} failed`);
+            const message = parts.join(' · ') || 'No new tracks to add';
+            updateActivity(task, { state: failed.length ? 'error' : 'done', detail: message, progress: null });
+            return { ok: false, message };
+          }
+
+          updateActivity(task, { detail: 'Saving…', progress: null });
+          await beforeHeavyStep();
+          let storageFull = false;
+          try {
+            await saveStoredTracks(bundles);
+          } catch {
+            storageFull = true;
+          }
+
+          const nextImported = [...bundles, ...importedRef.current];
+          importedRef.current = nextImported;
+          setImportedBundles(nextImported);
+
+          const parts = [`Saved ${bundles.length} ${bundles.length === 1 ? 'track' : 'tracks'}`];
+          if (skipped) parts.push(`${skipped} skipped`);
+          if (failed.length > 0) parts.push(`${failed.length} skipped`);
+          const message = parts.join(' · ');
+
+          // Select the newly uploaded track and preview it in the menu background,
+          // unless the player has moved on to something else meanwhile.
+          const idle =
+            selectionTickRef.current === tick &&
+            stateRef.current.phase === 'title' &&
+            !settingsOpenRef.current &&
+            !statsOpenRef.current &&
+            !playerOpenRef.current &&
+            !document.hidden;
+          const added = bundles[0];
+          updateActivity(task, {
+            title: bundles.length === 1 ? added.song.title : `${bundles.length} tracks`,
+            detail: storageFull ? 'Ready for this session, but browser storage is full.' : message,
+            state: storageFull ? 'error' : 'done',
+            progress: null,
+            action: idle
+              ? undefined
+              : {
+                  label: 'Preview',
+                  run: () => {
+                    const current = importedRef.current.find((b) => b.song.id === added.song.id);
+                    removeActivity(task);
+                    if (!current) return;
+                    selectionTickRef.current += 1;
+                    setMenuTab('mine');
+                    void selectAndPreviewBundle(current, true);
+                  },
+                },
+          });
+          if (idle) await selectAndPreviewBundle(added, true);
+          return { ok: true, message };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Could not read bundle.';
+          updateActivity(task, { state: 'error', detail: msg, progress: null });
+          return { ok: false, message: msg };
         }
-
-        setImportedBundles((prev) => [...bundles, ...prev]);
-
-        const parts = [`Saved ${bundles.length} ${bundles.length === 1 ? 'track' : 'tracks'}`];
-        if (duplicates.length > 0) {
-          parts.push(`${duplicates.length} ${duplicates.length === 1 ? 'duplicate' : 'duplicates'} skipped`);
-        }
-        if (failed.length > 0) parts.push(`${failed.length} skipped`);
-        setImportNotice(parts.join(' · '));
-        setBundleLoading(false);
-
-        // Select the newly uploaded track and preview it in the menu background
-        await selectAndPreviewBundle(bundles[0], true);
-        return { ok: true, message: parts.join(' · ') };
-      } catch (err) {
-        setImportProgress(null);
-        const msg = err instanceof Error ? err.message : 'Could not read bundle.';
-        setBundleError(msg);
-        return { ok: false, message: msg };
-      } finally {
-        setImportProgress(null);
-        setBundleLoading(false);
-      }
+      });
     },
-    [importedBundles, selectAndPreviewBundle]
+    [importLock, savedLoaded, selectAndPreviewBundle]
   );
 
   const handleFileChange = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = e.target.files;
       if (!files || files.length === 0) return;
-      await processImportedFiles(files);
+      void processImportedFiles(files);
+      // Ready for the next pick while this one is still being added.
       e.target.value = '';
     },
     [processImportedFiles]
@@ -1100,9 +1167,10 @@ export function HighwayGame() {
     async (e: React.MouseEvent, targetId: string) => {
       e.stopPropagation();
       setBundleError(null);
-      setImportNotice(null);
+      selectionTickRef.current += 1;
 
-      const remainingImported = importedBundles.filter((b) => b.song.id !== targetId);
+      const remainingImported = importedRef.current.filter((b) => b.song.id !== targetId);
+      importedRef.current = remainingImported;
       setImportedBundles(remainingImported);
 
       try {
@@ -1127,7 +1195,7 @@ export function HighwayGame() {
         await selectAndPreviewBundle(fallback, true);
       }
     },
-    [commitScrollPrefs, importedBundles, selectAndPreviewBundle]
+    [commitScrollPrefs, selectAndPreviewBundle]
   );
 
   const handleSwitchStem = useCallback(
@@ -1261,9 +1329,12 @@ export function HighwayGame() {
         if (cancelled) return;
         // Charts saved by earlier versions get the two-thumb rule as they load.
         const stored = saved.map((b) => ({ ...b, song: makeTwoThumbPlayable(b.song) }));
-        setImportedBundles(stored);
-        importedRef.current = stored;
+        // Keeps a track added before a very slow load came back.
+        const early = importedRef.current.filter((b) => !stored.some((s) => s.song.id === b.song.id));
+        importedRef.current = [...early, ...stored];
+        setImportedBundles(importedRef.current);
         setLibraryReady(true);
+        savedLoaded.resolve();
         upgradeSavedCharts(stored, () => cancelled).catch(() => {});
 
         const lastId = initialPrefs.lastSongId;
@@ -1276,13 +1347,19 @@ export function HighwayGame() {
         }
       })
       .catch(() => {
-        if (!cancelled) setLibraryReady(true);
+        if (cancelled) return;
+        setLibraryReady(true);
+        savedLoaded.resolve();
       });
 
     return () => {
       cancelled = true;
     };
-  }, [initialBundle, initialPrefs.lastSongId, selectAndPreviewBundle, upgradeSavedCharts]);
+  }, [initialBundle, initialPrefs.lastSongId, savedLoaded, selectAndPreviewBundle, upgradeSavedCharts]);
+
+  // Background work keeps out of the way while a run is moving.
+  useEffect(() => setGameplayActive(phase === 'playing'), [phase]);
+
 
   // Mount Canvas renderer, Web Audio engine, and 60fps loop once
   useEffect(() => {
@@ -1879,8 +1956,6 @@ export function HighwayGame() {
           previewPaused={previewPaused}
           muted={muted}
           bundleLoading={bundleLoading}
-          importProgress={importProgress}
-          importNotice={importNotice}
           bundleError={bundleError}
           records={records}
           bestMissesMap={bestMissesMap}
@@ -2113,7 +2188,7 @@ export function HighwayGame() {
             aria-hidden="true"
             className="absolute inset-0 border-2 border-[#F4F2ED]/35 shadow-[inset_0_0_36px_rgba(244,242,237,0.09)]"
           />
-          <div className="absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] flex justify-center sm:bottom-[max(1rem,env(safe-area-inset-bottom))] [@media(max-height:500px)]:justify-start [@media(max-height:500px)]:pl-[max(0.75rem,env(safe-area-inset-left))]">
+          <div className="absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] flex flex-col-reverse items-center gap-1.5 sm:bottom-[max(1rem,env(safe-area-inset-bottom))] [@media(max-height:500px)]:items-start [@media(max-height:500px)]:pl-[max(0.75rem,env(safe-area-inset-left))]">
             <button
               type="button"
               tabIndex={-1}
@@ -2132,6 +2207,7 @@ export function HighwayGame() {
                 <span className="hidden pointer-fine:inline">Esc to resume</span>
               </span>
             </button>
+            <TaskPill />
           </div>
         </div>
       )}

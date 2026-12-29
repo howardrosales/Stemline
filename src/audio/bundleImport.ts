@@ -1,8 +1,7 @@
-import { AnalysisJson, buildChartFromAnalysis } from '../game/charting';
+import { prepareSongInBackground } from '../background/tasks';
+import type { AnalysisJson } from '../game/charting';
 import { LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RealStemSongBundle } from './stemSynth';
-import { makeTwoThumbPlayable } from '../game/twoThumbs';
-import { unpackChart } from '../library/sharedChart';
 import type { HighwaySong } from '../game/types';
 import { applyAudioCharts, measureSongBounds } from './audioCharting';
 import {
@@ -83,12 +82,9 @@ async function chartImportedSong(
   laneCount: LaneCount,
   backingAudio?: AudioSourceData
 ): Promise<HighwaySong> {
-  const base = buildChartFromAnalysis(analysis, { ...identity, config: { laneCount } });
-  const chart = unpackChart(carried);
-  if (chart) {
-    return measureSongBounds(makeTwoThumbPlayable({ ...base, ...chart }), stemAudio, backingAudio);
-  }
-  return applyAudioCharts(base, stemAudio, analysis.events, laneCount, backingAudio);
+  const { song, charted } = await prepareSongInBackground({ analysis, carried, identity, laneCount });
+  if (charted) return measureSongBounds(song, stemAudio, backingAudio);
+  return applyAudioCharts(song, stemAudio, analysis.events, laneCount, backingAudio);
 }
 
 /**

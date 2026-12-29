@@ -1,8 +1,10 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Download, Loader2, MoreVertical, RefreshCw, Upload } from 'lucide-react';
 import { normalizeTrackTitle } from '../audio/bundleImport';
+import { downloads, startDownload } from '../background/downloads';
+import { clearShareResults, share } from '../background/shareQueue';
+import { useStore } from '../background/store';
 import {
-  downloadSong,
   fetchLibrary,
   LibraryError,
   LibraryListing,
@@ -10,7 +12,6 @@ import {
   removeSong,
   reportSong,
   restoreSong,
-  saveToDevice,
   setLibraryCode,
   setOwnerKey,
 } from '../library/api';
@@ -21,7 +22,6 @@ import type { ImportOutcome } from './SongMenu';
 interface LibraryPanelProps {
   savedTracks: RealStemSongBundle[];
   savedReady: boolean;
-  busy: boolean;
   onImport: (file: File) => Promise<ImportOutcome>;
 }
 
@@ -34,7 +34,7 @@ const field =
 const quietButton =
   'flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#1D222B] px-3 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E5A93C]';
 
-export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: LibraryPanelProps) {
+export function LibraryPanel({ savedTracks, savedReady, onImport }: LibraryPanelProps) {
   const [listing, setListing] = useState<LibraryListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -46,8 +46,9 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
   const [notice, setNotice] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-  const [transfer, setTransfer] = useState<{ id: string; fraction: number } | null>(null);
+  const transfers = useStore(downloads);
   const [sharing, setSharing] = useState(false);
+  const { finished, lastShared } = useStore(share);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -70,6 +71,16 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
     void refresh();
   }, [refresh]);
 
+  // A batch of uploads can finish long after the sheet that started it closed.
+  const seenBatch = useRef(finished);
+  useEffect(() => {
+    if (finished === seenBatch.current) return;
+    seenBatch.current = finished;
+    if (!lastShared) return;
+    setNotice(`${lastShared} ${lastShared === 1 ? 'song is' : 'songs are'} now in the shared library.`);
+    void refresh();
+  }, [finished, lastShared, refresh]);
+
   const submitCode = (event: FormEvent) => {
     event.preventDefault();
     setLibraryCode(codeInput);
@@ -84,23 +95,9 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
     void refresh();
   };
 
-  const get = async (song: LibrarySong, destination: 'game' | 'file') => {
+  const get = (song: LibrarySong, destination: 'game' | 'file') => {
     setNotice(null);
-    setTransfer({ id: song.id, fraction: 0 });
-    try {
-      const file = await downloadSong(song, (fraction) => setTransfer({ id: song.id, fraction }));
-      if (destination === 'file') {
-        saveToDevice(file);
-        setNotice(`Saved “${file.name}” to your downloads.`);
-      } else {
-        const outcome = await onImport(file);
-        setNotice(outcome.ok ? `“${song.title}” is now in My songs.` : outcome.message);
-      }
-    } catch (err) {
-      setNotice((err as Error).message);
-    } finally {
-      setTransfer(null);
-    }
+    startDownload(song, destination, onImport);
   };
 
   const act = async (action: () => Promise<unknown>, done: string) => {
@@ -213,7 +210,7 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
               <ul className="divide-y divide-[#F4F2ED]/6 overflow-hidden rounded-xl bg-[#0B0D10]/70">
                 {songs.map((song) => {
                   const saved = savedTitles.has(normalizeTrackTitle(song.title));
-                  const active = transfer?.id === song.id;
+                  const transfer = transfers[song.id];
                   const open = openId === song.id;
                   return (
                     <li key={song.id} className="pl-3 pr-1">
@@ -229,19 +226,23 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
                         </div>
                         <button
                           type="button"
-                          disabled={saved || !savedReady || busy || transfer !== null}
-                          onClick={() => void get(song, 'game')}
+                          disabled={saved || !savedReady || transfer !== undefined}
+                          onClick={() => get(song, 'game')}
                           aria-label={saved ? `${song.title} is in My songs` : `Add ${song.title} to My songs`}
                           className={`${quietButton} min-w-[76px] shrink-0`}
                         >
-                          {active ? (
-                            <span className="font-mono tabular-nums text-[#E5A93C]">
-                              {Math.round(transfer.fraction * 100)}%
-                            </span>
-                          ) : saved ? (
+                          {saved ? (
                             <>
                               <Check className="h-3.5 w-3.5 text-[#38B2AC]" aria-hidden="true" /> Added
                             </>
+                          ) : transfer ? (
+                            <span className="font-mono tabular-nums text-[#E5A93C]">
+                              {transfer.phase === 'downloading'
+                                ? `${Math.round(transfer.fraction * 100)}%`
+                                : transfer.phase === 'adding'
+                                  ? 'Adding…'
+                                  : 'Queued'}
+                            </span>
                           ) : (
                             <>
                               <Download className="h-3.5 w-3.5" aria-hidden="true" /> Get
@@ -265,8 +266,8 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
                         <div className="flex flex-wrap justify-end gap-1.5 pb-2.5 pr-2">
                           <button
                             type="button"
-                            disabled={transfer !== null}
-                            onClick={() => void get(song, 'file')}
+                            disabled={transfer !== undefined}
+                            onClick={() => get(song, 'file')}
                             className={quietButton}
                           >
                             Save .zip file
@@ -292,6 +293,8 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
                               type="button"
                               onClick={() => {
                                 if (confirmRemove !== song.id) return setConfirmRemove(song.id);
+                                // Its "shared" tick in the share sheet no longer holds.
+                                clearShareResults();
                                 void act(() => removeSong(song.id), `Removed “${song.title}” from the library.`);
                               }}
                               className={`${quietButton} text-[#E05A47]`}
@@ -347,10 +350,6 @@ export function LibraryPanel({ savedTracks, savedReady, busy, onImport }: Librar
           maxSongBytes={listing.maxSongBytes}
           isOwner={listing.isOwner}
           onClose={() => setSharing(false)}
-          onShared={(count) => {
-            setNotice(`${count} ${count === 1 ? 'song is' : 'songs are'} now in the shared library.`);
-            void refresh();
-          }}
         />
       )}
     </div>

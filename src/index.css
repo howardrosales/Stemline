@@ -179,6 +179,15 @@ select {
   from { stroke-dashoffset: 327; }
 }
 
+/* A background job of unknown length. */
+.task-sweep {
+  animation: task-sweep 1.4s ease-in-out infinite;
+}
+@keyframes task-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
 /* Song menu in and out. Entrances only fill backwards: a transform left on the
    menu would trap the fixed dialogs that open inside it. */
 @keyframes menu-fade {

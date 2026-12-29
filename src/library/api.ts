@@ -96,6 +96,19 @@ export async function fetchLibrary(): Promise<LibraryListing> {
   return response.json();
 }
 
+function untilVisible(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (document.hidden && !signal.aborted) return;
+      document.removeEventListener('visibilitychange', check);
+      signal.removeEventListener('abort', check);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', check);
+    signal.addEventListener('abort', check);
+  });
+}
+
 export async function uploadSong(
   title: string,
   bundle: Blob,
@@ -128,6 +141,13 @@ export async function uploadSong(
         break;
       } catch (error) {
         const retryable = error instanceof LibraryError && (error.status === 0 || error.status >= 500);
+        // Phones cut the network of a page in the background. Wait for the player
+        // to come back instead of using up the attempts.
+        if (retryable && typeof document !== 'undefined' && document.hidden && !signal.aborted) {
+          await untilVisible(signal);
+          attempt -= 1;
+          continue;
+        }
         if (!retryable || attempt >= 3) throw error;
         await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
       }
@@ -139,21 +159,33 @@ export async function uploadSong(
 
 export async function downloadSong(
   song: LibrarySong,
-  onProgress: (fraction: number) => void
+  onProgress: (fraction: number) => void,
+  signal?: AbortSignal
 ): Promise<File> {
-  const response = await call(`/${song.id}/download`);
-  const parts: BlobPart[] = [];
+  const response = await call(`/${song.id}/download`, { signal });
+  // Received pieces are folded into Blobs as they arrive, so the final File is
+  // assembled without one long copy.
+  const parts: Blob[] = [];
+  let pending: BlobPart[] = [];
+  let pendingBytes = 0;
   let received = 0;
   const reader = response.body!.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value as Uint8Array<ArrayBuffer>);
+    pending.push(value as Uint8Array<ArrayBuffer>);
+    pendingBytes += value.byteLength;
     received += value.byteLength;
+    if (pendingBytes >= 4 * 1024 * 1024) {
+      parts.push(new Blob(pending));
+      pending = [];
+      pendingBytes = 0;
+    }
     onProgress(Math.min(1, received / song.sizeBytes));
   }
   if (received !== song.sizeBytes) throw new LibraryError('Download was cut off. Try again.', 0);
   const safeName = song.title.replace(/[\\/:*?"<>|]+/g, '_');
+  if (pending.length) parts.push(new Blob(pending));
   return new File(parts, `${safeName}.zip`, { type: 'application/zip' });
 }
 

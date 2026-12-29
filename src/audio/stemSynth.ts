@@ -1,3 +1,4 @@
+import { holdForForeground } from '../background/pacing';
 import { DemoSongBundle, SynthEvent } from '../game/demoSongs';
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 
@@ -310,14 +311,20 @@ export class StemAudioEngine {
 
     StemAudioEngine.wantedId = songId;
     let res = StemAudioEngine.getCached(songId);
-    while (!res) {
-      try {
-        res = await StemAudioEngine.requestDecode(ctx, bundle);
-      } catch (err) {
-        if (!(err instanceof DecodeSuperseded)) throw err;
-        // Another song was picked. Retry only if this one was picked again meanwhile.
-        if (StemAudioEngine.wantedId !== songId) return;
+    // The player is waiting for this one: background imports hold their next step.
+    const release = holdForForeground();
+    try {
+      while (!res) {
+        try {
+          res = await StemAudioEngine.requestDecode(ctx, bundle);
+        } catch (err) {
+          if (!(err instanceof DecodeSuperseded)) throw err;
+          // Another song was picked. Retry only if this one was picked again meanwhile.
+          if (StemAudioEngine.wantedId !== songId) return;
+        }
       }
+    } finally {
+      release();
     }
 
     if (myToken !== this.decodeToken) return;

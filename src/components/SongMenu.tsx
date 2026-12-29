@@ -9,7 +9,6 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ImportProgress } from '../audio/bundleImport';
 import { RecordsMap } from '../audio/runRecords';
 import { PlayableSongBundle, RealStemSongBundle } from '../audio/stemSynth';
 import { DEMO_SONGS } from '../game/demoSongs';
@@ -17,6 +16,7 @@ import { levelRangeLabel } from '../game/meta/grade';
 import { SPATIAL_STEM_ORDER } from '../game/types';
 import { LibraryPanel } from './LibraryPanel';
 import { SongRecordLine } from './SongRecordLine';
+import { TaskTray } from './TaskTray';
 
 export type MenuTab = 'mine' | 'library';
 
@@ -36,8 +36,6 @@ interface SongMenuProps {
   previewPaused: boolean;
   muted: boolean;
   bundleLoading: boolean;
-  importProgress: ImportProgress | null;
-  importNotice: string | null;
   bundleError: string | null;
   records: RecordsMap;
   bestMissesMap: Record<string, number>;
@@ -75,8 +73,6 @@ export function SongMenu(props: SongMenuProps) {
     currentBundle,
     decodingId,
     bundleLoading,
-    importProgress,
-    importNotice,
     bundleError,
     muted,
   } = props;
@@ -322,47 +318,17 @@ export function SongMenu(props: SongMenuProps) {
             <div role="tabpanel" className="mt-3 flex min-h-0 flex-1 flex-col short:side:mt-2">
               <button
                 type="button"
-                disabled={bundleLoading}
                 onClick={props.onImportClick}
-                className="flex min-h-[52px] w-full shrink-0 items-center gap-3 rounded-xl border border-dashed sheet:min-h-[44px] sheet:py-1 short:side:mt-0 short:side:min-h-[38px] short:side:py-1 border-[#F4F2ED]/20 bg-[#171C25] px-4 py-2 text-left transition-colors hover:bg-[#1E242E] disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                className="flex min-h-[52px] w-full shrink-0 items-center gap-3 rounded-xl border border-dashed sheet:min-h-[44px] sheet:py-1 short:side:mt-0 short:side:min-h-[38px] short:side:py-1 border-[#F4F2ED]/20 bg-[#171C25] px-4 py-2 text-left transition-colors hover:bg-[#1E242E] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
               >
-                {bundleLoading && !decodingId ? (
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#E5A93C]" aria-hidden="true" />
-                ) : (
-                  <FolderUp className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
-                )}
+                <FolderUp className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-[#F4F2ED]">
-                    {importProgress
-                      ? `${importProgress.phase === 'reading' ? 'Reading' : 'Charting'} ${importProgress.currentTitle}`
-                      : 'Add .zip from this device'}
-                  </span>
+                  <span className="block truncate text-sm font-semibold text-[#F4F2ED]">Add .zip from this device</span>
                   <span className="block truncate text-xs text-[#F4F2ED]/55 short:side:hidden">
                     {dragActive ? 'Drop files to add them' : 'Stays private on this device'}
                   </span>
                 </span>
-                {importProgress && importProgress.total > 0 && (
-                  <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#E5A93C]">
-                    {importProgress.current}/{importProgress.total}
-                  </span>
-                )}
               </button>
-
-              {importProgress && (
-                <div role="status" aria-live="polite" className="mt-2 h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-[#1C222B]">
-                  <div
-                    className="h-full rounded-full bg-[#E5A93C] transition-[width] duration-150"
-                    style={{
-                      width: `${importProgress.total > 0 ? Math.min(100, Math.round((importProgress.current / importProgress.total) * 100)) : 25}%`,
-                    }}
-                  />
-                </div>
-              )}
-              {importNotice && !bundleError && !bundleLoading && (
-                <p role="status" className="mt-2 shrink-0 font-mono text-xs text-[#38B2AC]">
-                  {importNotice}
-                </p>
-              )}
 
               <div className="scroll-slim -mr-2 mt-3 short:side:mt-2 min-h-0 flex-1 overflow-y-auto pr-2">
                 {importedBundles.length > 0 && (
@@ -387,10 +353,12 @@ export function SongMenu(props: SongMenuProps) {
             <LibraryPanel
               savedTracks={importedBundles}
               savedReady={props.libraryReady}
-              busy={bundleLoading}
               onImport={(file) => props.onImportFiles([file])}
             />
           )}
+
+          {/* Under both tabs, so work in the background is never out of sight. */}
+          <TaskTray />
 
           {bundleError && (
             <p role="alert" className="mt-2 shrink-0 text-xs text-[#E05A47]">

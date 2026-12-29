@@ -1,6 +1,7 @@
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RealStemSongBundle } from './stemSynth';
 import { AudioSourceData } from './zipLoader';
+import { createSlicer } from '../background/pacing';
 import type { AnalysisJson } from '../game/charting';
 
 const DB_NAME = 'stemline-library-v1';
@@ -234,29 +235,28 @@ export async function saveStoredTracks(bundles: RealStemSongBundle[]): Promise<v
 
   // Materialize Blobs BEFORE opening the IDB transaction to avoid auto-commit while awaiting.
   const baseTime = Date.now() * 1000;
-  const records: StoredTrackRecord[] = await Promise.all(
-    bundles.map(async (bundle, idx) => {
-      const audioBuffers: Partial<Record<StemId, Blob>> = {};
-      for (const stem of SPATIAL_STEM_ORDER) {
-        const src = bundle.audioBuffers[stem];
-        if (src) {
-          audioBuffers[stem] = await toStandaloneBlob(src);
-        }
-      }
-      const backingAudio = bundle.backingAudio
-        ? await toStandaloneBlob(bundle.backingAudio)
-        : undefined;
+  // One file at a time, with the page given a turn: an import may finish mid-run.
+  const pause = createSlicer();
+  const records: StoredTrackRecord[] = [];
+  for (const [idx, bundle] of bundles.entries()) {
+    const audioBuffers: Partial<Record<StemId, Blob>> = {};
+    for (const stem of SPATIAL_STEM_ORDER) {
+      const src = bundle.audioBuffers[stem];
+      if (!src) continue;
+      audioBuffers[stem] = await toStandaloneBlob(src);
+      await pause();
+    }
+    const backingAudio = bundle.backingAudio ? await toStandaloneBlob(bundle.backingAudio) : undefined;
 
-      return {
-        id: bundle.song.id,
-        createdAt: baseTime - idx,
-        song: bundle.song,
-        audioBuffers,
-        backingAudio,
-        analysis: bundle.analysis,
-      };
-    })
-  );
+    records.push({
+      id: bundle.song.id,
+      createdAt: baseTime - idx,
+      song: bundle.song,
+      audioBuffers,
+      backingAudio,
+      analysis: bundle.analysis,
+    });
+  }
 
   const db = await openLibraryDb();
   if (!db) return;

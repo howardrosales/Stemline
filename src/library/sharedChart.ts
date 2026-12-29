@@ -3,7 +3,7 @@
  * it plays exactly the notes the sharer plays. It comes from other people, so
  * every field is checked; anything unexpected means "chart it from the audio".
  */
-import { CHARTER_VERSION } from '../audio/audioCharting';
+import { CHARTER_VERSION } from '../audio/charterVersion';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 
 export interface SharedChart {
