@@ -387,10 +387,23 @@ export function paintVenue(
   paintGround(ctx, g, th.glow);
 }
 
+/** The verge light's strength at its brightest, and level with the judgment line. */
+const VERGE_PEAK = 0.104;
+const VERGE_NEAR = 0.085;
+/** Where the verge light starts to thin and where it is gone, in road half-widths. */
+const VERGE_FULL = 1.12;
+const VERGE_END = 2.05;
+
 /**
  * Something for the roadside to stand on: the land settles into shade below the
  * horizon, and a faint verge catches the venue's light beside the road. Both
  * start from nothing, so neither draws a line across the view.
+ *
+ * Every verge pixel is painted exactly ONCE. Do not build this soft light from
+ * stacked, nearly transparent shapes: a canvas keeps only 256 levels, so a 1%
+ * layer rounds in visible jumps, and stacked layers that share a gradient all
+ * jump on the same row. That showed as hard bands and colour shifts across the
+ * whole backdrop on screens that do not dither.
  */
 function paintGround(ctx: Ctx, g: HighwayGeometry, light: Rgb): void {
   const { w, h, centerX } = g;
@@ -403,21 +416,42 @@ function paintGround(ctx: Ctx, g: HighwayGeometry, light: Rgb): void {
   ctx.fillStyle = shade;
   ctx.fillRect(0, horizon, w, h - horizon);
 
-  const verge = ctx.createLinearGradient(0, horizon, 0, g.judgeY);
-  verge.addColorStop(0, rgba(light, 0));
-  verge.addColorStop(0.3, rgba(light, 0.01));
-  verge.addColorStop(1, rgba(light, 0.008));
-  ctx.fillStyle = verge;
-  const top = g.topHalfW + ((horizon - g.topY) / g.depthSpan) * g.halfWDiff;
-  const bottom = g.topHalfW + ((h - g.topY) / g.depthSpan) * g.halfWDiff;
-  // Many faint nested bands read as a soft falloff without any blur or edge.
-  for (let reach = 1.12; reach < 2.05; reach += 0.085) {
-    for (const side of [-1, 1]) {
+  const halfAt = (y: number) => g.topHalfW + ((y - g.topY) / g.depthSpan) * g.halfWDiff;
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  const brightest = horizon + (g.judgeY - horizon) * 0.3;
+  const strength = (y: number) =>
+    y < brightest
+      ? VERGE_PEAK * ease(Math.max(0, (y - horizon) / (brightest - horizon)))
+      : VERGE_PEAK - (VERGE_PEAK - VERGE_NEAR) * Math.min(1, (y - brightest) / (g.judgeY - brightest));
+
+  // Thin rows on whole device pixels, so neighbouring rows meet without a seam.
+  const rowPx = Math.max(2, Math.round(2 * g.dpr));
+  const firstRow = Math.floor((horizon * g.dpr) / rowPx);
+  const lastRow = Math.ceil((h * g.dpr) / rowPx);
+
+  for (const side of [-1, 1]) {
+    for (let row = firstRow; row < lastRow; row++) {
+      const top = (row * rowPx) / g.dpr;
+      const bottom = ((row + 1) * rowPx) / g.dpr;
+      const mid = (top + bottom) / 2;
+      const alpha = strength(mid);
+      if (alpha <= 0) continue;
+      // The inner end of the row is cut to the road's own slant.
+      const innerTop = centerX + side * halfAt(top);
+      const innerBottom = centerX + side * halfAt(bottom);
+      // Off the screen altogether (the near rows of an upright phone).
+      if (side < 0 ? innerTop <= 0 : innerTop >= w) continue;
+      const half = halfAt(mid);
+      const from = centerX + side * half * VERGE_FULL;
+      const to = centerX + side * half * VERGE_END;
+      const across = ctx.createLinearGradient(from, 0, to, 0);
+      for (let i = 0; i <= 6; i++) across.addColorStop(i / 6, rgba(light, alpha * (1 - ease(i / 6))));
+      ctx.fillStyle = across;
       ctx.beginPath();
-      ctx.moveTo(centerX + side * top, horizon);
-      ctx.lineTo(centerX + side * top * reach, horizon);
-      ctx.lineTo(centerX + side * bottom * reach, h);
-      ctx.lineTo(centerX + side * bottom, h);
+      ctx.moveTo(innerTop, top);
+      ctx.lineTo(to, top);
+      ctx.lineTo(to, bottom);
+      ctx.lineTo(innerBottom, bottom);
       ctx.closePath();
       ctx.fill();
     }
