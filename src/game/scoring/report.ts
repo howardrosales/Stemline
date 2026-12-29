@@ -65,7 +65,8 @@ export function accuracyOf(t: {
   misses: number;
   drops: number;
 }): number | null {
-  const judged = t.pocket + t.tight + t.early + t.late + t.misses + t.drops;
+  // A dropped sustain is not a miss: the note was hit (Guitar Hero).
+  const judged = t.pocket + t.tight + t.early + t.late + t.misses;
   if (judged === 0) return null;
   const earned =
     t.pocket * TIMING_WEIGHT.pocket +
@@ -170,12 +171,12 @@ export function buildReport(scorer: RunScorer): RunReport {
   const avgOffsetMs = avg === null ? null : avg * 1000;
   const jitterMs = jit === null ? null : jit * 1000;
   const hits = sum((t) => t.hits);
-  const totalMissed = totals.misses + totals.drops;
+  const totalMissed = totals.misses;
   const overstrums = sum((t) => t.overstrums);
   const sustains = sum((t) => t.sustains);
 
   const feats: RunReport['feats'] = [];
-  if (hits >= 30 && totalMissed === 0 && overstrums === 0) {
+  if (hits >= 30 && totalMissed === 0 && totals.drops === 0 && overstrums === 0) {
     feats.push({ name: 'Clean take', detail: 'No misses, drops or bad strums' });
   }
   if (scorer.fullBands > 0) feats.push({ name: 'Full Band', detail: 'Every stem locked at once' });

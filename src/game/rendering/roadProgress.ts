@@ -126,10 +126,8 @@ export class RoadProgress {
         this.gain(grade * (1 + Math.min(40, this.streak) / 80) + (ev.chord ? 0.25 : 0));
       } else if (ev.type === 'hold_complete') {
         this.gain(1.5);
-      } else if (ev.type === 'hold_fail' && ev.bySwitch) {
-        // Leaving a sustain to play another part ends the streak, but keeps the road.
-        this.streak = 0;
-      } else if ((ev.type === 'miss' && !ev.stale) || ev.type === 'hold_fail') {
+      } else if (ev.type === 'miss' && !ev.stale) {
+        // Letting a sustain go ('hold_fail') is not a mistake: it just earns no more.
         this.streak = 0;
         this.scar = Math.min(1, this.scar + 0.5);
         this.gain(-(this.momentum * 0.12 + levelThreshold(MAX_ROAD_LEVEL, this.goal) * 0.03));

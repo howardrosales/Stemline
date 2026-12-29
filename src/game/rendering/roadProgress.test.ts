@@ -147,7 +147,7 @@ test('set pieces come in a seeded shuffle with no back-to-back repeat', () => {
   assert.equal(new Set(order.slice(0, SPECTACLES.length)).size, SPECTACLES.length);
 });
 
-test('switching away mid-sustain ends the streak but keeps the road', () => {
+test('letting a sustain go never wears the road down', () => {
   const road = new RoadProgress();
   road.reset(60);
   road.apply(hits(80));
@@ -158,7 +158,6 @@ test('switching away mid-sustain ends the streak but keeps the road', () => {
       lanes: [0],
       songTime: 30 + i,
       chord: false,
-      bySwitch: true,
     }))
   );
   assert.equal(road.read(run(0), 40).level, MAX_ROAD_LEVEL);

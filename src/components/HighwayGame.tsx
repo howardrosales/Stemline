@@ -59,6 +59,7 @@ import {
   getStartLeadInSec,
   handleLanePress,
   handleLaneRelease,
+  setLanePressed,
   hasVisibleNotesForCountdown,
   resetSongRuntime,
   setLaneCount as applyLaneCount,
@@ -1125,14 +1126,17 @@ export function HighwayGame() {
             if (scorer) {
               // Sustains still held when the song ends count as carried.
               applyFeedbackEffects(
-                s.stems[s.activeStem].activeHolds.map((hold) => ({
-                  type: 'hold_complete' as const,
-                  stem: s.activeStem,
-                  lanes: [],
-                  songTime: ended.song.duration,
-                  chord: false,
-                  holdSec: hold.lengthSec,
-                }))
+                s.stems[s.activeStem].activeHolds
+                  .filter((hold) => !hold.lifted)
+                  .map((hold) => ({
+                    type: 'hold_complete' as const,
+                    stem: s.activeStem,
+                    lanes: [],
+                    songTime: ended.song.duration,
+                    chord: false,
+                    holdSec: hold.lengthSec,
+                    sustains: [{ noteId: hold.noteId, heldSec: hold.lengthSec }],
+                  }))
               );
               scorer.finish(ended.song.duration);
               const report = buildReport(scorer);
@@ -1170,6 +1174,15 @@ export function HighwayGame() {
         }
 
         if (stateRef.current.phase === 'playing') {
+          // Sustain points tick up for as long as the note is held.
+          const live = stateRef.current;
+          if (countdownRef.current <= 0 && live.songTime > 0) {
+            scorerRef.current?.sustain(
+              live.activeStem,
+              live.stems[live.activeStem].activeHolds,
+              live.songTime - (live.inputOffsetSec ?? 0)
+            );
+          }
           scorerRef.current?.advance(Math.max(0, stateRef.current.songTime));
           refreshRunUi();
         }
@@ -1357,8 +1370,13 @@ export function HighwayGame() {
 
       const laneMap = s.laneCount === 4 ? keyMap4 : keyMap5;
       const lane = laneMap[e.code];
-      if (lane !== undefined && lane < s.laneCount && s.phase === 'playing' && countdownRef.current <= 0) {
+      if (lane !== undefined && lane < s.laneCount && s.phase === 'playing') {
         e.preventDefault();
+        // Counting back in: note the finger (to pick a sustain up again), judge nothing.
+        if (countdownRef.current > 0) {
+          stateRef.current = setLanePressed(s, lane, true);
+          return;
+        }
         const { state: next, events } = handleLanePress(s, lane, liveSongTime(s));
         stateRef.current = next;
         applyFeedbackEffects(events, true);
@@ -1399,7 +1417,7 @@ export function HighwayGame() {
   // Multi-touch / pointer whole-column lane handlers
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (settingsOpenRef.current || countdownRef.current > 0) return;
+      if (settingsOpenRef.current) return;
       const s = stateRef.current;
       const renderer = rendererRef.current;
       if (s.phase !== 'playing' || !renderer) return;
@@ -1415,6 +1433,12 @@ export function HighwayGame() {
         // Ignore NotFoundError on cancelled/synthetic pointers so hits are never dropped
       }
       activePointersRef.current.set(e.pointerId, lane);
+
+      // Counting back in: note the finger (to pick a sustain up again), judge nothing.
+      if (countdownRef.current > 0) {
+        stateRef.current = setLanePressed(s, lane, true);
+        return;
+      }
 
       const { state: next, events } = handleLanePress(s, lane, liveSongTime(s));
       stateRef.current = next;
@@ -1911,8 +1935,9 @@ export function HighwayGame() {
                   How scoring works
                 </summary>
                 <p className="mt-1.5">
-                  Pocket (±35 ms) 100 · Tight (±65 ms) 80 · Early or Late 50. Chords and sustains
-                  pay extra.
+                  Pocket (±35 ms) 100 · Tight (±65 ms) 80 · Early or Late 50. Chords pay extra.
+                  Sustains keep paying while you hold: let go early and you keep what you
+                  earned.
                 </p>
                 <p className="mt-1">Streaks of 10, 25 and 50 raise the multiplier to ×4.</p>
                 <p className="mt-1">

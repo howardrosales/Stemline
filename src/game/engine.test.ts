@@ -234,10 +234,10 @@ test('perspective projection is true 1/Z pinhole, smooth at depth 1, and monoton
   assert.ok(Math.abs(slopeBefore - slopeAfter) < 0.01, `velocity kink at judgment line: ${slopeBefore} vs ${slopeAfter}`);
 });
 
-test('timing window is tightened to 75% (~101ms early/late, ~71ms hold grace)', () => {
+test('timing window is tightened to 75% (~101ms early/late, 120ms tail lift-off)', () => {
   assert.equal(HIT_WINDOW_EARLY, 0.101);
   assert.equal(HIT_WINDOW_LATE, 0.101);
-  assert.equal(HOLD_TAIL_GRACE, 0.071);
+  assert.equal(HOLD_TAIL_GRACE, 0.12);
 
   const song = makeFixtureSong();
   let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
@@ -476,4 +476,33 @@ test('start countdown holds the highway with a run-up for charts that open at 0:
   assert.equal(at([5], [0]), START_RUNWAY_SEC);
   assert.equal(at([1.5]), 0);
   assert.equal(at([]), 0);
+});
+
+test('a sustain does not play itself out after a pause: it waits for a finger', () => {
+  const base: EngineState = { ...createInitialState(makeFixtureSong(), 5, 1.0), phase: 'playing' };
+  const held = handleLanePress(switchStem(base, 'bass').state, 1, 1.0).state;
+  const paused = clearAllPressedLanes(advancePlayback(held, 1.3).state);
+
+  const resumed = advancePlayback(paused, 1.31).state;
+  assert.equal(resumed.stems.bass.activeHolds.length, 1);
+  const gone = advancePlayback(resumed, 1.95);
+  assert.equal(gone.events[0].type, 'hold_fail');
+  assert.ok(Math.abs(gone.events[0].sustains![0].heldSec - 0.3) < 1e-6);
+
+  const regrabbed = advancePlayback(handleLanePress(resumed, 1, 1.4).state, 1.45).state;
+  assert.equal(regrabbed.stems.bass.activeHolds[0].lifted, false);
+  assert.equal(advancePlayback(regrabbed, 2.05).events[0].type, 'hold_complete');
+});
+
+test('a second finger on a chord bar takes the sustain over', () => {
+  const song = makeFixtureSong();
+  song.stems.bass = [0, 2].map((lane) => (
+    { id: `h${lane}`, stem: 'bass', spotTime: 1, lane, type: 'hold', length: 1, chordId: 'c' }
+  ));
+  const base: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  const first = handleLanePress(switchStem(base, 'bass').state, 0, 1.0).state;
+  const second = handleLanePress(first, 2, 1.02).state;
+  const lifted = handleLaneRelease(second, 0, 1.3);
+  assert.equal(lifted.events.length, 0);
+  assert.ok(lifted.state.stems.bass.activeHolds.every((h) => h.triggerLane === 2));
 });

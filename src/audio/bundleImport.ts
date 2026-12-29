@@ -71,8 +71,9 @@ function yieldToMain(): Promise<void> {
 }
 
 /**
- * A chart that came with the song is used as is when it was made for the lane count
- * in play; otherwise the audio is charted here.
+ * A chart that came with the song is used as is, so everyone plays the sharer's
+ * notes; the other lane count is laid out from it at play time (laneLayout.ts).
+ * Without one, the audio is charted here.
  */
 async function chartImportedSong(
   analysis: AnalysisJson,
@@ -83,7 +84,7 @@ async function chartImportedSong(
 ): Promise<HighwaySong> {
   const base = buildChartFromAnalysis(analysis, { ...identity, config: { laneCount } });
   const chart = unpackChart(carried);
-  if (chart?.nativeLaneCount === laneCount) return makeTwoThumbPlayable({ ...base, ...chart });
+  if (chart) return makeTwoThumbPlayable({ ...base, ...chart });
   return applyAudioCharts(base, stemAudio, analysis.events, laneCount);
 }
 

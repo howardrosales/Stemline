@@ -70,8 +70,22 @@ export interface ActiveHold {
   chordId?: string;
   endTime: number;
   triggerLane: number;
-  /** Charted sustain length in seconds (scoring only). */
-  lengthSec?: number;
+  /** Charted sustain length in seconds. */
+  lengthSec: number;
+  /** Every lane of the chord this sustain was struck with. */
+  lanes: number[];
+  /** No finger is on it (pause, lost focus): it must be pressed again. */
+  lifted?: boolean;
+  /** Song time by which a lifted sustain has to be pressed again. */
+  regrabUntil?: number;
+  /** Seconds of the tail already carried when the finger came off. */
+  liftedSec?: number;
+}
+
+/** How far along one sustain was, for paying its points. */
+export interface SustainProgress {
+  noteId: string;
+  heldSec: number;
 }
 
 export interface StemRuntimeState {
@@ -100,8 +114,10 @@ export interface EngineFeedbackEvent {
   overstrum?: boolean;
   /** Charted time of the target that was hit or missed. */
   noteTime?: number;
-  /** Sustain length on 'hold_complete' / 'hold_fail'. */
+  /** Charted sustain length on 'hold_complete' / 'hold_fail'. */
   holdSec?: number;
+  /** Per-note amount carried on 'hold_complete' / 'hold_fail'. */
+  sustains?: SustainProgress[];
   /** A 'miss' that went by before the player could react to a stem switch: no penalty. */
   stale?: boolean;
   /** A 'hold_fail' caused by leaving the stem rather than letting go. */
@@ -141,7 +157,9 @@ export const LANE_KEYS_4: readonly string[] = ['D', 'F', 'J', 'K'] as const;
 
 export const HIT_WINDOW_EARLY = 0.101; // seconds before spotTime (75% of 0.135s)
 export const HIT_WINDOW_LATE = 0.101; // seconds after spotTime (75% of 0.135s)
-export const HOLD_TAIL_GRACE = 0.071; // seconds forgiveness right before tail ends (75% of 0.095s)
+export const HOLD_TAIL_GRACE = 0.12; // lifting this close to the tail end counts as carried
+/** Time to get a finger back on a sustain after a pause. */
+export const HOLD_REGRAB_SEC = 0.6;
 /** After a stem switch, notes this close cannot be penalised (they can still be hit). */
 export const SWITCH_GRACE_SEC = 0.25;
 export const BASE_LOOKAHEAD_SEC = 1.9; // at scrollSpeed = 1.0

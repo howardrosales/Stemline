@@ -134,7 +134,7 @@ function StemCard({ s, record }: { s: StemReport; record: SongRecord | null }) {
   const theme = STEM_THEMES[s.stem];
   const t = s.tally;
   const peak = Math.max(1, ...s.timingBins);
-  const missed = t.misses + t.drops;
+  const missed = t.misses;
   const mastered = record?.mastered.includes(s.stem);
   const played = s.accuracy !== null;
 

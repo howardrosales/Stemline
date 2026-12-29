@@ -6,6 +6,7 @@
  * multiplier       = streak step (1..4) + 1 per locked stem (+2 for Full Band)
  */
 import {
+  ActiveHold,
   EngineFeedbackEvent,
   HIT_WINDOW_EARLY,
   HighwaySong,
@@ -162,6 +163,8 @@ export class RunScorer {
 
   private activeStem: StemId;
   private activeFrom = 0;
+  /** Seconds of each running sustain already paid out. */
+  private paidSec = new Map<string, number>();
   private fullBandOn = false;
   private downbeats: number[];
   /** Charted times where a stem asks for two or more notes at once. */
@@ -208,6 +211,18 @@ export class RunScorer {
     );
   }
 
+  /**
+   * Call once per frame with the active stem's holds: sustain points tick up
+   * while the note is held, at whatever the multiplier is right then.
+   */
+  sustain(stem: StemId, holds: readonly ActiveHold[], judgeTime: number): void {
+    for (const hold of holds) {
+      if (hold.lifted) continue;
+      const held = Math.min(hold.lengthSec, judgeTime - (hold.endTime - hold.lengthSec));
+      this.paySustain(stem, hold.noteId, held, Math.max(0, judgeTime));
+    }
+  }
+
   /** Call once per frame: expires locks and samples the pace curve. */
   advance(time: number): void {
     if (this.fullBandOn && !this.isFullBand(time)) this.fullBandOn = false;
@@ -225,10 +240,14 @@ export class RunScorer {
           this.registerHit(ev, time, out);
           break;
         case 'hold_complete': {
-          const sec = ev.holdSec ?? 0;
           tally.sustainsHeld += ev.changedNotes?.length ?? 1;
-          tally.sustainSecHeld += sec;
-          this.award(tally, Math.round(sec * SUSTAIN_POINTS_PER_SEC) * this.multiplier(time));
+          if (ev.sustains) {
+            for (const s of ev.sustains) this.paySustain(ev.stem, s.noteId, s.heldSec, time);
+          } else {
+            const sec = ev.holdSec ?? 0;
+            tally.sustainSecHeld += sec;
+            this.award(tally, Math.round(sec * SUSTAIN_POINTS_PER_SEC) * this.multiplier(time));
+          }
           break;
         }
         case 'miss':
@@ -242,10 +261,10 @@ export class RunScorer {
           this.breakRun(ev.stem, time, true, out);
           break;
         case 'hold_fail':
+          // As in Guitar Hero: letting a sustain go only stops its points. What was
+          // earned stays, and the streak, meter and lock are untouched.
           tally.drops += ev.changedNotes?.length ?? 1;
-          this.marks.push({ kind: 'miss', stem: ev.stem, time });
-          // Leaving mid-sustain costs the streak, but locks you earned survive a switch.
-          this.breakRun(ev.stem, time, !ev.bySwitch, out);
+          for (const s of ev.sustains ?? []) this.paySustain(ev.stem, s.noteId, s.heldSec, time);
           break;
         case 'empty_tap':
           if (!ev.overstrum) break;
@@ -316,6 +335,19 @@ export class RunScorer {
 
     const chordBonus = Math.min(2, 1 + 0.5 * (size - 1));
     this.award(tally, Math.round(JUDGEMENT_POINTS[grade] * chordBonus) * this.multiplier(time));
+  }
+
+  private paySustain(stem: StemId, noteId: string, heldSec: number, time: number): void {
+    const key = `${stem}:${noteId}`;
+    const paid = this.paidSec.get(key) ?? 0;
+    if (heldSec <= paid) return;
+    this.paidSec.set(key, heldSec);
+    const tally = this.stems[stem];
+    tally.sustainSecHeld += heldSec - paid;
+    // Differences of rounded totals, so frame-by-frame pay adds up exactly.
+    const base =
+      Math.round(heldSec * SUSTAIN_POINTS_PER_SEC) - Math.round(paid * SUSTAIN_POINTS_PER_SEC);
+    this.award(tally, base * this.multiplier(time));
   }
 
   private award(tally: StemTally, points: number): void {

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advancePlayback, createInitialState, handleLanePress, switchStem } from '../engine';
+import {
+  advancePlayback,
+  createInitialState,
+  handleLanePress,
+  handleLaneRelease,
+  switchStem,
+} from '../engine';
 import { EngineState, HighwaySong, StemId, ChartNote } from '../types';
 import { accuracyOf, buildReport } from './report';
 import { judge, RunScorer } from './scorer';
@@ -142,7 +148,7 @@ test('accuracy is weighted by grade and counts misses', () => {
   assert.equal(accuracyOf({ pocket: 1, tight: 0, early: 0, late: 0, misses: 1, drops: 0 }), 0.5);
 });
 
-test('leaving a stem mid-sustain breaks the streak but keeps the lock', () => {
+test('leaving a stem mid-sustain counts a drop but keeps the streak and lock', () => {
   const s = song();
   s.stems.drums.push({ id: 'h', stem: 'drums', spotTime: 6, lane: 1, type: 'hold', length: 4 });
   s.stems.drums = s.stems.drums.filter((n) => n.id === 'h' || n.spotTime < 5);
@@ -153,8 +159,60 @@ test('leaving a stem mid-sustain breaks the streak but keeps the lock', () => {
   scorer.apply(held.events);
   next = held.state;
   const moved = switchStem(next, 'bass');
+  const streak = scorer.streak;
   scorer.apply(moved.events);
-  assert.equal(scorer.streak, 0);
+  assert.equal(scorer.streak, streak);
   assert.equal(scorer.stems.drums.drops, 1);
   assert.equal(scorer.isLocked('drums', 7), true);
+});
+
+function holdSong(): HighwaySong {
+  const s = song();
+  s.stems.drums = [{ id: 'h', stem: 'drums', spotTime: 2, lane: 1, type: 'hold', length: 2 }];
+  return s;
+}
+
+function startHold() {
+  const s = holdSong();
+  const scorer = new RunScorer(s, 'drums');
+  const base: EngineState = { ...createInitialState(s, 4), phase: 'playing', activeStem: 'drums' };
+  const started = handleLanePress(base, 1, 2);
+  scorer.apply(started.events);
+  return { scorer, state: started.state, start: scorer.score };
+}
+
+test('sustain points tick up while held and frame-by-frame pay adds up exactly', () => {
+  const { scorer, state, start } = startHold();
+  let now = state;
+  for (let t = 2; t < 4.05; t += 1 / 60) {
+    const step = advancePlayback(now, t);
+    now = step.state;
+    scorer.apply(step.events);
+    scorer.sustain('drums', now.stems.drums.activeHolds, t);
+    if (Math.abs(t - 3) < 0.009) assert.equal(scorer.score - start, 60);
+  }
+  assert.equal(scorer.score - start, 120);
+  assert.equal(scorer.stems.drums.sustainsHeld, 1);
+});
+
+test('letting go early keeps the points earned and the streak', () => {
+  const { scorer, state, start } = startHold();
+  scorer.sustain('drums', state.stems.drums.activeHolds, 2.5);
+  const released = handleLaneRelease(state, 1, 3);
+  scorer.apply(released.events);
+  assert.equal(scorer.score - start, 60);
+  assert.equal(scorer.streak, 1);
+  assert.equal(scorer.stems.drums.drops, 1);
+  assert.equal(released.state.stems.drums.ducked, true);
+  assert.equal(buildReport(scorer).totalMissed, 0);
+  assert.equal(buildReport(scorer).accuracy, 1);
+});
+
+test('lifting at the tail pays the same as holding through', () => {
+  const lifted = startHold();
+  lifted.scorer.apply(handleLaneRelease(lifted.state, 1, 3.9).events);
+  const held = startHold();
+  held.scorer.apply(advancePlayback(held.state, 4.01).events);
+  assert.equal(lifted.scorer.score, held.scorer.score);
+  assert.equal(lifted.scorer.score - lifted.start, 120);
 });

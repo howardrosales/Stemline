@@ -52,4 +52,18 @@ removes, moves or re-lanes a note.
 - 1-2 notes on a beat line have no chord bar; 3+ are barred into two touch groups.
 - A sustain that would need a third thumb, or blocks the next note's lane, is shortened to
   release 70 ms earlier (under 0.2 s left, it becomes a tap).
-- Notes that share a lane in the 4-lane view are hit by one tap.
+- Notes that share a lane on screen are hit by one tap.
+
+## Lane layouts (`src/game/laneLayout.ts`)
+
+A chart is made for 4 or 5 lanes. Playing it at the other count re-lays it out like a
+hand-made reduction instead of merging lane numbers. Times, ids and note count never change.
+
+- 5 to 4: each bar picks which neighbouring pair shares a lane, so that as few melodic
+  moves as possible go flat. A bar that uses four frets or fewer keeps every move.
+- 4 to 5: each bar spreads out so the middle lane is used, keeping the contour.
+- Chords keep a fixed shape: `[0,2] [1,3] [2,4]` on 5 lanes is `[0,1] [1,2] [2,3]` on 4.
+- Drums keep a fixed lane per piece (crash joins tom on 4 lanes).
+- Repeated bars always look identical.
+
+A shared song's chart is now used at either lane count, so everyone plays the sharer's notes.

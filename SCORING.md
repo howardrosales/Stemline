@@ -12,15 +12,27 @@ The hit window is unchanged (±101 ms). Inside it:
 | Early / Late | ≤ 101 ms | 50 | 0.60 |
 | Miss | – | 0 | 0 |
 
-Chords pay up to 2x. Sustains pay 60 per second when carried to the end.
+Chords pay up to 2x.
+
+## Sustains (Guitar Hero style)
+- Points tick up while the note is held: 60 per second x the current multiplier.
+- Lifting within 120 ms of the tail end counts as carried and pays in full (never more
+  than 40% of a short sustain). Holding past the end costs nothing.
+- Lifting earlier keeps what you earned. The part is cut until the next hit, but the
+  streak, meter, lock and road are untouched, and it is not a miss in your accuracy.
+  It does forfeit the *Clean take* and *Iron grip* feats.
+- Leaving mid-sustain by switching stems follows the same rule.
+- After a pause or lost focus a running sustain needs a finger again. You can hold the
+  lane during the countdown, or press within 0.6 s of it ending; otherwise it drops.
+- On a chord bar, a finger already on another chord lane takes the sustain over.
 
 ## Multiplier
 - Streak 10 / 25 / 50: 2x / 3x / 4x.
 - Each stem has a meter (4 to 8 clean hits, fewer for sparse parts). Filling it locks
   the stem for about 8 bars (12 to 24 s): +1x per locked stem.
 - Every stem locked at once (3 stems or more): +2x.
-- A miss or early release drops that stem's lock. A bad strum breaks the streak and
-  meter only. Leaving mid-sustain breaks the streak but keeps your locks.
+- A miss drops that stem's lock. A bad strum breaks the streak and meter only.
+  Letting a sustain go breaks nothing.
 
 ## Fairness rules
 - Notes that passed before you could react to a switch (under 0.25 s) are never
@@ -34,8 +46,8 @@ The road is built by how the run is going. Nothing here touches scoring.
 
 **Momentum** (`roadProgress.ts`): each hit banks 0.5 to 1 point by timing, up to
 1.5x more on a long streak, plus a little for chords; a finished hold adds 1.5.
-A miss or dropped hold removes about 12% plus a slice of the top goal; an
-overstrum removes 1.5. Leaving a sustain by switching stems costs nothing.
+A miss removes about 12% plus a slice of the top goal; an
+overstrum removes 1.5. Letting a sustain go costs nothing.
 The goal scales with the chart (60 to 420 points).
 
 | Level | Share of goal (minimum) | What appears |

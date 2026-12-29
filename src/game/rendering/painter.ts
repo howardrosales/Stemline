@@ -187,6 +187,18 @@ export class HighwayPainter {
   private visibleCount = 0;
 
   private songIndex: SongRenderIndex | null = null;
+  /** Sustains let go part-way: their gem is spent and only the grey tail is left. */
+  private droppedNotes: Record<StemId, Uint8Array> = {
+    drums: DEFAULT_EMPTY_STATUS,
+    bass: DEFAULT_EMPTY_STATUS,
+    guitar: DEFAULT_EMPTY_STATUS,
+    piano: DEFAULT_EMPTY_STATUS,
+    other: DEFAULT_EMPTY_STATUS,
+  };
+  /** Bit per on-screen lane with a sustain running this frame. */
+  private holdMask = 0;
+  private sustainClock = 0;
+  private sparkClock = 0;
   private stemStatuses: Record<StemId, Uint8Array> = {
     drums: DEFAULT_EMPTY_STATUS,
     bass: DEFAULT_EMPTY_STATUS,
@@ -336,6 +348,13 @@ export class HighwayPainter {
       piano: new Uint8Array(index.stems.piano.count),
       other: new Uint8Array(index.stems.other.count),
     };
+    this.droppedNotes = {
+      drums: new Uint8Array(index.stems.drums.count),
+      bass: new Uint8Array(index.stems.bass.count),
+      guitar: new Uint8Array(index.stems.guitar.count),
+      piano: new Uint8Array(index.stems.piano.count),
+      other: new Uint8Array(index.stems.other.count),
+    };
     this.warmPipeline();
   }
 
@@ -398,11 +417,15 @@ export class HighwayPainter {
     const statusArr = this.stemStatuses[snapshot.activeStem];
     if (snapshot.fullStatus && statusArr.length === snapshot.fullStatus.length) {
       statusArr.set(snapshot.fullStatus);
+      this.droppedNotes[snapshot.activeStem].fill(0);
     } else if (snapshot.statusDeltas && snapshot.statusDeltas.length > 0) {
       const d = snapshot.statusDeltas;
       for (let i = 0; i < d.length; i += 2) {
         const idx = d[i];
         if (idx >= 0 && idx < statusArr.length) {
+          const dropped = this.droppedNotes[snapshot.activeStem];
+          if (d[i + 1] !== NOTE_MISSED) dropped[idx] = 0;
+          else if (statusArr[idx] === NOTE_HOLDING) dropped[idx] = 1;
           statusArr[idx] = d[i + 1];
         }
       }
@@ -851,11 +874,13 @@ export class HighwayPainter {
     const statusArr = isTitle ? DEFAULT_EMPTY_STATUS : this.stemStatuses[snap.activeStem];
     const stageAlpha = isTitle ? 0.42 : 1.0;
     const duckForNotes = isTitle ? 0.25 : this.duckVisual;
+    this.holdMask = 0;
     this.drawNotes(
       ctx,
       g,
       stemIdx,
       statusArr,
+      isTitle ? DEFAULT_EMPTY_STATUS : this.droppedNotes[snap.activeStem],
       displaySongTime,
       lookahead,
       laneCount,
@@ -866,6 +891,7 @@ export class HighwayPainter {
     );
 
     // 6. Pooled hit ripples & spark particles
+    if (!isTitle) this.drawSustains(ctx, g, layout, laneCount, snap, dt);
     this.drawEffects(ctx, g, layout, dt);
 
     // 7. Key labels beneath receptors on desktop
@@ -1069,6 +1095,7 @@ export class HighwayPainter {
     g: HighwayGeometry,
     stemIdx: StemRenderIndex,
     statusArr: Uint8Array,
+    spent: Uint8Array,
     songTime: number,
     lookahead: number,
     laneCount: number,
@@ -1101,17 +1128,22 @@ export class HighwayPainter {
         if (status === NOTE_HIT) continue;
 
         const spotTime = stemIdx.spotTimes[ni];
-        const headTime = status === NOTE_HOLDING ? (songTime > spotTime ? songTime : spotTime) : spotTime;
+        const effLane = getEffectiveLane(stemIdx.rawLanes[ni], laneCountTyped, nativeLaneCount);
+        const dropped = spent[ni] === 1;
+        // A held tail drains into the receptor, however early it was struck.
+        const headTime = status === NOTE_HOLDING ? songTime : spotTime;
+        if (status === NOTE_HOLDING) this.holdMask |= 1 << effLane;
 
         const headDepth = projectTimeToDepth(headTime, songTime, lookahead, q);
         const tailDepth = projectTimeToDepth(tailTime, songTime, lookahead, q);
         if (headDepth < -0.02 || tailDepth > exitCullDepth) continue;
 
-        const clampedHead = headDepth > exitCullDepth ? exitCullDepth : headDepth;
+        // What was already played is gone: it never reappears below the line.
+        const headLimit = dropped ? 1 : exitCullDepth;
+        const clampedHead = headDepth > headLimit ? headLimit : headDepth;
         const clampedTail = tailDepth < 0 ? 0 : tailDepth;
         if (clampedHead <= clampedTail) continue;
 
-        const effLane = getEffectiveLane(stemIdx.rawLanes[ni], laneCountTyped, nativeLaneCount);
         const headHalfSpanW = halfWidthAtDepth(g, clampedHead);
         const tailHalfSpanW = halfWidthAtDepth(g, clampedTail);
         const laneFrac = (effLane + 0.5) / laneCount;
@@ -1224,21 +1256,16 @@ export class HighwayPainter {
         const mCount = stemIdx.chordMemberCounts[c];
         let anyVisible = false;
         let allMissed = true;
-        let anyHolding = false;
         let minLane = 99;
         let maxLane = -1;
-        let effectiveTime = cTime;
 
         for (let k = 0; k < mCount; k++) {
           const ni = stemIdx.chordMemberNoteIndices[offset + k];
           const status = isTitle ? 0 : statusArr[ni];
-          if (status === NOTE_HIT) continue;
+          if (status === NOTE_HIT || status === NOTE_HOLDING) continue;
+          if (spent[ni] === 1) continue;
           anyVisible = true;
           if (status !== NOTE_MISSED) allMissed = false;
-          if (status === NOTE_HOLDING) {
-            anyHolding = true;
-            effectiveTime = songTime;
-          }
           const effLane = getEffectiveLane(stemIdx.rawLanes[ni], laneCountTyped, nativeLaneCount);
           if (effLane < minLane) minLane = effLane;
           if (effLane > maxLane) maxLane = effLane;
@@ -1246,7 +1273,7 @@ export class HighwayPainter {
 
         if (!anyVisible || minLane >= maxLane) continue;
 
-        const depth = projectTimeToDepth(effectiveTime, songTime, lookahead, q);
+        const depth = projectTimeToDepth(cTime, songTime, lookahead, q);
         if (depth <= 0.01 || depth > exitCullDepth) continue;
 
         const halfW = halfWidthAtDepth(g, depth);
@@ -1270,7 +1297,7 @@ export class HighwayPainter {
         ctx.lineTo(x2, y);
         ctx.strokeStyle = allMissed
           ? chordMissedRgba(0.45 * fade * stageAlpha)
-          : whiteRgba((anyHolding ? 0.96 : 0.90) * fade * dimFactor * stageAlpha);
+          : whiteRgba(0.90 * fade * dimFactor * stageAlpha);
         ctx.lineWidth = barH;
         ctx.stroke();
       }
@@ -1285,9 +1312,11 @@ export class HighwayPainter {
       if (spotTime > maxSearchTime) break;
 
       const status = isTitle ? 0 : statusArr[i];
-      if (status === NOTE_HIT) continue;
+      // A held gem has been struck: the receptor shows the sustain instead.
+      if (status === NOTE_HIT || status === NOTE_HOLDING) continue;
+      if (spent[i] === 1) continue;
 
-      const effectiveTime = status === NOTE_HOLDING ? songTime : spotTime;
+      const effectiveTime = spotTime;
       const centerDepth = projectTimeToDepth(effectiveTime, songTime, lookahead, q);
       if (centerDepth <= 0.005 || centerDepth > exitCullDepth) continue;
 
@@ -1337,7 +1366,6 @@ export class HighwayPainter {
       const centerDepth = item.centerDepth;
       const fade = centerDepth < 0.606 ? centerDepth * 1.65 : 1;
       const isMissed = item.status === NOTE_MISSED;
-      const isHolding = item.status === NOTE_HOLDING;
       const effLane = item.effLane;
       const pal = isMissed ? MISSED_PALETTE : LANE_PALETTE[effLane];
 
@@ -1360,7 +1388,7 @@ export class HighwayPainter {
       const backElev = 9.2 * backScale * u;
       const outlineW = Math.max(0.9, 1.8 * frontScale * u);
 
-      const noteAlpha = stageAlpha * (isMissed ? 0.44 * fade : isHolding ? 1 : fade * (0.66 + 0.34 * dimFactor));
+      const noteAlpha = stageAlpha * (isMissed ? 0.44 * fade : fade * (0.66 + 0.34 * dimFactor));
       ctx.globalAlpha = noteAlpha;
 
       // 1) Deck contact shadow
@@ -1406,7 +1434,7 @@ export class HighwayPainter {
         frontCx + frontHalfW,
         capBotY
       );
-      ctx.fillStyle = isHolding ? '#F4F2ED' : pal.base;
+      ctx.fillStyle = pal.base;
       ctx.fill();
       ctx.strokeStyle = '#07090C';
       ctx.lineWidth = outlineW;
@@ -1427,7 +1455,7 @@ export class HighwayPainter {
           midFrontCx + frontHalfW * 0.76,
           midFrontY
         );
-        ctx.fillStyle = isHolding ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.34)';
+        ctx.fillStyle = 'rgba(255,255,255,0.34)';
         ctx.fill();
       }
 
@@ -1446,6 +1474,91 @@ export class HighwayPainter {
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  /**
+   * Lights the receptor for as long as a sustain runs, and asks for the finger
+   * back when one is waiting (after a pause).
+   */
+  private drawSustains(
+    ctx: AnyCanvasCtx,
+    g: HighwayGeometry,
+    layout: LaneLayoutCache,
+    laneCount: number,
+    snap: RenderFrameSnapshot,
+    dt: number
+  ): void {
+    if (this.holdMask === 0) return;
+    const u = g.unitScale;
+    const motion = snap.motion !== false;
+    const running = snap.phase === 'playing' && (snap.clockRate ?? 0) > 0;
+    const waiting = snap.phase !== 'ended' && (snap.pressedMask & this.holdMask) === 0;
+    if (running) {
+      this.sustainClock += dt;
+      this.sparkClock += dt;
+    }
+    const spark = motion && running && !waiting && this.sparkClock >= 0.05;
+    if (spark) this.sparkClock = 0;
+    const laneW = (g.judgeHalfW * 2) / laneCount;
+
+    for (let lane = 0; lane < laneCount; lane++) {
+      if ((this.holdMask & (1 << lane)) === 0) continue;
+      const cx = layout.judgeCenters[lane];
+      const pulse = motion ? 0.5 + 0.5 * Math.sin(this.sustainClock * 18 + lane) : 0.5;
+
+      if (waiting) {
+        ctx.beginPath();
+        ctx.ellipse(cx, g.judgeY, laneW * (0.36 + 0.05 * pulse), 12 * u, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = whiteRgba(0.6 + 0.4 * pulse);
+        ctx.lineWidth = Math.max(1.5, 2.5 * u);
+        ctx.stroke();
+        ctx.font = '600 12px "IBM Plex Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = darkRgba(0.88);
+        ctx.fillRect(cx - 22, g.receptorBackY - 28, 44, 20);
+        ctx.fillStyle = '#F4F2ED';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('HOLD', cx, g.receptorBackY - 18);
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'start';
+        continue;
+      }
+
+      if (running) this.laneGlow[lane] = Math.max(this.laneGlow[lane], 0.7 + 0.3 * pulse);
+      // Wider than a fingertip, so the sustain still reads under a thumb.
+      ctx.beginPath();
+      ctx.ellipse(cx, g.judgeY, laneW * (0.56 + 0.08 * pulse), (19 + 6 * pulse) * u, 0, 0, Math.PI * 2);
+      ctx.fillStyle = laneRgba(lane, 0.24);
+      ctx.fill();
+      ctx.strokeStyle = laneRgba(lane, 0.55 + 0.35 * pulse);
+      ctx.lineWidth = Math.max(1.2, 2 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(cx, g.judgeY, laneW * (0.34 + 0.07 * pulse), (10 + 4 * pulse) * u, 0, 0, Math.PI * 2);
+      ctx.fillStyle = laneRgba(lane, 0.6);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(cx, g.judgeY, laneW * (0.17 + 0.03 * pulse), (4 + 2 * pulse) * u, 0, 0, Math.PI * 2);
+      ctx.fillStyle = whiteRgba(0.92);
+      ctx.fill();
+
+      // One spark off each side of the flare.
+      for (let side = -1; spark && side <= 1; side += 2) {
+        const p = this.particles[this.particleCursor];
+        this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+        if (!p.active) this.activeParticleCount++;
+        p.active = true;
+        p.x = cx + side * laneW * (0.2 + Math.random() * 0.2);
+        p.y = g.judgeY;
+        p.vx = side * (30 + Math.random() * 90);
+        p.vy = -(80 + Math.random() * 120);
+        p.life = 0;
+        p.maxLife = 0.24 + Math.random() * 0.2;
+        p.size = 3 + Math.random() * 2.5;
+        p.lane = lane;
+        p.isWhite = Math.random() < 0.35;
+      }
+    }
   }
 
   private drawEffects(

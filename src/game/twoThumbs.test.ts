@@ -78,15 +78,14 @@ test('demo highways never ask for a third thumb', () => {
   }
 });
 
-test('notes merged into one lane by the 4-lane view are hit by one tap', () => {
+test('neighbouring 5-lane notes stay two separate notes in the 4-lane view', () => {
   const base = DEMO_SONGS[0].song;
   const song = {
     ...base,
     nativeLaneCount: 5 as const,
     stems: { ...base.stems, guitar: [note('a', 1, 1), note('b', 1, 2)] },
   };
-  const state = { ...createInitialState(song, 4), phase: 'playing' as const, activeStem: 'guitar' as const };
-  const { state: after } = handleLanePress(state, getEffectiveLane(1, 4, 5), 1);
-  assert.equal(after.stems.guitar.noteStatus.a, 'hit');
-  assert.equal(after.stems.guitar.noteStatus.b, 'hit');
+  const state = createInitialState(song, 4);
+  const [a, b] = state.song.stems.guitar;
+  assert.notEqual(a.lane, b.lane);
 });

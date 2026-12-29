@@ -5,6 +5,8 @@ import {
   EngineState,
   HIT_WINDOW_EARLY,
   HIT_WINDOW_LATE,
+  ActiveHold,
+  HOLD_REGRAB_SEC,
   HOLD_TAIL_GRACE,
   HighwaySong,
   LaneCount,
@@ -15,6 +17,22 @@ import {
   StemRuntimeState,
   SWITCH_GRACE_SEC,
 } from './types';
+import { laneView } from './laneLayout';
+
+/** Lift-off forgiveness, never more than a short sustain can spare. */
+export function tailGraceSec(lengthSec: number): number {
+  return Math.min(HOLD_TAIL_GRACE, lengthSec * 0.4);
+}
+
+/** Seconds of the tail that have crossed the line while being held. */
+export function sustainHeldSec(hold: ActiveHold, judgeTime: number): number {
+  if (hold.lifted) return hold.liftedSec ?? 0;
+  return Math.max(0, Math.min(hold.lengthSec, judgeTime - (hold.endTime - hold.lengthSec)));
+}
+
+function isCarried(hold: ActiveHold, judgeTime: number): boolean {
+  return judgeTime >= hold.endTime - tailGraceSec(hold.lengthSec);
+}
 
 /** Extra leniency (s) for a second finger landing on a chord that already triggered. */
 const CHORD_STRAGGLER_GRACE = 0.06;
@@ -340,7 +358,7 @@ export function createInitialState(
   };
 
   return {
-    song,
+    song: laneView(song, laneCount),
     laneCount,
     scrollSpeed,
     phase: 'title',
@@ -374,8 +392,28 @@ export function resetSongRuntime(state: EngineState): EngineState {
 
 export function setLaneCount(state: EngineState, laneCount: LaneCount): EngineState {
   if (state.laneCount === laneCount) return state;
+  const song = laneView(state.song, laneCount);
+  const runtime = state.stems[state.activeStem];
+  let stems = state.stems;
+  // Running sustains follow their notes into the new layout and wait for a finger.
+  if (runtime.activeHolds.length > 0) {
+    const laneOf = new Map(song.stems[state.activeStem].map((n) => [n.id, n.lane]));
+    const activeHolds = runtime.activeHolds.map((h) => {
+      const lane = laneOf.get(h.noteId) ?? 0;
+      return {
+        ...h,
+        triggerLane: lane,
+        lanes: [lane],
+        lifted: true,
+        liftedSec: sustainHeldSec(h, state.songTime - (state.inputOffsetSec ?? 0)),
+      };
+    });
+    stems = { ...stems, [state.activeStem]: { ...runtime, activeHolds } };
+  }
   return {
     ...state,
+    song,
+    stems,
     laneCount,
     pressedLanes: Array(laneCount).fill(false),
   };
@@ -409,30 +447,43 @@ export function advancePlayback(
   // Judging runs on the player's calibrated clock; drawing keeps the audio clock.
   const judgeTime = songTime - (state.inputOffsetSec ?? 0);
 
-  // 1. Complete active holds whose tail has passed the judgment line.
+  // 1. Settle active holds: carried to the end, or left without a finger too long.
   if (nextActiveHolds.length > 0) {
-    const remaining: typeof nextActiveHolds = [];
-    for (const hold of nextActiveHolds) {
-      if (judgeTime >= hold.endTime) {
-        if (nextNoteStatus === stemRuntime.noteStatus) {
-          nextNoteStatus = { ...stemRuntime.noteStatus };
-        }
-        nextNoteStatus[hold.noteId] = 'hit';
-        changed = true;
-        events.push({
-          type: 'hold_complete',
-          stem: activeId,
-          lanes: [hold.triggerLane],
-          songTime,
-          chord: Boolean(hold.chordId),
-          holdSec: hold.lengthSec,
-          changedNotes: [{ id: hold.noteId, status: 'hit' }],
-        });
-      } else {
-        remaining.push(hold);
+    const remaining: ActiveHold[] = [];
+    let holdsChanged = false;
+    for (let hold of nextActiveHolds) {
+      if (hold.lifted && hold.lanes.some((l) => state.pressedLanes[l])) {
+        const lane = hold.lanes.find((l) => state.pressedLanes[l])!;
+        hold = { ...hold, triggerLane: lane, lifted: false, regrabUntil: undefined };
+        holdsChanged = true;
+      } else if (hold.lifted && hold.regrabUntil === undefined) {
+        hold = { ...hold, regrabUntil: judgeTime + HOLD_REGRAB_SEC };
+        holdsChanged = true;
       }
+      const dropped = hold.lifted && judgeTime >= Math.min(hold.regrabUntil!, hold.endTime);
+      if (!dropped && (hold.lifted || judgeTime < hold.endTime)) {
+        remaining.push(hold);
+        continue;
+      }
+      if (nextNoteStatus === stemRuntime.noteStatus) {
+        nextNoteStatus = { ...stemRuntime.noteStatus };
+      }
+      const status = dropped ? 'missed' : 'hit';
+      nextNoteStatus[hold.noteId] = status;
+      if (dropped) nextDucked = true;
+      holdsChanged = true;
+      events.push({
+        type: dropped ? 'hold_fail' : 'hold_complete',
+        stem: activeId,
+        lanes: hold.lanes,
+        songTime,
+        chord: Boolean(hold.chordId),
+        holdSec: hold.lengthSec,
+        sustains: [{ noteId: hold.noteId, heldSec: dropped ? (hold.liftedSec ?? 0) : hold.lengthSec }],
+        changedNotes: [{ id: hold.noteId, status }],
+      });
     }
-    if (remaining.length !== nextActiveHolds.length) {
+    if (holdsChanged) {
       nextActiveHolds = remaining;
       changed = true;
     }
@@ -621,6 +672,9 @@ export function handleLanePress(
   const hitLanes: number[] = [];
   const changedNotes: NoteStatusDelta[] = [];
   let startedHold = false;
+  const chordLanes = Array.from(
+    new Set(members.map((m) => getEffectiveLane(m.lane, state.laneCount, state.song.nativeLaneCount)))
+  );
 
   for (const m of members) {
     if (nextNoteStatus[m.id] !== 'pending') continue;
@@ -635,6 +689,7 @@ export function handleLanePress(
         endTime: m.spotTime + m.length,
         triggerLane: lane,
         lengthSec: m.length,
+        lanes: m.chordId ? chordLanes : [effLane],
       });
       changedNotes.push({ id: m.id, status: 'holding' });
       startedHold = true;
@@ -677,8 +732,11 @@ export function handleLanePress(
 
 /**
  * Lane release handler (game-rules.md):
- * - Releasing before a hold's tail passes (minus small grace) fails the hold and ducks the stem.
+ * - Lifting within the tail grace carries the sustain: full points.
+ * - Lifting earlier ends it there: points earned so far are kept and the part is
+ *   cut until the next hit (Guitar Hero).
  * - Holding past the end is harmless (already completed by advancePlayback).
+ * - On a chord bar, another finger already on the chord takes the sustain over.
  */
 export function handleLaneRelease(
   state: EngineState,
@@ -698,71 +756,55 @@ export function handleLaneRelease(
 
   const activeId = state.activeStem;
   const stemRuntime = state.stems[activeId];
-  if (stemRuntime.activeHolds.length === 0) {
+  if (!stemRuntime.activeHolds.some((h) => h.triggerLane === lane && !h.lifted)) {
     return { state: { ...state, pressedLanes }, events: [] };
   }
 
-  const remaining = [];
+  const judgeTime = songTime - (state.inputOffsetSec ?? 0);
+  const remaining: ActiveHold[] = [];
   const nextNoteStatus = { ...stemRuntime.noteStatus };
-  let failedAny = false;
-  let completedAny = false;
-  let completedChord = false;
-  let failedChord = false;
-  let completedSec = 0;
-  let failedSec = 0;
   let nextDucked = stemRuntime.ducked;
-  const events: EngineFeedbackEvent[] = [];
-
-  const completedNotes: NoteStatusDelta[] = [];
-  const failedNotes: NoteStatusDelta[] = [];
+  const carried: ActiveHold[] = [];
+  const dropped: ActiveHold[] = [];
 
   for (const hold of stemRuntime.activeHolds) {
-    if (hold.triggerLane !== lane) {
+    if (hold.triggerLane !== lane || hold.lifted) {
       remaining.push(hold);
       continue;
     }
-    if (songTime - (state.inputOffsetSec ?? 0) >= hold.endTime - HOLD_TAIL_GRACE) {
+    const spare = hold.lanes.find((l) => pressedLanes[l]);
+    if (isCarried(hold, judgeTime)) {
       nextNoteStatus[hold.noteId] = 'hit';
-      completedAny = true;
-      completedSec += hold.lengthSec ?? 0;
-      completedNotes.push({ id: hold.noteId, status: 'hit' });
-      if (hold.chordId) completedChord = true;
+      carried.push(hold);
+    } else if (spare !== undefined) {
+      remaining.push({ ...hold, triggerLane: spare });
     } else {
       nextNoteStatus[hold.noteId] = 'missed';
-      failedAny = true;
-      failedSec += hold.lengthSec ?? 0;
-      failedNotes.push({ id: hold.noteId, status: 'missed' });
-      if (hold.chordId) failedChord = true;
       nextDucked = true;
+      dropped.push(hold);
     }
   }
 
-  if (!failedAny && !completedAny) {
-    return { state: { ...state, pressedLanes }, events: [] };
-  }
+  const report = (type: 'hold_complete' | 'hold_fail', holds: ActiveHold[]): EngineFeedbackEvent => ({
+    type,
+    stem: activeId,
+    lanes: Array.from(new Set(holds.flatMap((h) => h.lanes))),
+    songTime,
+    chord: holds.some((h) => Boolean(h.chordId)),
+    holdSec: holds.reduce((sum, h) => sum + h.lengthSec, 0),
+    sustains: holds.map((h) => ({
+      noteId: h.noteId,
+      heldSec: type === 'hold_complete' ? h.lengthSec : sustainHeldSec(h, judgeTime),
+    })),
+    changedNotes: holds.map((h) => ({
+      id: h.noteId,
+      status: type === 'hold_complete' ? 'hit' : 'missed',
+    })),
+  });
 
-  if (completedAny) {
-    events.push({
-      type: 'hold_complete',
-      stem: activeId,
-      lanes: [lane],
-      songTime,
-      chord: completedChord,
-      holdSec: completedSec,
-      changedNotes: completedNotes,
-    });
-  }
-  if (failedAny) {
-    events.push({
-      type: 'hold_fail',
-      stem: activeId,
-      lanes: [lane],
-      songTime,
-      chord: failedChord,
-      holdSec: failedSec,
-      changedNotes: failedNotes,
-    });
-  }
+  const events: EngineFeedbackEvent[] = [];
+  if (carried.length > 0) events.push(report('hold_complete', carried));
+  if (dropped.length > 0) events.push(report('hold_fail', dropped));
 
   return {
     state: {
@@ -784,7 +826,7 @@ export function handleLaneRelease(
 /**
  * Instant stem switch (game-rules.md):
  * - No queue; switches immediately if the target stem has a highway.
- * - Switching mid-hold abandons the hold, fails it, and ducks the PREVIOUS stem.
+ * - Switching mid-hold ends the sustain there; the points carried so far are kept.
  */
 export function switchStem(
   state: EngineState,
@@ -821,7 +863,11 @@ export function switchStem(
       lanes: Array.from(new Set(abandonedLanes)),
       songTime: state.songTime,
       chord: false,
-      holdSec: prevRuntime.activeHolds.reduce((sum, h) => sum + (h.lengthSec ?? 0), 0),
+      holdSec: prevRuntime.activeHolds.reduce((sum, h) => sum + h.lengthSec, 0),
+      sustains: prevRuntime.activeHolds.map((h) => ({
+        noteId: h.noteId,
+        heldSec: sustainHeldSec(h, state.songTime - (state.inputOffsetSec ?? 0)),
+      })),
       changedNotes: failedNotes,
       bySwitch: true,
     });
@@ -851,12 +897,42 @@ export function switchStem(
   };
 }
 
+/**
+ * Every finger is gone (pause, lost focus, tab hidden). Running sustains do not
+ * play themselves out: they wait for a finger again, unless already carried.
+ */
 export function clearAllPressedLanes(state: EngineState): EngineState {
-  if (!state.pressedLanes.some(Boolean)) return state;
+  const runtime = state.stems[state.activeStem];
+  const judgeTime = state.songTime - (state.inputOffsetSec ?? 0);
+  const loose = (h: ActiveHold) => !h.lifted && !isCarried(h, judgeTime);
+  const waiting = runtime.activeHolds.some((h) => loose(h) || h.regrabUntil !== undefined);
+  if (!waiting && !state.pressedLanes.some(Boolean)) return state;
+  const stems = waiting
+    ? {
+        ...state.stems,
+        [state.activeStem]: {
+          ...runtime,
+          activeHolds: runtime.activeHolds.map((h) =>
+            loose(h)
+              ? { ...h, lifted: true, liftedSec: sustainHeldSec(h, judgeTime), regrabUntil: undefined }
+              : { ...h, regrabUntil: undefined }
+          ),
+        },
+      }
+    : state.stems;
   return {
     ...state,
+    stems,
     pressedLanes: Array(state.laneCount).fill(false),
   };
+}
+
+/** Records a finger going down or up without judging it (during a countdown). */
+export function setLanePressed(state: EngineState, lane: number, pressed: boolean): EngineState {
+  if (lane < 0 || lane >= state.laneCount || state.pressedLanes[lane] === pressed) return state;
+  const pressedLanes = state.pressedLanes.slice();
+  pressedLanes[lane] = pressed;
+  return { ...state, pressedLanes };
 }
 
 export interface StemMissSummary {
@@ -886,7 +962,7 @@ export function finalizeSongEnd(state: EngineState): EngineState {
     const nextNoteStatus = { ...activeRuntime.noteStatus };
     for (const hold of activeRuntime.activeHolds) {
       if (nextNoteStatus[hold.noteId] === 'holding') {
-        nextNoteStatus[hold.noteId] = 'hit';
+        nextNoteStatus[hold.noteId] = hold.lifted ? 'missed' : 'hit';
       }
     }
     nextStems = {
