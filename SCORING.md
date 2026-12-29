@@ -117,3 +117,24 @@ Earned feats and a summary of the last run are kept too (from this version on).
 `game/scoring/achievements.ts` · `audio/scrollPrefs.ts`
 
 Tests: `npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts`
+
+## Grades and rating (`game/meta/grade.ts`)
+Grade from accuracy: C 62%, B 76%, A 86%, S 94%, SS 98%. A run that judged less
+than 80% of a typical (median) part is capped at A, and below 40% at C.
+Full combo: no misses or bad strums, 20+ hits, 80%+ of a typical part. All
+Pocket: a full combo with every hit in Pocket. Dropped sustains do not break it.
+
+Each stem has a level (1-15) from its note density. A run is worth the level of
+the parts played x an accuracy curve x participation x a short-song factor. The
+player rating sums your best 20 songs, each counting 8% less than the one above.
+Records from before grades show none until that song is finished again.
+
+## Daily setlist and streak (`game/meta/career.ts`)
+A run with 16+ hits counts. Every 5th streak day banks a rest day (max 2) that
+covers a missed one. 1 XP per note hit, 50 per goal, 100 for all three. Stored in
+`localStorage` (`stemline-career-v1`).
+
+## Practice drill (`game/meta/practice.ts`)
+Loops an 8-bar section at 60-100% speed: 90% hit moves up a step, under 60% moves
+down, 90% at full speed clears it. Real stems drop in pitch when slowed. Drills
+save nothing: no score, record, XP or streak.

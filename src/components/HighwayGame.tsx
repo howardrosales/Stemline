@@ -51,6 +51,26 @@ import { ResultsScreen, RunResult } from './ResultsScreen';
 import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
 import { ImportOutcome, MenuTab, SongMenu } from './SongMenu';
 import { SongStatsModal } from './SongStatsModal';
+import { PlayerChip, PlayerSheet } from './PlayerCard';
+import { DrillCleared, DrillView, PracticeHud } from './PracticeHud';
+import {
+  Career,
+  applyRun,
+  loadCareer,
+  localDay,
+  saveCareer,
+  withSetlist,
+} from '../game/meta/career';
+import { gradeRun, nextTarget, playerRating, typicalTargets } from '../game/meta/grade';
+import {
+  DRILL_LEAD_SEC,
+  DRILL_RATES,
+  DRILL_START_RATE,
+  Section,
+  judgePass,
+  trimSong,
+  weakSpot,
+} from '../game/meta/practice';
 import {
   ScrollPrefs,
   chooseSpeed,
@@ -106,11 +126,35 @@ function readSceneTake(): number {
   }
 }
 
+interface DrillRequest {
+  section: Section;
+  stem: StemId;
+}
+
+/** The running practice drill. `view` is the part React draws. */
+interface Drill extends DrillRequest {
+  full: PlayableSongBundle;
+  song: EngineState['song'];
+  hits: number;
+  misses: number;
+  view: DrillView;
+}
+
+const ratingOf = (records: RecordsMap) => playerRating(Object.values(records).map((r) => r.rating));
+
 function formatClock(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function setlistSongs(bundles: readonly PlayableSongBundle[]) {
+  return bundles.map((b) => ({
+    id: b.song.id,
+    title: b.song.title,
+    stemCount: SPATIAL_STEM_ORDER.filter((s) => b.song.stems[s].length > 0).length,
+  }));
 }
 
 export function HighwayGame() {
@@ -204,6 +248,13 @@ export function HighwayGame() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [showBackendFiles, setShowBackendFiles] = useState<boolean>(false);
   const [menuTab, setMenuTab] = useState<MenuTab>('mine');
+  const [career, setCareer] = useState<Career>(() => loadCareer());
+  const [playerOpen, setPlayerOpen] = useState<boolean>(false);
+  const playerOpenRef = useRef<boolean>(false);
+  playerOpenRef.current = playerOpen;
+  const drillRef = useRef<Drill | null>(null);
+  const [drillView, setDrillView] = useState<DrillView | null>(null);
+  const finishPassRef = useRef<() => void>(() => {});
 
   const lastUiSyncRef = useRef<{
     activeStem: StemId | null;
@@ -364,11 +415,19 @@ export function HighwayGame() {
           }
         }
         if (flushNow || hasDelta) {
-          const rate = s.phase === 'playing' && countdownRef.current <= 0 ? 1 : 0;
+          const rate =
+            s.phase === 'playing' && countdownRef.current <= 0 ? (drillRef.current?.view.rate ?? 1) : 0;
           renderer.flushSnapshot(s, rate);
         }
       }
 
+      const drill = drillRef.current;
+      if (drill) {
+        for (const ev of events) {
+          if (ev.type === 'hit' || ev.type === 'hold_start') drill.hits += 1;
+          else if (ev.type === 'miss' && !ev.stale) drill.misses += 1;
+        }
+      }
       const callouts = scorerRef.current?.apply(events) ?? [];
       for (const callout of callouts) celebrate(callout);
       if (events.length > 0) {
@@ -474,7 +533,104 @@ export function HighwayGame() {
     }
   }, [pauseGame, resumeGame]);
 
+  /** Starts (or restarts) one loop of the drill on a fresh copy of the section. */
+  const beginPass = useCallback(() => {
+    const drill = drillRef.current;
+    const audio = audioRef.current;
+    if (!drill || !audio) return;
+    const rate = drill.view.rate;
+    const fresh = createInitialState(
+      drill.song,
+      stateRef.current.laneCount,
+      scrollSpeedFor(scrollPrefsRef.current, drill.full.song)
+    );
+    const stem = stateRef.current.phase === 'title' ? drill.stem : stateRef.current.activeStem;
+    const startTime = drill.section.start - DRILL_LEAD_SEC * rate;
+    drill.hits = 0;
+    drill.misses = 0;
+    countdownRef.current = 0;
+    activePointersRef.current.clear();
+    scorerRef.current = null;
+    stateRef.current = {
+      ...fresh,
+      phase: 'playing',
+      activeStem: stem,
+      muted: stateRef.current.muted,
+      songTime: startTime,
+      // The calibration is real time; the drill clock runs slower.
+      inputOffsetSec: (inputOffsetRef.current / 1000) * rate,
+    };
+    audio.pause();
+    audio.restart();
+    audio.setRate(rate);
+    audio.setFocusMix(true, stem);
+    // Before 0:00 the game loop counts the lead-in and then starts the audio.
+    if (startTime >= 0) audio.start(startTime);
+    setCountdownDisplay(null);
+    setPhase('playing');
+    refreshRunUi();
+    syncStemUi();
+    syncBodyState('playing');
+    wakeRenderRef.current();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }, [refreshRunUi, syncBodyState, syncStemUi]);
+
+  const finishPass = useCallback(() => {
+    const drill = drillRef.current;
+    if (!drill) return;
+    const result = judgePass(drill.view.rate, drill.hits, drill.misses);
+    drill.view = {
+      ...drill.view,
+      rate: result.rate,
+      pass: drill.view.pass + 1,
+      last: result,
+      done: result.cleared,
+    };
+    setDrillView(drill.view);
+    if (!result.cleared) {
+      beginPass();
+      return;
+    }
+    audioRef.current?.pause();
+    activePointersRef.current.clear();
+    stateRef.current = clearAllPressedLanes({ ...stateRef.current, phase: 'paused' });
+    setPhase('paused');
+    syncBodyState('paused');
+  }, [beginPass, syncBodyState]);
+  finishPassRef.current = finishPass;
+
+  const changeDrillSpeed = useCallback(
+    (step: 1 | -1) => {
+      const drill = drillRef.current;
+      if (!drill) return;
+      const rate = DRILL_RATES[DRILL_RATES.indexOf(drill.view.rate) + step];
+      if (rate === undefined) return;
+      drill.view = { ...drill.view, rate, done: false };
+      setDrillView(drill.view);
+      beginPass();
+    },
+    [beginPass]
+  );
+
+  const restartDrill = useCallback(() => {
+    const drill = drillRef.current;
+    if (!drill) return;
+    drill.view = { ...drill.view, done: false };
+    setDrillView(drill.view);
+    beginPass();
+  }, [beginPass]);
+
+  const endDrill = useCallback(() => {
+    drillRef.current = null;
+    setDrillView(null);
+    audioRef.current?.setRate(1);
+  }, []);
+
   const restartGame = useCallback(() => {
+    if (drillRef.current) {
+      restartDrill();
+      return;
+    }
     countdownRef.current = 0;
     audioRef.current?.restart();
     const base = resetSongRuntime(stateRef.current);
@@ -509,7 +665,7 @@ export function HighwayGame() {
     syncBodyState('playing');
     wakeRenderRef.current();
     (document.activeElement as HTMLElement | null)?.blur?.();
-  }, [startRun, syncBodyState, syncStemUi]);
+  }, [restartDrill, startRun, syncBodyState, syncStemUi]);
 
   const selectAndPreviewBundle = useCallback(
     async (bundle: PlayableSongBundle, fromGesture = true) => {
@@ -520,6 +676,7 @@ export function HighwayGame() {
 
       const seq = ++decodeSeqRef.current;
       countdownRef.current = 0;
+      endDrill();
       previewPausedRef.current = false;
       setPreviewPaused(false);
       bundleRef.current = bundle;
@@ -601,7 +758,7 @@ export function HighwayGame() {
         }
       }, 250);
     },
-    [dealFreshScene, refreshRunUi, syncBodyState, syncStemUi]
+    [dealFreshScene, endDrill, refreshRunUi, syncBodyState, syncStemUi]
   );
 
   const handlePreviewIconClick = useCallback(
@@ -653,6 +810,7 @@ export function HighwayGame() {
     }
     decodeSeqRef.current += 1;
     countdownRef.current = 0;
+    endDrill();
     previewPausedRef.current = false;
     setPreviewPaused(false);
     activePointersRef.current.clear();
@@ -688,14 +846,14 @@ export function HighwayGame() {
       audio.setFocusMix(false, next.activeStem);
       audio.start(0);
     }
-  }, [dealFreshScene, refreshRunUi, syncBodyState, syncStemUi]);
+  }, [dealFreshScene, endDrill, refreshRunUi, syncBodyState, syncStemUi]);
 
   /**
    * Launches the playable chart for `bundle`. Reuses already-decoded menu preview
    * buffers when available so hitting Play is instantaneous.
    */
   const playBundle = useCallback(
-    async (requested: PlayableSongBundle) => {
+    async (requested: PlayableSongBundle, request?: DrillRequest) => {
       // A saved track may have been re-charted since this button's bundle was captured.
       const bundle =
         allBundlesRef.current.find((b) => b.song.id === requested.song.id) ?? requested;
@@ -705,6 +863,7 @@ export function HighwayGame() {
       }
       const seq = ++decodeSeqRef.current;
       countdownRef.current = 0;
+      endDrill();
       bundleRef.current = bundle;
       setSongId(bundle.song.id);
       saveUserPrefs({ lastSongId: bundle.song.id });
@@ -762,6 +921,27 @@ export function HighwayGame() {
         }
       }
 
+      if (request) {
+        previewPausedRef.current = false;
+        setPreviewPaused(false);
+        setRunResult(null);
+        setSummaryBest(null);
+        setFinale(false);
+        drillRef.current = {
+          ...request,
+          full: bundle,
+          song: trimSong(bundle.song, request.section),
+          hits: 0,
+          misses: 0,
+          view: { label: request.section.label, rate: DRILL_START_RATE, pass: 1, last: null, done: false },
+        };
+        setDrillView(drillRef.current.view);
+        // beginPass reads the phase to tell a new drill from a loop of this one.
+        stateRef.current = { ...base, phase: 'title' };
+        beginPass();
+        return;
+      }
+
       const geom = rendererRef.current?.getGeometry();
       const useCountdown = shouldStartWithCountdown(
         base.song,
@@ -794,7 +974,7 @@ export function HighwayGame() {
       wakeRenderRef.current();
       (document.activeElement as HTMLElement | null)?.blur?.();
     },
-    [startRun, syncBodyState, syncStemUi]
+    [beginPass, endDrill, startRun, syncBodyState, syncStemUi]
   );
 
   const openSettings = useCallback(() => {
@@ -986,7 +1166,10 @@ export function HighwayGame() {
   const handleChangeInputOffset = useCallback((ms: number) => {
     inputOffsetRef.current = ms;
     setInputOffsetMs(ms);
-    stateRef.current = { ...stateRef.current, inputOffsetSec: ms / 1000 };
+    stateRef.current = {
+      ...stateRef.current,
+      inputOffsetSec: (ms / 1000) * (drillRef.current?.view.rate ?? 1),
+    };
     saveUserPrefs({ inputOffsetMs: ms });
   }, []);
 
@@ -1041,6 +1224,26 @@ export function HighwayGame() {
       await updateStoredSong(song);
     }
   }, []);
+
+  // Today's goals, picked once the saved songs are known. Re-checked on each visit
+  // to the menu, so a tab left open overnight gets the new day's list.
+  useEffect(() => {
+    if (!libraryReady || phase !== 'title') return;
+    const current = loadCareer();
+    const next = withSetlist(current, localDay(), setlistSongs(allBundles), ratingOf(records));
+    if (next !== current) saveCareer(next);
+    setCareer(next);
+  }, [allBundles, libraryReady, phase, records]);
+
+  const openCareer = () => {
+    // A menu left open past midnight gets the new day's goals on the way in.
+    if (libraryReady) {
+      const next = withSetlist(loadCareer(), localDay(), setlistSongs(allBundles), ratingOf(records));
+      saveCareer(next);
+      setCareer(next);
+    }
+    setPlayerOpen(true);
+  };
 
   // Load persisted user tracks from IndexedDB on mount
   // New feats or mastery grow the highway as soon as the record is saved.
@@ -1186,7 +1389,7 @@ export function HighwayGame() {
           }
         } else if (s.songTime < 0) {
           // Short silent run-up after a start countdown (see getStartLeadInSec).
-          const nextTime = Math.min(0, s.songTime + dt);
+          const nextTime = Math.min(0, s.songTime + dt * (drillRef.current?.view.rate ?? 1));
           if (nextTime >= 0) audio.start(0);
           const { state: advanced, events } = advancePlayback(s, nextTime);
           stateRef.current = advanced;
@@ -1201,7 +1404,11 @@ export function HighwayGame() {
           const tick = audio.tick();
           // Usually the end of the file; earlier when only silence is left.
           const finishAt = finishTime(s.song);
-          if (tick.wrapped || tick.songTime >= finishAt) {
+          const drill = drillRef.current;
+          if (drill && (tick.wrapped || tick.songTime >= Math.min(drill.section.end + 0.3, finishAt))) {
+            // A drill loops instead of ending, and is never scored or recorded.
+            finishPassRef.current();
+          } else if (tick.wrapped || tick.songTime >= finishAt) {
             if (tick.wrapped || finishAt >= s.song.duration) audio.pause();
             else audio.fadeOut(END_FADE_SEC);
             countdownRef.current = 0;
@@ -1228,7 +1435,23 @@ export function HighwayGame() {
               scorer.finish(finishAt);
               const report = buildReport(scorer);
               // A run with nothing played is not worth recording.
-              const saved = report.totalHits > 0 ? commitRun(ended.song, report) : null;
+              const run = gradeRun(ended.song, report, finishAt);
+              const ratingBefore = ratingOf(loadRecords());
+              const saved = report.totalHits > 0 ? commitRun(ended.song, report, run) : null;
+              const after = loadRecords();
+              const rating = ratingOf(after);
+              const today = localDay();
+              const gain = applyRun(
+                withSetlist(loadCareer(), today, setlistSongs(allBundlesRef.current), ratingBefore),
+                today,
+                report,
+                run.grade,
+                ended.song.id
+              );
+              if (gain.xp > 0) {
+                saveCareer(gain.career);
+                setCareer(gain.career);
+              }
               if (saved) {
                 const bestResult = saveBestMisses(ended.song.id, report.totalMissed);
                 setSummaryBest(bestResult);
@@ -1242,6 +1465,14 @@ export function HighwayGame() {
                 previous: saved ? saved.previous : recordFor(loadRecords(), ended.song),
                 record: saved ? saved.record : recordFor(loadRecords(), ended.song),
                 duration: finishAt,
+                meta: {
+                  run,
+                  rating,
+                  ratingGain: rating - ratingBefore,
+                  target: nextTarget(report, run, typicalTargets(ended.song)),
+                  gain,
+                  weak: weakSpot(ended.song, report.marks),
+                },
               });
               setFinale(true);
               renderer.flare();
@@ -1287,7 +1518,9 @@ export function HighwayGame() {
 
       const renderState = stateRef.current;
       const clockRate =
-        renderState.phase === 'playing' && countdownRef.current <= 0 ? 1 : 0;
+        renderState.phase === 'playing' && countdownRef.current <= 0
+          ? (drillRef.current?.view.rate ?? 1)
+          : 0;
       renderer.render(renderState, dt, clockRate);
 
       if (renderer.isIdle(stateRef.current)) {
@@ -1385,6 +1618,23 @@ export function HighwayGame() {
         if (e.code === 'Escape') {
           e.preventDefault();
           setShowBackendFiles(false);
+        }
+        return;
+      }
+
+      if (playerOpenRef.current) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setPlayerOpen(false);
+        }
+        return;
+      }
+
+      // A finished drill waits for a button.
+      if (drillRef.current?.view.done) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          goToMenu();
         }
         return;
       }
@@ -1562,6 +1812,7 @@ export function HighwayGame() {
     [applyFeedbackEffects, liveSongTime]
   );
 
+  const rating = ratingOf(records);
   const currentSong = bundleRef.current.song;
   const songDefaultSpeed = defaultScrollSpeed(currentSong.bpm);
   const statsBundle = statsSongId ? allBundles.find((b) => b.song.id === statsSongId) : undefined;
@@ -1618,6 +1869,7 @@ export function HighwayGame() {
           onStats={setStatsSongId}
           onPlay={(bundle) => void playBundle(bundle)}
           onDelete={(e, id) => void handleDeleteTrack(e, id)}
+          playerChip={<PlayerChip rating={rating} career={career} onOpen={openCareer} />}
         />
       )}
 
@@ -1791,7 +2043,8 @@ export function HighwayGame() {
           </div>
 
           {/* Row 3: live score (hidden behind the results card once the song ends) */}
-          <div className={phase === 'ended' ? 'hidden' : 'contents'}>
+          {drillView && <PracticeHud view={drillView} onSpeed={changeDrillSpeed} onExit={goToMenu} />}
+          <div className={phase === 'ended' || drillView ? 'hidden' : 'contents'}>
             <RunHud
               ref={(handle) => {
                 hudRef.current = handle;
@@ -1829,7 +2082,7 @@ export function HighwayGame() {
 
       {/* PAUSED CUE — a frame at the screen edge plus a small glass pill under the judgment
           line, so the highway and upcoming notes stay completely uncovered. */}
-      {phase === 'paused' && !settingsOpen && (
+      {phase === 'paused' && !settingsOpen && !drillView?.done && (
         <div data-testid="paused-banner" className="pointer-events-none fixed inset-0 z-10">
           <div
             aria-hidden="true"
@@ -1876,6 +2129,30 @@ export function HighwayGame() {
           onApplyOffset={handleChangeInputOffset}
           onMenu={goToMenu}
           onReplay={restartGame}
+          onDrill={(spot) => void playBundle(bundleRef.current, spot)}
+        />
+      )}
+
+      {drillView?.done && !settingsOpen && (
+        <DrillCleared
+          label={drillView.label}
+          onPlaySong={() => void playBundle(drillRef.current?.full ?? bundleRef.current)}
+          onAgain={restartDrill}
+          onExit={goToMenu}
+        />
+      )}
+
+      {phase === 'title' && playerOpen && (
+        <PlayerSheet
+          rating={rating}
+          career={career}
+          onPlaySong={(id) => {
+            const bundle = allBundles.find((b) => b.song.id === id);
+            if (!bundle || bundleLoading) return;
+            setPlayerOpen(false);
+            void playBundle(bundle);
+          }}
+          onClose={() => setPlayerOpen(false)}
         />
       )}
 
@@ -1892,6 +2169,10 @@ export function HighwayGame() {
             void playBundle(statsBundle);
           }}
           onClose={() => setStatsSongId(null)}
+          onDrill={(spot) => {
+            setStatsSongId(null);
+            void playBundle(statsBundle, spot);
+          }}
         />
       )}
 

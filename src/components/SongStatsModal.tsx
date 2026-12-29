@@ -5,6 +5,9 @@ import { SongRecord } from '../audio/runRecords';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { featStatus, stemGoals, suggestedGoals } from '../game/scoring/achievements';
 import { MASTERY_ACCURACY } from '../game/scoring/report';
+import { stemLevels } from '../game/meta/grade';
+import { Section, busiestStem, sectionsFor } from '../game/meta/practice';
+import { GradeBadge } from './GradeBadge';
 import {
   JUDGEMENT_POINTS,
   POCKET_SEC,
@@ -12,12 +15,12 @@ import {
   TIGHT_SEC,
   lockSeconds,
 } from '../game/scoring/scorer';
-import { HIT_WINDOW_EARLY, HighwaySong, STEM_LABELS } from '../game/types';
+import { HIT_WINDOW_EARLY, HighwaySong, STEM_LABELS, StemId as HighwayStem } from '../game/types';
 import { Heading, RecentScores, StatTile, TabPanel, Tabs, num, percent } from './summaryUi';
 
 const ms = (sec: number) => Math.round(sec * 1000);
 
-type Tab = 'best' | 'mastery' | 'feats' | 'history';
+type Tab = 'best' | 'drill' | 'mastery' | 'feats' | 'history';
 
 export function SongStatsModal({
   song,
@@ -27,6 +30,7 @@ export function SongStatsModal({
   playDisabled,
   onPlay,
   onClose,
+  onDrill,
 }: {
   song: HighwaySong;
   record: SongRecord | null;
@@ -35,6 +39,7 @@ export function SongStatsModal({
   playDisabled: boolean;
   onPlay: () => void;
   onClose: () => void;
+  onDrill: (spot: { section: Section; stem: HighwayStem }) => void;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => closeRef.current?.focus(), []);
@@ -99,6 +104,7 @@ export function SongStatsModal({
             onChange={setTab}
             items={[
               { id: 'best', label: 'Best' },
+              { id: 'drill', label: 'Drill' },
               { id: 'mastery', label: 'Mastery' },
               { id: 'feats', label: 'Feats' },
               { id: 'history', label: 'History' },
@@ -115,6 +121,11 @@ export function SongStatsModal({
               <div className="mt-1 text-xs text-[#F4F2ED]/55">
                 {record ? 'your best score' : 'No score yet. Press play to set one.'}
               </div>
+              {record?.grade && (
+                <div className="mt-2 flex justify-center">
+                  <GradeBadge grade={record.grade} lamp={record.lamp} large />
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               <StatTile label="accuracy">
@@ -137,6 +148,36 @@ export function SongStatsModal({
                 </ul>
               )}
             </section>
+          </TabPanel>
+
+          <TabPanel name="song" id="drill" active={tab}>
+            <p className="text-xs text-[#F4F2ED]/55">
+              Loop one section, slowed down. It speeds up as you clear it. Drills are not scored.
+            </p>
+            <ul className="space-y-1.5">
+              {sectionsFor(song).map((section) => {
+                const stem = busiestStem(song, section);
+                return (
+                  <li key={section.index}>
+                    <button
+                      type="button"
+                      data-drill-section={section.index}
+                      disabled={playDisabled}
+                      onClick={() => onDrill({ section, stem })}
+                      className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl bg-[#F4F2ED]/[0.05] px-3 py-2 text-left hover:bg-[#F4F2ED]/10 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                    >
+                      <span className="text-sm font-semibold tabular-nums text-[#F4F2ED]">
+                        Section {section.index + 1}
+                        <span className="ml-2 font-mono text-[11px] font-normal text-[#F4F2ED]/50">{section.label}</span>
+                      </span>
+                      <span className="text-xs font-semibold" style={{ color: STEM_THEMES[stem].accent }}>
+                        {STEM_LABELS[stem]}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </TabPanel>
 
           <TabPanel name="song" id="mastery" active={tab}>
@@ -170,7 +211,7 @@ export function SongStatsModal({
                       />
                     </div>
                     <p className="mt-1.5 text-[11px] tabular-nums text-[#F4F2ED]/45">
-                      Hit {s.masteryNotes} of {s.notes} notes · lock with {s.lockHits} clean hits
+                      Lv {stemLevels(song)[s.stem]} · Hit {s.masteryNotes} of {s.notes} notes · lock with {s.lockHits} clean hits
                     </p>
                   </li>
                 );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import {
   FolderUp,
   Loader2,
@@ -13,6 +13,7 @@ import { ImportProgress } from '../audio/bundleImport';
 import { RecordsMap } from '../audio/runRecords';
 import { PlayableSongBundle, RealStemSongBundle } from '../audio/stemSynth';
 import { DEMO_SONGS } from '../game/demoSongs';
+import { levelRangeLabel } from '../game/meta/grade';
 import { SPATIAL_STEM_ORDER } from '../game/types';
 import { LibraryPanel } from './LibraryPanel';
 import { SongRecordLine } from './SongRecordLine';
@@ -50,6 +51,8 @@ interface SongMenuProps {
   onStats: (songId: string) => void;
   onPlay: (bundle: PlayableSongBundle) => void;
   onDelete: (e: React.MouseEvent, songId: string) => void;
+  /** Rating, streak and daily goals, shown in the header. */
+  playerChip: ReactNode;
 }
 
 function formatClock(seconds: number): string {
@@ -140,7 +143,8 @@ export function SongMenu(props: SongMenuProps) {
         >
           <div className="truncate text-sm font-semibold text-[#F4F2ED]">{song.title}</div>
           <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
-            {stemCount} stems · {Math.round(song.bpm)} bpm · {formatClock(song.duration)}
+            <span className="text-[#F4F2ED]/80">{levelRangeLabel(song)}</span> · {stemCount} stems ·{' '}
+            {Math.round(song.bpm)} bpm · {formatClock(song.duration)}
           </div>
           <SongRecordLine song={song} records={props.records} bestMissed={props.bestMissesMap[song.id]} />
         </button>
@@ -221,8 +225,15 @@ export function SongMenu(props: SongMenuProps) {
         }
       }}
     >
-      <header className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-3 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-6 sheet:bg-gradient-to-b sheet:from-[#0B0D10]/90 sheet:to-transparent">
-        <svg width="132" height="32" viewBox="0 0 148 36" role="img" aria-label="Stemline" className="shrink-0">
+      <header className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-6 sheet:bg-gradient-to-b sheet:from-[#0B0D10]/90 sheet:to-transparent">
+        <svg
+          width="132"
+          height="32"
+          viewBox="0 0 148 36"
+          role="img"
+          aria-label="Stemline"
+          className="shrink-0 max-[389px]:h-6 max-[389px]:w-[99px]"
+        >
           <line x1="2" y1="31" x2="146" y2="31" stroke="#F4F2ED" strokeOpacity="0.2" strokeWidth="1.5" />
           <line x1="2" y1="31" x2="54" y2="31" stroke="#E5A93C" strokeWidth="2.5" strokeLinecap="round" />
           <text
@@ -237,6 +248,8 @@ export function SongMenu(props: SongMenuProps) {
             Stemline
           </text>
         </svg>
+
+        {props.playerChip}
 
         <div className="flex shrink-0 items-center gap-2">
           <button

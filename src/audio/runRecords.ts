@@ -2,6 +2,7 @@
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RECORD_COVERAGE, RunReport } from '../game/scoring/report';
 import { PACE_STEP_SEC } from '../game/scoring/scorer';
+import { Grade, Lamp, RunGrade, bestGrade, bestLamp } from '../game/meta/grade';
 
 const KEY = 'stemline-records-v1';
 
@@ -38,6 +39,10 @@ export interface SongRecord {
   /** Every feat earned on this chart. Missing on records saved before feats were kept. */
   feats?: string[];
   last?: LastRun;
+  /** Best grade, lamp and rating. Missing until a run is finished after grades arrived. */
+  grade?: Grade;
+  lamp?: Lamp;
+  rating?: number;
 }
 
 export type RecordsMap = Record<string, SongRecord>;
@@ -112,7 +117,8 @@ function summarise(report: RunReport): LastRun {
 /** Saves a completed run. `previous` is the record as it stood before this run. */
 export function commitRun(
   song: HighwaySong,
-  report: RunReport
+  report: RunReport,
+  run?: RunGrade
 ): { previous: SongRecord | null; record: SongRecord } {
   const records = loadRecords();
   const previous = recordFor(records, song);
@@ -144,6 +150,9 @@ export function commitRun(
     recent: [...(previous?.recent ?? []), report.score].slice(-8),
     feats: [...new Set([...(previous?.feats ?? []), ...report.feats.map((f) => f.name)])],
     last: summarise(report),
+    grade: run ? bestGrade(previous?.grade, run.grade) : previous?.grade,
+    lamp: run ? bestLamp(previous?.lamp, run.lamp) : previous?.lamp,
+    rating: run ? Math.max(previous?.rating ?? 0, run.rating) : previous?.rating,
   };
   records[song.id] = record;
   writeRecords(records);

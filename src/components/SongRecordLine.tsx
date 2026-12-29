@@ -2,6 +2,7 @@
 import { chartSignature, RecordsMap } from '../audio/runRecords';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { HighwaySong, SPATIAL_STEM_ORDER, STEM_LABELS } from '../game/types';
+import { GradeBadge } from './GradeBadge';
 
 export function SongRecordLine({
   song,
@@ -23,6 +24,7 @@ export function SongRecordLine({
     >
       {rec && (
         <>
+          {rec.grade && <GradeBadge grade={rec.grade} lamp={rec.lamp} />}
           <span className="font-semibold text-[#E5A93C]">
             {rec.bestScore.toLocaleString('en-US')}
           </span>
@@ -51,7 +53,7 @@ export function SongRecordLine({
         </span>
       )}
       {rec && (
-        <span className="text-[#F4F2ED]/40">
+        <span className="text-[#F4F2ED]/40 max-sm:hidden">
           {rec.plays} {rec.plays === 1 ? 'play' : 'plays'}
         </span>
       )}

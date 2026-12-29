@@ -17,6 +17,10 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **A road you build by playing:** Clean play raises the road through Kerbs, Guard rails, Roadside and Overdrive, each made from the current venue's materials and paced to the length of the song. Beside it, things grow beat by beat out of how you actually play, with no final form. Milestones rumble the scenery and trigger a set piece (overpass, skyburst or light run). Misses wear the road back down.
 - **Scoring, locks & personal bests:** Pocket/Tight/Early/Late timing judgements, streak multipliers, per-stem lock meters (+1× each, +2× Full Band), live pace comparison against your best run, and local records saved in `localStorage`.
 - **Song cards:** The trophy button on each track shows bests, mastery, feats and goals without playing.
+- **Grades, lamps and levels:** D to SS per run, Full combo and All Pocket lamps, and a level range on every song.
+- **Player rating:** grows with your best run on each song; harder parts and cleaner play are worth more.
+- **Daily setlist and streak:** three goals a day, a day streak with banked rest days, and a career level.
+- **Practice drill:** loops your weakest (or any) section slowed down and speeds up as you clear it. Never scored.
 - **Per-song scroll speed:** A gentle tempo-based default that the player can override and save.
 
 ---
@@ -105,7 +109,7 @@ npm run lint
 npm run build
 
 # Run unit tests
-npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts src/library/*.test.ts
+npx tsx --test src/game/*.test.ts src/game/meta/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts src/library/*.test.ts
 ```
 
 ---
@@ -117,6 +121,7 @@ npx tsx --test src/game/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.
 - `src/game/charter/` — audio-driven charting DSP pipeline and Web Worker
 - `src/game/rendering/` — `OffscreenCanvas` worker, painter, geometry, palette, stem venues (`atmosphere.ts`), and the road (`roadProgress.ts`, `roadGrowth.ts`, `roadStyle.ts`, `roadside.ts`, `roadWild.ts`, `roadSprites.ts`, `roadEvents.ts`)
 - `src/game/scoring/` — scoring engine and end-of-run reports
+- `src/game/meta/` — grades and rating, daily setlist and streak, practice drill rules
 - `src/audio/` — Web Audio stem playback, bundle import, IndexedDB library storage, and local records
 - `src/library/` — browser client for the shared library and bundle repacking
 - `server.ts` & `server/library/` — web server and shared library API

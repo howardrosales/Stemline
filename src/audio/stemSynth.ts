@@ -172,6 +172,8 @@ export class StemAudioEngine {
   private nextEventIdx = 0;
   private sortedEvents: SynthEvent[] = [];
   private loopCount = 0;
+  /** Song seconds per real second. Below 1 only in practice drills. */
+  private rate = 1;
   private focusMode = false;
   private activeStem: StemId = 'drums';
   private stemMuted: Record<StemId, boolean> = {
@@ -250,7 +252,7 @@ export class StemAudioEngine {
   unlockFromGesture(): void {
     if (this.ctx && this.ctx.state !== 'running') {
       if (this.running && !this.usingCtxClock) {
-        this.anchorPerfTime = performance.now() / 1000 - this.pausedSongTime;
+        this.anchorPerfTime = performance.now() / 1000 - this.pausedSongTime / this.rate;
       }
       void this.ctx.resume().catch(() => {});
     } else if (!this.ctx) {
@@ -283,6 +285,7 @@ export class StemAudioEngine {
     this.sortedEvents = isDemoBundle(bundle)
       ? [...bundle.synthEvents].sort((a, b) => a.time - b.time)
       : [];
+    this.rate = 1;
     this.pausedSongTime = 0;
     this.nextEventIdx = 0;
     this.loopCount = 0;
@@ -346,7 +349,7 @@ export class StemAudioEngine {
   private startBufferSources(ctx: AudioContext, fromSongTime: number): void {
     this.stopBufferSources();
     const startAt = ctx.currentTime + 0.015;
-    this.anchorCtxTime = startAt - fromSongTime;
+    this.anchorCtxTime = startAt - fromSongTime / this.rate;
 
     for (const stem of SPATIAL_STEM_ORDER) {
       const buffer = this.decodedStems[stem];
@@ -356,6 +359,7 @@ export class StemAudioEngine {
 
       const src = ctx.createBufferSource();
       src.buffer = buffer;
+      src.playbackRate.value = this.rate;
       src.connect(dest);
       src.start(startAt, Math.max(0, fromSongTime));
       this.activeSources.push(src);
@@ -364,6 +368,7 @@ export class StemAudioEngine {
     if (this.decodedBacking && this.backingGain && fromSongTime < this.decodedBacking.duration) {
       const vSrc = ctx.createBufferSource();
       vSrc.buffer = this.decodedBacking;
+      vSrc.playbackRate.value = this.rate;
       vSrc.connect(this.backingGain);
       vSrc.start(startAt, Math.max(0, fromSongTime));
       this.activeSources.push(vSrc);
@@ -399,6 +404,19 @@ export class StemAudioEngine {
     }
   }
 
+  /**
+   * Tape-style speed: real stems drop in pitch when slowed, synth demos only
+   * slow down. load() puts it back to 1.
+   */
+  setRate(rate: number): void {
+    const next = Math.max(0.5, Math.min(1, rate));
+    if (next === this.rate) return;
+    const wasRunning = this.running;
+    this.pause();
+    this.rate = next;
+    if (wasRunning) this.start();
+  }
+
   start(fromSongTime = this.pausedSongTime): void {
     this.cancelFade();
     const ctx = this.ensureContext();
@@ -407,12 +425,12 @@ export class StemAudioEngine {
     this.pausedSongTime = fromSongTime;
     this.nextEventIdx = this.sortedEvents.findIndex((e) => e.time >= fromSongTime);
     if (this.nextEventIdx === -1) this.nextEventIdx = this.sortedEvents.length;
-    this.anchorPerfTime = performance.now() / 1000 - fromSongTime;
+    this.anchorPerfTime = performance.now() / 1000 - fromSongTime / this.rate;
     if (ctx && ctx.state === 'running') {
       if (!isDemoBundle(this.bundle) && this.hasDecodedAudio()) {
         this.startBufferSources(ctx, fromSongTime);
       } else {
-        this.anchorCtxTime = ctx.currentTime - fromSongTime;
+        this.anchorCtxTime = ctx.currentTime - fromSongTime / this.rate;
       }
       this.usingCtxClock = true;
     } else {
@@ -425,9 +443,7 @@ export class StemAudioEngine {
     this.stopBufferSources();
     this.cancelFade();
     if (this.bundle) {
-      const elapsed = this.usingCtxClock && this.ctx
-        ? this.ctx.currentTime - this.anchorCtxTime
-        : performance.now() / 1000 - this.anchorPerfTime;
+      const elapsed = this.getSongTime();
       this.pausedSongTime = Math.max(0, Math.min(this.bundle.song.duration, elapsed));
     }
     this.running = false;
@@ -534,9 +550,11 @@ export class StemAudioEngine {
   /** Live song position for judging a tap (no side effects, unlike tick()). */
   getSongTime(): number {
     if (!this.running) return this.pausedSongTime;
-    return this.usingCtxClock && this.ctx
-      ? this.ctx.currentTime - this.anchorCtxTime
-      : performance.now() / 1000 - this.anchorPerfTime;
+    const real =
+      this.usingCtxClock && this.ctx
+        ? this.ctx.currentTime - this.anchorCtxTime
+        : performance.now() / 1000 - this.anchorPerfTime;
+    return real * this.rate;
   }
 
   /**
@@ -557,25 +575,25 @@ export class StemAudioEngine {
 
     if (audioReady && !this.usingCtxClock && this.ctx) {
       // Smooth handoff from fallback wall clock -> Web Audio clock
-      const currentSongTime = Math.max(0, Math.min(duration, perfNow - this.anchorPerfTime));
+      const currentSongTime = Math.max(0, Math.min(duration, (perfNow - this.anchorPerfTime) * this.rate));
       if (!isDemoBundle(this.bundle) && this.hasDecodedAudio()) {
         this.startBufferSources(this.ctx, currentSongTime);
       } else {
-        this.anchorCtxTime = this.ctx.currentTime - currentSongTime;
+        this.anchorCtxTime = this.ctx.currentTime - currentSongTime / this.rate;
       }
       this.usingCtxClock = true;
       this.nextEventIdx = this.sortedEvents.findIndex((e) => e.time >= currentSongTime);
       if (this.nextEventIdx === -1) this.nextEventIdx = this.sortedEvents.length;
     } else if (!audioReady && this.usingCtxClock) {
       const currentSongTime = this.pausedSongTime;
-      this.anchorPerfTime = perfNow - currentSongTime;
+      this.anchorPerfTime = perfNow - currentSongTime / this.rate;
       this.usingCtxClock = false;
     }
 
     let songTime =
       audioReady && this.ctx
-        ? Math.max(0, this.ctx.currentTime - this.anchorCtxTime)
-        : perfNow - this.anchorPerfTime;
+        ? Math.max(0, this.ctx.currentTime - this.anchorCtxTime) * this.rate
+        : (perfNow - this.anchorPerfTime) * this.rate;
 
     let wrapped = false;
     if (songTime >= duration) {
@@ -584,10 +602,10 @@ export class StemAudioEngine {
         if (!isDemoBundle(this.bundle) && this.hasDecodedAudio()) {
           this.startBufferSources(this.ctx, songTime);
         } else {
-          this.anchorCtxTime += duration;
+          this.anchorCtxTime += duration / this.rate;
         }
       } else {
-        this.anchorPerfTime += duration;
+        this.anchorPerfTime += duration / this.rate;
       }
       this.nextEventIdx = 0;
       this.loopCount += 1;
@@ -596,15 +614,18 @@ export class StemAudioEngine {
 
     // Lookahead scheduler runs only for synth demo songs when AudioContext is unlocked
     if (audioReady && this.ctx && isDemoBundle(this.bundle)) {
-      const horizon = songTime + LOOKAHEAD_SEC;
+      const horizon = songTime + LOOKAHEAD_SEC * this.rate;
       while (
         this.nextEventIdx < this.sortedEvents.length &&
         this.sortedEvents[this.nextEventIdx].time <= horizon
       ) {
         const ev = this.sortedEvents[this.nextEventIdx];
-        const when = this.anchorCtxTime + ev.time;
+        const when = this.anchorCtxTime + ev.time / this.rate;
         if (when >= this.ctx.currentTime - 0.04) {
-          this.scheduleEvent(ev, Math.max(this.ctx.currentTime, when));
+          this.scheduleEvent(
+            this.rate === 1 ? ev : { ...ev, duration: ev.duration / this.rate },
+            Math.max(this.ctx.currentTime, when)
+          );
         }
         this.nextEventIdx += 1;
       }

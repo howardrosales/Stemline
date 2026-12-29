@@ -3,10 +3,14 @@
  * detail waits behind three tabs: highlights, timing and the band.
  */
 import { useState } from 'react';
-import { ChevronDown, RotateCcw, Target } from 'lucide-react';
+import { ChevronDown, RotateCcw, Share2, Target } from 'lucide-react';
 import { SongRecord } from '../audio/runRecords';
 import { BestMissesResult } from '../audio/trackLibraryStorage';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
+import { CareerGain } from '../game/meta/career';
+import { LAMP_LABELS, RunGrade } from '../game/meta/grade';
+import { WeakSpot } from '../game/meta/practice';
+import { GradeBadge } from './GradeBadge';
 import {
   MASTERY_ACCURACY,
   MASTERY_COVERAGE,
@@ -31,6 +35,15 @@ export interface RunResult {
   previous: SongRecord | null;
   record: SongRecord | null;
   duration: number;
+  meta?: {
+    run: RunGrade;
+    rating: number;
+    ratingGain: number;
+    /** The next mark within reach, in words. */
+    target: string | null;
+    gain: CareerGain;
+    weak: WeakSpot | null;
+  };
 }
 
 function offsetText(ms: number): string {
@@ -241,6 +254,7 @@ export function ResultsScreen({
   onApplyOffset,
   onMenu,
   onReplay,
+  onDrill,
 }: {
   title: string;
   result: RunResult;
@@ -249,10 +263,13 @@ export function ResultsScreen({
   onApplyOffset: (ms: number) => void;
   onMenu: () => void;
   onReplay: () => void;
+  onDrill: (spot: WeakSpot) => void;
 }) {
   const { report, previous, record } = result;
   const [tab, setTab] = useState<Tab>('highlights');
   const [appliedOffset, setAppliedOffset] = useState<number | null>(null);
+  const [shared, setShared] = useState<string | null>(null);
+  const meta = result.meta;
   const shownScore = useCountUp(report.score);
   const newBest = report.totalHits > 0 && previous !== null && report.score > previous.bestScore;
   const judged = [
@@ -278,6 +295,23 @@ export function ResultsScreen({
     .sort((a, b) => (b.accuracy ?? 0) - (a.accuracy ?? 0))[0];
   const [goal, ...moreGoals] = nextGoals(result);
 
+  const share = async () => {
+    if (!meta) return;
+    const lamp = LAMP_LABELS[meta.run.lamp];
+    const text = `Stemline · ${title}: ${meta.run.grade}${lamp ? ` (${lamp})` : ''}, ${num(report.score)} points, ${percent(report.accuracy)}. Can you beat it?`;
+    try {
+      // The share sheet on phones; the clipboard where there is none.
+      if (navigator.share) {
+        await navigator.share({ text });
+      } else {
+        await navigator.clipboard.writeText(text);
+        setShared('Copied!');
+      }
+    } catch (error) {
+      if ((error as Error).name !== 'AbortError') setShared('Could not share');
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -291,6 +325,21 @@ export function ResultsScreen({
           <div className="scroll-slim px-4 pb-3 pt-4 text-center compact:pb-1 compact:pt-2.5 wide:overflow-y-auto wide:border-r wide:border-[#F4F2ED]/8">
             <p className="truncate text-xs text-[#F4F2ED]/55">{title}</p>
             <h2 className="mt-0.5 text-2xl font-bold leading-tight text-[#F4F2ED] compact:text-xl">{headline(report)}</h2>
+
+            {meta && report.totalHits > 0 && (
+              <div data-testid="results-grade" className="mt-2 flex items-center justify-center gap-2.5 compact:mt-1">
+                <GradeBadge grade={meta.run.grade} lamp={meta.run.lamp} large />
+                <div className="text-left leading-tight">
+                  {meta.run.lamp !== 'none' && (
+                    <p className="text-sm font-bold text-[#F4F2ED]">{LAMP_LABELS[meta.run.lamp]}</p>
+                  )}
+                  <p className="text-xs tabular-nums text-[#F4F2ED]/60">
+                    Lv {Math.round(meta.run.level)} · rating {num(meta.rating)}
+                    {meta.ratingGain > 0 && <span className="font-bold text-[#63D9C9]"> +{num(meta.ratingGain)}</span>}
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div className="mt-3 flex items-center justify-center gap-4 compact:mt-2 wide:flex-col wide:gap-2 short:flex-row short:gap-3">
               <AccuracyRing accuracy={report.accuracy} slices={judged} />
@@ -355,6 +404,60 @@ export function ResultsScreen({
             </div>
             <div className="scroll-slim px-4 pb-4 pt-2 wide:min-h-0 wide:flex-1 wide:overflow-y-auto">
               <TabPanel name="results" id="highlights" active={tab}>
+                {meta?.target && (
+                  <p
+                    data-testid="results-target"
+                    className="flex gap-2.5 rounded-2xl bg-[#63D9C9]/10 px-3 py-3 text-[13px] font-semibold leading-snug text-[#F4F2ED]"
+                  >
+                    <Target className="mt-0.5 h-4 w-4 shrink-0 text-[#63D9C9]" aria-hidden="true" />
+                    {meta.target}
+                  </p>
+                )}
+
+                {meta?.weak && (
+                  <button
+                    type="button"
+                    data-testid="results-drill"
+                    onClick={() => onDrill(meta.weak!)}
+                    className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl bg-[#FF6A5C]/12 px-4 py-2 text-left ring-1 ring-[#FF6A5C]/40 hover:bg-[#FF6A5C]/20 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-[#F4F2ED]">Drill your weak spot</span>
+                      <span className="block text-xs text-[#F4F2ED]/65">
+                        {STEM_LABELS[meta.weak.stem]} {meta.weak.section.label} · {meta.weak.misses} missed
+                      </span>
+                    </span>
+                    <span aria-hidden="true" className="shrink-0 text-lg text-[#FF8A7C]">
+                      →
+                    </span>
+                  </button>
+                )}
+
+                {meta && meta.gain.xp > 0 && (
+                  <div data-testid="results-career" className="space-y-1 rounded-2xl bg-[#F4F2ED]/[0.05] px-4 py-3 text-[13px] text-[#F4F2ED]/80">
+                    {meta.gain.streakDay !== null && (
+                      <p className="font-semibold text-[#FF9A5C]">Day {meta.gain.streakDay} streak</p>
+                    )}
+                    {meta.gain.completed.map((label) => (
+                      <p key={label} className="text-[#63D9C9]">✓ {label}</p>
+                    ))}
+                    {meta.gain.setlistCleared && <p className="font-bold text-[#FFD86B]">Today's setlist cleared!</p>}
+                    {meta.gain.levelUp !== null && <p className="font-bold text-[#FFD86B]">Career level {meta.gain.levelUp}!</p>}
+                    <p className="text-xs text-[#F4F2ED]/50">+{num(meta.gain.xp)} XP</p>
+                  </div>
+                )}
+
+                {meta && report.totalHits > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void share()}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-[#F4F2ED]/[0.06] text-xs font-semibold text-[#F4F2ED]/80 hover:bg-[#F4F2ED]/10 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                  >
+                    <Share2 className="h-4 w-4" aria-hidden="true" />
+                    {shared ?? 'Challenge a friend'}
+                  </button>
+                )}
+
                 <div className="rounded-2xl bg-[#E5A93C]/10 px-4 py-3">
                   <p className="text-xs text-[#F4F2ED]/55">Your style tonight</p>
                   <p className="text-lg font-bold text-[#FFD86B]">{report.identity.title}</p>

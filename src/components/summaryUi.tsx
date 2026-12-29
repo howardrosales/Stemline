@@ -61,7 +61,7 @@ export function Tabs<T extends string>({
           aria-controls={`${name}-panel-${item.id}`}
           tabIndex={active === item.id ? 0 : -1}
           onClick={() => onChange(item.id)}
-          className={`relative min-h-[38px] flex-1 rounded-full px-2 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+          className={`relative min-h-[38px] flex-auto rounded-full px-1 text-[13px] max-[389px]:text-xs sm:flex-1 sm:px-2 font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
             active === item.id ? 'bg-[#F4F2ED] text-[#0B0D10]' : 'text-[#F4F2ED]/65 hover:text-[#F4F2ED]'
           }`}
         >
