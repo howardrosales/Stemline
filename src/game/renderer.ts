@@ -19,6 +19,7 @@ import {
 } from './rendering/sceneBuilder';
 import { IDLE_ROAD, RoadImpact, RoadSignals } from './rendering/roadProgress';
 import type { RoadSong } from './rendering/roadStyle';
+import { glide, snapshotCanvas } from './layoutGlide';
 
 function canUseOffscreenWorker(): boolean {
   if (typeof window === 'undefined') return false;
@@ -91,6 +92,11 @@ export class HighwayRenderer {
   private cachedRectLeft = 0;
   private cachedRectTop = 0;
   private rectDirty = true;
+  private host: HTMLElement;
+  /** Where the highway sat at its last layout; a glide starts from here. */
+  private boxLeft = 0;
+  private boxTop = 0;
+  private endGlide: (() => void) | null = null;
   private onRectInvalidate = () => {
     this.rectDirty = true;
   };
@@ -101,6 +107,9 @@ export class HighwayRenderer {
   };
 
   constructor(host: HTMLElement) {
+    this.host = host;
+    this.boxLeft = host.offsetLeft;
+    this.boxTop = host.offsetTop;
     this.canvas = this.createCanvas();
     host.appendChild(this.canvas);
 
@@ -152,6 +161,8 @@ export class HighwayRenderer {
         for (const entry of entries) {
           const { width, height } = entry.contentRect;
           if (width > 0 && height > 0) {
+            this.boxLeft = host.offsetLeft;
+            this.boxTop = host.offsetTop;
             this.resize(width, height);
           }
         }
@@ -223,6 +234,37 @@ export class HighwayRenderer {
     return this.mode;
   }
 
+  /**
+   * Call right after the host element was given a new place or size, before
+   * the browser paints. Lays the highway out again and, when `animate` is set,
+   * glides it there from where it was.
+   */
+  relayout(animate: boolean): void {
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    if (w <= 0 || h <= 0) return;
+    const from = { left: this.boxLeft, top: this.boxTop, geom: this.geom };
+    const left = this.host.offsetLeft;
+    const top = this.host.offsetTop;
+    this.boxLeft = left;
+    this.boxTop = top;
+    this.rectDirty = true;
+    const moved =
+      Math.abs(left - from.left) >= 1 ||
+      Math.abs(top - from.top) >= 1 ||
+      Math.abs(w - from.geom.w) >= 1 ||
+      Math.abs(h - from.geom.h) >= 1;
+    if (!moved) return;
+    this.endGlide?.();
+    this.endGlide = null;
+    // The still must be taken before the resize blanks the canvas.
+    const still = animate ? snapshotCanvas(this.canvas, from.geom) : null;
+    this.resize(w, h);
+    if (still) {
+      this.endGlide = glide(this.host, this.canvas, still, from, { left, top, geom: this.geom });
+    }
+  }
+
   private resize(w: number, h: number): void {
     const dpr = renderScale(w, h);
     if (
@@ -250,7 +292,8 @@ export class HighwayRenderer {
    */
   screenToLane(clientX: number, clientY: number, laneCount: number): number {
     if (this.rectDirty) {
-      const rect = this.canvas.getBoundingClientRect();
+      // The host, not the canvas: the canvas is transformed while it glides.
+      const rect = this.host.getBoundingClientRect();
       this.cachedRectLeft = rect.left;
       this.cachedRectTop = rect.top;
       this.rectDirty = false;
@@ -502,6 +545,7 @@ export class HighwayRenderer {
   }
 
   dispose(): void {
+    this.endGlide?.();
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.onWindowResize);
       window.removeEventListener('scroll', this.onRectInvalidate);

@@ -11,13 +11,16 @@
 @custom-variant compact (@media (max-height: 700px));
 /* A phone held sideways: every row of height counts. */
 @custom-variant short (@media (max-height: 540px));
-/* A phone held upright: the song menu is a bottom sheet and the highway preview
-   is laid out in the space above it. */
-@custom-variant sheet (@media (max-width: 639.98px) and (orientation: portrait) and (min-height: 560px));
+/* Where the song menu goes, so that the highway preview stays in view.
+   Upright screens (phones, tablets): a bottom sheet, highway above it.
+   Sideways and desktop screens: a column on the left, highway beside it. */
+@custom-variant sheet (@media (orientation: portrait) and (min-height: 560px));
+@custom-variant side (@media (orientation: landscape) and (min-width: 560px));
 
 :root {
-  /* Height of that sheet. The menu and the preview both read it. */
+  /* Sizes of that sheet and column. The menu and the preview both read them. */
   --menu-sheet: clamp(360px, 56vh, 520px);
+  --menu-side: clamp(320px, 40vw, 440px);
 }
 
 @supports (height: 100dvh) {
@@ -174,4 +177,92 @@ select {
 }
 @keyframes ring-draw {
   from { stroke-dashoffset: 327; }
+}
+
+/* Song menu in and out. Entrances only fill backwards: a transform left on the
+   menu would trap the fixed dialogs that open inside it. */
+@keyframes menu-fade {
+  from { opacity: 0; }
+}
+@keyframes menu-from-left {
+  from { opacity: 0; transform: translateX(-60%); }
+}
+@keyframes menu-from-below {
+  from { opacity: 0; transform: translateY(60%); }
+}
+@keyframes menu-from-above {
+  from { opacity: 0; transform: translateY(-40%); }
+}
+@keyframes menu-to-clear {
+  to { opacity: 0; }
+}
+@keyframes menu-to-left {
+  to { opacity: 0; transform: translateX(-105%); }
+}
+@keyframes menu-to-below {
+  to { opacity: 0; transform: translateY(105%); }
+}
+@keyframes menu-to-above {
+  to { opacity: 0; transform: translateY(-100%); }
+}
+
+.song-menu {
+  --menu-in-header: menu-fade;
+  --menu-in-body: menu-fade;
+  --menu-out-header: menu-to-clear;
+  --menu-out-body: menu-to-clear;
+}
+
+@media (orientation: portrait) and (min-height: 560px) {
+  .song-menu {
+    --menu-in-header: menu-from-above;
+    --menu-in-body: menu-from-below;
+    --menu-out-header: menu-to-above;
+    --menu-out-body: menu-to-below;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 560px) {
+  .song-menu {
+    --menu-in-header: menu-from-left;
+    --menu-in-body: menu-from-left;
+    --menu-out-header: menu-to-left;
+    --menu-out-body: menu-to-left;
+  }
+}
+
+.song-menu .menu-header {
+  animation: var(--menu-in-header) 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.song-menu .menu-body,
+.song-menu .menu-rail {
+  animation: var(--menu-in-body) 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.song-menu[data-menu-state='leaving'] {
+  animation: menu-leave-dim 0.4s ease forwards;
+}
+.song-menu[data-menu-state='leaving'] .menu-header {
+  animation: var(--menu-out-header) 0.38s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.song-menu[data-menu-state='leaving'] .menu-body,
+.song-menu[data-menu-state='leaving'] .menu-rail {
+  animation: var(--menu-out-body) 0.4s cubic-bezier(0.4, 0, 0.8, 1) forwards;
+}
+/* The full-screen dim (small windows only) clears with the menu. */
+@keyframes menu-leave-dim {
+  to { background-color: transparent; }
+}
+
+/* The in-game HUD arrives as the menu clears. */
+.hud-enter {
+  animation: menu-fade 0.4s ease 0.15s backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .song-menu,
+  .song-menu * ,
+  .hud-enter {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
 }

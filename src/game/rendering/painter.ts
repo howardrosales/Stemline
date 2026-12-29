@@ -93,8 +93,6 @@ interface TimingCue {
 const MAX_PARTICLES = 96;
 const MAX_RIPPLES = 16;
 const MAX_VISIBLE_NOTES = 256;
-/** The deck is see-through above this share of its length and solid below it. */
-const DECK_SOLID_AT = 0.22;
 /** Rows of blits used to hug the road's slanted edges. */
 const BLIT_BANDS = 8;
 /** A paused venue only drifts, and the menu preview needs no more than 60Hz. */
@@ -698,27 +696,13 @@ export class HighwayPainter {
   }
 
   /**
-   * The cached venue, minus what the solid part of the road is about to cover:
-   * on a phone that is close to half the screen not painted twice.
+   * The cached venue, always in ONE copy. It used to be cut into horizontal
+   * strips around the road to save fill, and on GPU canvases the strip borders
+   * showed up as hard lines across the sky and haze. One full-frame copy has no
+   * borders to show, and is cheap for any GPU.
    */
   private drawVenue(ctx: AnyCanvasCtx, layer: AnyCanvas): void {
-    const g = this.geom;
-    const pw = layer.width;
-    const ph = layer.height;
-    const solidY = g.topY + (g.bottomY - g.topY) * DECK_SOLID_AT + 1;
-    const split = Math.max(0, Math.min(ph, Math.ceil(solidY * g.dpr)));
-    this.copy(ctx, layer, 0, 0, pw, split);
-    for (let i = 0; i < BLIT_BANDS; i++) {
-      const y0 = split + Math.floor(((ph - split) * i) / BLIT_BANDS);
-      const y1 = split + Math.floor(((ph - split) * (i + 1)) / BLIT_BANDS);
-      if (y1 <= y0) continue;
-      // Narrowest at the top of the band; stay a little inside the road's edge.
-      const half = halfSpanAtY(g, y0 / g.dpr) - 2;
-      const left = Math.min(pw, Math.ceil((g.centerX - half) * g.dpr));
-      const right = Math.max(left, Math.floor((g.centerX + half) * g.dpr));
-      this.copy(ctx, layer, 0, y0, left, y1 - y0);
-      this.copy(ctx, layer, right, y0, pw - right, y1 - y0);
-    }
+    this.copy(ctx, layer, 0, 0, layer.width, layer.height);
   }
 
   /** The haze a new venue arrives through, in the colours of the one coming. */

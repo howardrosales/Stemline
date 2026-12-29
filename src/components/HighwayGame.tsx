@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Pause,
@@ -110,6 +110,8 @@ import {
   StemId,
 } from '../game/types';
 
+/** How long the song menu stays mounted to animate away (see index.css). */
+const MENU_EXIT_MS = 420;
 /** How long the last of the audio takes to fade when only silence would follow. */
 const END_FADE_SEC = 1.8;
 const SCENE_TAKE_KEY = 'stemline-scene-take';
@@ -1587,6 +1589,26 @@ export function HighwayGame() {
     };
   }, [applyFeedbackEffects, refreshRunUi, startRun, syncBodyState]);
 
+  // The highway has one place in the menu and another in play. Move between them
+  // before the browser paints, so the new layout is never seen jumping in.
+  const inMenu = phase === 'title';
+  useLayoutEffect(() => {
+    rendererRef.current?.relayout(
+      venueMotionRef.current && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    );
+  }, [inMenu]);
+
+  // The menu outlives the title phase by one exit animation.
+  const [menuLingering, setMenuLingering] = useState<boolean>(true);
+  useEffect(() => {
+    if (inMenu) {
+      setMenuLingering(true);
+      return;
+    }
+    const timer = setTimeout(() => setMenuLingering(false), MENU_EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [inMenu]);
+
   // Keyboard bindings: osu!mania 4K (D F J K) & 5K (D F Space J K), 1-5 stem switch, Esc/P/Space(4K) pause toggle, M mute, R restart
   useEffect(() => {
     const keyMap4: Record<string, number> = {
@@ -1834,7 +1856,9 @@ export function HighwayGame() {
       <div
         ref={mountRef}
         className={`highway-surface absolute inset-0 ${
-          phase === 'title' ? 'sheet:bottom-[calc(var(--menu-sheet)-1rem)]' : ''
+          inMenu
+            ? 'side:left-[calc(var(--menu-side)-1rem)] sheet:bottom-[calc(var(--menu-sheet)-1rem)]'
+            : ''
         }`}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUpOrCancel}
@@ -1842,8 +1866,9 @@ export function HighwayGame() {
       />
 
       {/* PAGE 1: SONG MENU (my songs + shared library, with background preview) */}
-      {phase === 'title' && (
+      {(inMenu || menuLingering) && (
         <SongMenu
+          leaving={!inMenu}
           tab={menuTab}
           onTabChange={setMenuTab}
           importedBundles={importedBundles}
@@ -1875,7 +1900,7 @@ export function HighwayGame() {
 
       {/* PAGE 2: GAMEPLAY LOOP HUD — compact top strip leaving entire highway unobstructed */}
       {phase !== 'title' && (
-        <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col gap-2 px-3 pt-2.5 sm:px-5 sm:pt-3">
+        <div className="hud-enter pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col gap-2 px-3 pt-2.5 sm:px-5 sm:pt-3">
           {/* Row 1: Back to songs + quiet track info + top-right controls (Restart, Pause/Resume toggle, Mute, Settings) */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
