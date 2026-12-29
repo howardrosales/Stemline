@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
 
 export default defineConfig(() => {
   return {
@@ -19,14 +19,42 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
         },
       },
+      ((): Plugin => {
+        let skipWs = false;
+        return {
+          name: 'disable-unattached-middleware-hmr',
+          apply: 'serve',
+          config(cfg) {
+            const hmr = cfg.server?.hmr;
+            const hasAttachedServer =
+              typeof hmr === 'object' && hmr !== null && 'server' in hmr && Boolean(hmr.server);
+            if (cfg.server?.middlewareMode && !hasAttachedServer) {
+              return {server: {hmr: false, ws: false}};
+            }
+            return undefined;
+          },
+          configResolved(resolved) {
+            skipWs = resolved.server?.hmr === false || resolved.server?.ws === false;
+          },
+          transform(code, id) {
+            if (!skipWs || !id.includes('vite/dist/client/client.mjs')) return null;
+            const connectCall = 'transport.connect(createHMRHandler(handleMessage));';
+            if (!code.includes(connectCall)) return null;
+            return {
+              code: code.replace(connectCall, '/* HMR WebSocket disabled */'),
+              map: null,
+            };
+          },
+        };
+      })(),
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
@@ -36,7 +64,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
