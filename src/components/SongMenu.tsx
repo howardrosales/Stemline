@@ -1,15 +1,18 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import {
   FolderUp,
   Loader2,
   Play,
   Settings,
+  Target,
   Trash2,
   Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { RecordsMap, recordKey } from '../audio/runRecords';
+import { RecordsMap, recordFor, recordKey } from '../audio/runRecords';
+import { DrillSpot, savedSpots } from '../game/meta/practice';
+import { WeakSpots } from './WeakSpots';
 import { TierPrefs, playTier, unlockedTier } from '../audio/tierPrefs';
 import { HighwaySong } from '../game/types';
 import { bundleArrangements } from '../game/tierEvents';
@@ -53,6 +56,8 @@ interface SongMenuProps {
   onSelect: (bundle: PlayableSongBundle) => void;
   onStats: (songId: string) => void;
   onPlay: (bundle: PlayableSongBundle) => void;
+  /** Starts a drill on one of a song's saved weak spots. */
+  onDrill: (bundle: PlayableSongBundle, spot: DrillSpot) => void;
   onDelete: (e: React.MouseEvent, songId: string) => void;
   /** The song has started: play the exit and take no more input. */
   leaving: boolean;
@@ -86,6 +91,20 @@ export function SongMenu(props: SongMenuProps) {
     muted,
   } = props;
   const [dragActive, setDragActive] = useState(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  // The picked song grows its weak-spot buttons: bring them into view, without
+  // pushing the top of its row off the list.
+  useEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector('[data-weak-spots]')?.parentElement;
+    if (!list || !row) return;
+    const box = list.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    const down = rect.bottom - box.bottom;
+    // A row taller than the list shows its foot: the buttons are the point.
+    if (down > 0) list.scrollTop += rect.height > box.height ? down : Math.min(down, rect.top - box.top);
+  }, [currentBundle.song.id, tab, props.libraryReady]);
   // Deleting takes two taps: the bin sits right where thumbs scroll.
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -104,115 +123,142 @@ export function SongMenu(props: SongMenuProps) {
     const confirming = confirmDeleteId === song.id;
     // Level and bests describe the tier that Play will start.
     const chart = props.arranged(bundle);
+    // The picked song shows its spots as buttons; the others just say they have some.
+    const spots = savedSpots(chart, recordFor(props.records, chart)?.weak);
+    const open = spots.filter((spot) => !spot.drilled);
 
     return (
       <li
         key={song.id}
-        className={`flex min-h-[64px] items-center gap-0.5 pl-2 pr-1 transition-colors ${
+        className={`transition-colors ${
           isCurrent ? 'bg-[#1B222D] ring-1 ring-inset ring-[#E5A93C]/45' : 'hover:bg-[#161B23]'
         }`}
       >
-        <button
-          type="button"
-          disabled={bundleLoading}
-          data-preview-toggle={song.id}
-          aria-label={
-            isCurrent
-              ? isPreviewInactive
-                ? `Restart preview of ${song.title}`
-                : `Pause preview of ${song.title}`
-              : `Preview ${song.title}`
-          }
-          aria-pressed={isCurrent && !isPreviewInactive}
-          onClick={(e) => props.onPreview(e, bundle)}
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-            isCurrent
-              ? isPreviewInactive
-                ? 'bg-[#E5A93C]/20 text-[#E5A93C] ring-1 ring-[#E5A93C]/45'
-                : 'bg-[#E5A93C] text-[#0B0D10]'
-              : 'bg-[#1B212B] text-[#F4F2ED]/65 hover:text-[#F4F2ED]'
-          }`}
-        >
-          {isDecodingThis ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : isPreviewInactive ? (
-            <VolumeX className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <Volume2 className="h-4 w-4" aria-hidden="true" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          disabled={bundleLoading}
-          data-select-song={song.id}
-          aria-pressed={isCurrent}
-          onClick={() => props.onSelect(bundle)}
-          className="min-w-0 flex-1 self-stretch px-2 py-2 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-        >
-          <div className="truncate text-sm font-semibold text-[#F4F2ED]">{song.title}</div>
-          <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
-            <span className="text-[#F4F2ED]/80">{levelRangeLabel(chart)}</span>
-            {chart.tier && (
-              <span className="font-semibold" style={{ color: TIER_COLORS[chart.tier] }}>
-                {' '}
-                {TIER_NAMES[chart.tier]}
-              </span>
-            )}{' '}
-            · {stemCount} stems ·{' '}
-            {Math.round(song.bpm)} bpm · {formatClock(song.duration)}
-          </div>
-          <SongRecordLine song={chart} records={props.records} bestMissed={props.bestMissesMap[recordKey(chart)]} />
-        </button>
-
-        <button
-          type="button"
-          aria-label={`Stats and achievements for ${song.title}`}
-          title="Stats and achievements"
-          data-stats-song={song.id}
-          onClick={(e) => {
-            e.currentTarget.blur();
-            props.onStats(song.id);
-          }}
-          className={`${iconButton} text-[#E5A93C]/80 hover:bg-[#232A36] hover:text-[#E5A93C]`}
-        >
-          <Trophy className="h-4 w-4" aria-hidden="true" />
-        </button>
-
-        {/* On phones the big Play button below covers this, so titles get the room. */}
-        <button
-          type="button"
-          aria-label={`Play ${song.title}`}
-          data-play-song={song.id}
-          disabled={bundleLoading}
-          onClick={() => props.onPlay(bundle)}
-          className={`${iconButton} max-sm:hidden side:max-lg:hidden text-[#F4F2ED]/75 hover:bg-[#232A36] hover:text-[#F4F2ED]`}
-        >
-          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-        </button>
-
-        {removable && (
+        <div className="flex min-h-[64px] items-center gap-0.5 pl-2 pr-1">
           <button
             type="button"
-            aria-label={confirming ? `Confirm delete ${song.title}` : `Delete ${song.title}`}
-            data-delete-song={song.id}
             disabled={bundleLoading}
-            onClick={(e) => {
-              if (!confirming) {
-                setConfirmDeleteId(song.id);
-                return;
-              }
-              setConfirmDeleteId(null);
-              props.onDelete(e, song.id);
-            }}
-            className={`${iconButton} ${
-              confirming
-                ? 'bg-[#E05A47] text-[11px] font-bold text-[#0B0D10]'
-                : 'text-[#F4F2ED]/45 hover:bg-[#2C1A19] hover:text-[#E05A47]'
+            data-preview-toggle={song.id}
+            aria-label={
+              isCurrent
+                ? isPreviewInactive
+                  ? `Restart preview of ${song.title}`
+                  : `Pause preview of ${song.title}`
+                : `Preview ${song.title}`
+            }
+            aria-pressed={isCurrent && !isPreviewInactive}
+            onClick={(e) => props.onPreview(e, bundle)}
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+              isCurrent
+                ? isPreviewInactive
+                  ? 'bg-[#E5A93C]/20 text-[#E5A93C] ring-1 ring-[#E5A93C]/45'
+                  : 'bg-[#E5A93C] text-[#0B0D10]'
+                : 'bg-[#1B212B] text-[#F4F2ED]/65 hover:text-[#F4F2ED]'
             }`}
           >
-            {confirming ? 'Sure?' : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+            {isDecodingThis ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : isPreviewInactive ? (
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
+
+          <button
+            type="button"
+            disabled={bundleLoading}
+            data-select-song={song.id}
+            aria-pressed={isCurrent}
+            onClick={() => props.onSelect(bundle)}
+            className="min-w-0 flex-1 self-stretch px-2 py-2 text-left disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+          >
+            <div className="truncate text-sm font-semibold text-[#F4F2ED]">{song.title}</div>
+            <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums leading-tight text-[#F4F2ED]/55">
+              <span className="text-[#F4F2ED]/80">{levelRangeLabel(chart)}</span>
+              {chart.tier && (
+                <span className="font-semibold" style={{ color: TIER_COLORS[chart.tier] }}>
+                  {' '}
+                  {TIER_NAMES[chart.tier]}
+                </span>
+              )}{' '}
+              · {stemCount} stems ·{' '}
+              {Math.round(song.bpm)} bpm · {formatClock(song.duration)}
+            </div>
+            <SongRecordLine song={chart} records={props.records} bestMissed={props.bestMissesMap[recordKey(chart)]} />
+            {!isCurrent && open.length > 0 && (
+              <div
+                data-weak-hint={song.id}
+                className="mt-1 flex items-center gap-1 text-[11px] leading-tight text-[#F4F2ED]/60"
+              >
+                <Target className="h-3 w-3 shrink-0 text-[#E5A93C]" aria-hidden="true" />
+                <span className="truncate">
+                  {open.length === 1 ? '1 weak spot' : `${open.length} weak spots`} to practise
+                </span>
+              </div>
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-label={`Stats and achievements for ${song.title}`}
+            title="Stats and achievements"
+            data-stats-song={song.id}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              props.onStats(song.id);
+            }}
+            className={`${iconButton} text-[#E5A93C]/80 hover:bg-[#232A36] hover:text-[#E5A93C]`}
+          >
+            <Trophy className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          {/* On phones the big Play button below covers this, so titles get the room. */}
+          <button
+            type="button"
+            aria-label={`Play ${song.title}`}
+            data-play-song={song.id}
+            disabled={bundleLoading}
+            onClick={() => props.onPlay(bundle)}
+            className={`${iconButton} max-sm:hidden side:max-lg:hidden text-[#F4F2ED]/75 hover:bg-[#232A36] hover:text-[#F4F2ED]`}
+          >
+            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+          </button>
+
+          {removable && (
+            <button
+              type="button"
+              aria-label={confirming ? `Confirm delete ${song.title}` : `Delete ${song.title}`}
+              data-delete-song={song.id}
+              disabled={bundleLoading}
+              onClick={(e) => {
+                if (!confirming) {
+                  setConfirmDeleteId(song.id);
+                  return;
+                }
+                setConfirmDeleteId(null);
+                props.onDelete(e, song.id);
+              }}
+              className={`${iconButton} ${
+                confirming
+                  ? 'bg-[#E05A47] text-[11px] font-bold text-[#0B0D10]'
+                  : 'text-[#F4F2ED]/45 hover:bg-[#2C1A19] hover:text-[#E05A47]'
+              }`}
+            >
+              {confirming ? 'Sure?' : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+            </button>
+          )}
+        </div>
+
+        {isCurrent && spots.length > 0 && (
+          <div data-weak-spots={song.id} className="px-2 pb-2">
+            {/* Short screens keep the height for the buttons; their labels say what they are. */}
+            <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium leading-tight text-[#F4F2ED]/55 compact:hidden">
+              <Target className="h-3 w-3 shrink-0 text-[#E5A93C]" aria-hidden="true" />
+              {spots.length === 1 ? 'Weak spot' : 'Weak spots'} · tap to practise
+            </p>
+            <WeakSpots spots={spots} disabled={bundleLoading} onDrill={(spot) => props.onDrill(bundle, spot)} />
+          </div>
         )}
       </li>
     );
@@ -350,7 +396,7 @@ export function SongMenu(props: SongMenuProps) {
                 </span>
               </button>
 
-              <div className="scroll-slim -mr-2 mt-3 short:side:mt-2 min-h-0 flex-1 overflow-y-auto pr-2">
+              <div ref={listRef} className="scroll-slim -mr-2 mt-3 short:side:mt-2 min-h-0 flex-1 overflow-y-auto pr-2">
                 {importedBundles.length > 0 && (
                   <section aria-label="Saved tracks" className="mb-4">
                     <div className={sectionTitle}>

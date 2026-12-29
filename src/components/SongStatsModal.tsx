@@ -6,7 +6,8 @@ import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { featStatus, stemGoals, suggestedGoals } from '../game/scoring/achievements';
 import { MASTERY_ACCURACY } from '../game/scoring/report';
 import { stemLevels } from '../game/meta/grade';
-import { Section, busiestStem, sectionsFor } from '../game/meta/practice';
+import { DrillSpot, drillRange, savedSpots, sectionsFor } from '../game/meta/practice';
+import { WeakSpots } from './WeakSpots';
 import { GradeBadge } from './GradeBadge';
 import {
   JUDGEMENT_POINTS,
@@ -15,7 +16,13 @@ import {
   TIGHT_SEC,
   lockSeconds,
 } from '../game/scoring/scorer';
-import { HIT_WINDOW_EARLY, HighwaySong, STEM_LABELS, StemId as HighwayStem } from '../game/types';
+import {
+  HIT_WINDOW_EARLY,
+  HighwaySong,
+  SPATIAL_STEM_ORDER,
+  STEM_LABELS,
+  StemId as HighwayStem,
+} from '../game/types';
 import { Heading, RecentScores, StatTile, TabPanel, Tabs, num, percent } from './summaryUi';
 
 const ms = (sec: number) => Math.round(sec * 1000);
@@ -41,7 +48,7 @@ export function SongStatsModal({
   playDisabled: boolean;
   onPlay: () => void;
   onClose: () => void;
-  onDrill: (spot: { section: Section; stem: HighwayStem }) => void;
+  onDrill: (spot: DrillSpot) => void;
   /** Offered for saved songs charted before the latest engines. */
   rechart?: { busy: boolean; run: () => void };
   /** Chart tier choice; everything on this card describes the picked tier. */
@@ -57,6 +64,19 @@ export function SongStatsModal({
   const last = record?.last;
   const [tab, setTab] = useState<Tab>('best');
   const [goal, ...moreGoals] = suggestedGoals(song, record, fewestMisses);
+
+  const spots = savedSpots(song, record?.weak);
+  const sections = sectionsFor(song);
+  const parts = SPATIAL_STEM_ORDER.filter((s) => song.stems[s].length > 0);
+  const [pickedPart, setPickedPart] = useState<HighwayStem | null>(null);
+  // Until the player picks: the weakest part, else the one with the most to play.
+  const part =
+    pickedPart && parts.includes(pickedPart)
+      ? pickedPart
+      : (spots[0]?.stem ?? parts.reduce((a, s) => (song.stems[s].length > song.stems[a].length ? s : a), parts[0]));
+  const partSections = sections.filter((section) =>
+    song.stems[part]?.some((n) => n.spotTime >= section.start && n.spotTime < section.end)
+  );
 
   return (
     <div
@@ -111,7 +131,7 @@ export function SongStatsModal({
             onChange={setTab}
             items={[
               { id: 'best', label: 'Best' },
-              { id: 'drill', label: 'Drill' },
+              { id: 'drill', label: 'Drill', dot: spots.some((s) => !s.drilled) },
               { id: 'mastery', label: 'Mastery' },
               { id: 'feats', label: 'Feats' },
               { id: 'history', label: 'History' },
@@ -159,32 +179,76 @@ export function SongStatsModal({
 
           <TabPanel name="song" id="drill" active={tab}>
             <p className="text-xs text-[#F4F2ED]/55">
-              Loop one section, slowed down. It speeds up as you clear it. Drills are not scored.
+              Loop one part of one section, slowed down. It speeds up as you clear it. Drills are not scored.
             </p>
-            <ul className="space-y-1.5">
-              {sectionsFor(song).map((section) => {
-                const stem = busiestStem(song, section);
-                return (
-                  <li key={section.index}>
-                    <button
-                      type="button"
-                      data-drill-section={section.index}
-                      disabled={playDisabled}
-                      onClick={() => onDrill({ section, stem })}
-                      className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl bg-[#F4F2ED]/[0.05] px-3 py-2 text-left hover:bg-[#F4F2ED]/10 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                    >
-                      <span className="text-sm font-semibold tabular-nums text-[#F4F2ED]">
-                        Section {section.index + 1}
-                        <span className="ml-2 font-mono text-[11px] font-normal text-[#F4F2ED]/50">{section.label}</span>
-                      </span>
-                      <span className="text-xs font-semibold" style={{ color: STEM_THEMES[stem].accent }}>
-                        {STEM_LABELS[stem]}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+
+            <section data-testid="song-weak-spots">
+              <Heading>Your weak spots</Heading>
+              {spots.length > 0 ? (
+                <WeakSpots spots={spots} disabled={playDisabled} onDrill={onDrill} />
+              ) : (
+                <p className="rounded-2xl bg-[#F4F2ED]/[0.04] px-3 py-2.5 text-xs leading-snug text-[#F4F2ED]/65">
+                  {record?.weak
+                    ? 'No weak spots in your finished runs. Nice.'
+                    : 'Finish this song once and the places you miss most are saved here.'}
+                </p>
+              )}
+            </section>
+
+            <section>
+              <Heading>Any section</Heading>
+              <div role="group" aria-label="Part to drill" className="mb-2 flex gap-1">
+                {parts.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    data-drill-part={s}
+                    aria-pressed={s === part}
+                    onClick={() => setPickedPart(s)}
+                    className={`min-h-[40px] min-w-0 flex-auto rounded-lg px-1 text-xs font-semibold ring-1 ring-inset focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                      s === part
+                        ? 'bg-[#F4F2ED]/10 ring-current'
+                        : 'text-[#F4F2ED]/55 ring-[#F4F2ED]/10 hover:text-[#F4F2ED]'
+                    }`}
+                    style={s === part ? { color: STEM_THEMES[s].accent } : undefined}
+                  >
+                    {STEM_LABELS[s]}
+                  </button>
+                ))}
+              </div>
+              <ul className="space-y-1.5">
+                {partSections.map((section) => {
+                  const weak = spots.find((s) => s.stem === part && s.section.index === section.index);
+                  return (
+                    <li key={section.index}>
+                      <button
+                        type="button"
+                        data-drill-section={section.index}
+                        disabled={playDisabled}
+                        onClick={() => onDrill({ section, stem: part })}
+                        className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl bg-[#F4F2ED]/[0.05] px-3 py-2 text-left hover:bg-[#F4F2ED]/10 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                      >
+                        <span className="text-sm font-semibold tabular-nums text-[#F4F2ED]">
+                          Section {section.index + 1}
+                          <span className="ml-2 font-mono text-[11px] font-normal text-[#F4F2ED]/50">
+                            {drillRange(song, section, part).label}
+                          </span>
+                        </span>
+                        {weak && (
+                          <span
+                            className={`shrink-0 text-[11px] font-semibold tabular-nums ${
+                              weak.drilled ? 'text-[#63D9C9]' : 'text-[#E5A93C]'
+                            }`}
+                          >
+                            {weak.drilled ? '✓ Drilled' : `${weak.misses} missed`}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           </TabPanel>
 
           <TabPanel name="song" id="mastery" active={tab}>

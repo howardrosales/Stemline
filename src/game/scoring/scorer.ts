@@ -95,6 +95,14 @@ export interface RunMark {
   time: number;
 }
 
+/** A target the run judged: which note of which part, and whether it was hit. */
+export interface JudgedTarget {
+  stem: StemId;
+  /** The note's charted time, not when it was judged. */
+  time: number;
+  hit: boolean;
+}
+
 /** Something worth celebrating on screen, produced by apply(). */
 export interface ScoreCallout {
   kind: 'lock' | 'fullband' | 'break';
@@ -158,6 +166,8 @@ export class RunScorer {
   readonly lockSec: number;
   readonly route: RouteSegment[] = [];
   readonly marks: RunMark[] = [];
+  /** Every note hit or missed, for finding weak spots. */
+  readonly targets: JudgedTarget[] = [];
   /** Score sampled every PACE_STEP_SEC, for racing your best run. */
   readonly pace: number[] = [];
 
@@ -258,6 +268,7 @@ export class RunScorer {
           }
           if (this.isDownbeat(ev.noteTime)) tally.downbeatsFaced += 1;
           this.marks.push({ kind: 'miss', stem: ev.stem, time });
+          if (ev.noteTime !== undefined) this.targets.push({ stem: ev.stem, time: ev.noteTime, hit: false });
           this.breakRun(ev.stem, time, true, out);
           break;
         case 'hold_fail':
@@ -295,6 +306,7 @@ export class RunScorer {
     const grade = judge(delta);
     const size = Math.max(1, ev.changedNotes?.length ?? 1);
 
+    if (ev.noteTime !== undefined) this.targets.push({ stem, time: ev.noteTime, hit: true });
     tally.hits += 1;
     tally.notesHit += size;
     tally[grade] += 1;

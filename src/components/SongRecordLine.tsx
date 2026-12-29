@@ -1,5 +1,5 @@
 /** One-line record shown under a track in the song menu. */
-import { chartSignature, RecordsMap } from '../audio/runRecords';
+import { RecordsMap, recordFor } from '../audio/runRecords';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { HighwaySong, SPATIAL_STEM_ORDER, STEM_LABELS } from '../game/types';
 import { GradeBadge } from './GradeBadge';
@@ -13,7 +13,8 @@ export function SongRecordLine({
   records: RecordsMap;
   bestMissed: number | undefined;
 }) {
-  const rec = records[song.id]?.chart === chartSignature(song) ? records[song.id] : null;
+  // By tier: Encore and Virtuoso keep their own records.
+  const rec = recordFor(records, song);
   if (!rec && bestMissed === undefined) return null;
   const stems = SPATIAL_STEM_ORDER.filter((s) => song.stems[s].length > 0);
 

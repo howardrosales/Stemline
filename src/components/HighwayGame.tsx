@@ -32,6 +32,7 @@ import {
 import {
   chartSignature,
   commitRun,
+  commitDrillCleared,
   deleteRecord,
   loadRecords,
   migrateRecordChart,
@@ -87,9 +88,10 @@ import {
   DRILL_LEAD_SEC,
   DRILL_RATES,
   DRILL_START_RATE,
-  Section,
   judgePass,
-  trimSong,
+  DrillSpot,
+  drillRange,
+  drillSong,
   weakSpot,
 } from '../game/meta/practice';
 import {
@@ -149,17 +151,15 @@ function readSceneTake(): number {
   }
 }
 
-interface DrillRequest {
-  section: Section;
-  stem: StemId;
-}
-
 /** The running practice drill. `view` is the part React draws. */
-interface Drill extends DrillRequest {
+interface Drill extends DrillSpot {
   full: PlayableSongBundle;
+  /** The whole chart at the tier played, and the slice of it that loops. */
+  chart: EngineState['song'];
   song: EngineState['song'];
   hits: number;
   misses: number;
+  strays: number;
   view: DrillView;
 }
 
@@ -521,6 +521,10 @@ export function HighwayGame() {
         for (const ev of events) {
           if (ev.type === 'hit' || ev.type === 'hold_start') drill.hits += 1;
           else if (ev.type === 'miss' && !ev.stale) drill.misses += 1;
+          // Warming up before the first note is not a mistake.
+          else if (ev.type === 'empty_tap' && ev.overstrum && ev.songTime >= drill.section.start + 0.3) {
+            drill.strays += 1;
+          }
         }
       }
       const callouts = scorerRef.current?.apply(events) ?? [];
@@ -639,10 +643,11 @@ export function HighwayGame() {
       stateRef.current.laneCount,
       scrollSpeedFor(scrollPrefsRef.current, drill.full.song)
     );
-    const stem = stateRef.current.phase === 'title' ? drill.stem : stateRef.current.activeStem;
+    const { stem } = drill;
     const startTime = drill.section.start - DRILL_LEAD_SEC * rate;
     drill.hits = 0;
     drill.misses = 0;
+    drill.strays = 0;
     countdownRef.current = 0;
     activePointersRef.current.clear();
     scorerRef.current = null;
@@ -673,7 +678,7 @@ export function HighwayGame() {
   const finishPass = useCallback(() => {
     const drill = drillRef.current;
     if (!drill) return;
-    const result = judgePass(drill.view.rate, drill.hits, drill.misses);
+    const result = judgePass(drill.view.rate, drill.hits, drill.misses, drill.strays);
     drill.view = {
       ...drill.view,
       rate: result.rate,
@@ -691,6 +696,7 @@ export function HighwayGame() {
     stateRef.current = clearAllPressedLanes({ ...stateRef.current, phase: 'paused' });
     setPhase('paused');
     syncBodyState('paused');
+    if (commitDrillCleared(drill.chart, drill)) setRecords(loadRecords());
   }, [beginPass, syncBodyState]);
   finishPassRef.current = finishPass;
 
@@ -950,7 +956,7 @@ export function HighwayGame() {
    * buffers when available so hitting Play is instantaneous.
    */
   const playBundle = useCallback(
-    async (requested: PlayableSongBundle, request?: DrillRequest) => {
+    async (requested: PlayableSongBundle, request?: DrillSpot) => {
       // A saved track may have been re-charted since this button's bundle was captured.
       const bundle =
         allBundlesRef.current.find((b) => b.song.id === requested.song.id) ?? requested;
@@ -1024,16 +1030,21 @@ export function HighwayGame() {
         setRunResult(null);
         setSummaryBest(null);
         setFinale(false);
+        const chart = arranged(bundle);
+        const { stem } = request;
+        const section = drillRange(chart, request.section, stem);
         drillRef.current = {
-          ...request,
+          stem,
+          section,
           full: bundle,
-          song: trimSong(arranged(bundle), request.section),
+          chart,
+          song: drillSong(chart, section, stem),
           hits: 0,
           misses: 0,
-          view: { label: request.section.label, rate: DRILL_START_RATE, pass: 1, last: null, done: false },
+          strays: 0,
+          view: { stem, label: section.label, rate: DRILL_START_RATE, pass: 1, last: null, done: false },
         };
         setDrillView(drillRef.current.view);
-        // beginPass reads the phase to tell a new drill from a loop of this one.
         stateRef.current = { ...base, phase: 'title' };
         beginPass();
         return;
@@ -1727,7 +1738,7 @@ export function HighwayGame() {
                   ratingGain: rating - ratingBefore,
                   target: nextTarget(report, run, typicalTargets(ended.song)),
                   gain,
-                  weak: weakSpot(ended.song, report.marks),
+                  weak: weakSpot(ended.song, report.targets),
                   tier: {
                     played,
                     opened,
@@ -2155,6 +2166,7 @@ export function HighwayGame() {
           onSelect={handleRowSelectClick}
           onStats={setStatsSongId}
           onPlay={(bundle) => void playBundle(bundle)}
+          onDrill={(bundle, spot) => void playBundle(bundle, spot)}
           onDelete={(e, id) => void handleDeleteTrack(e, id)}
           playerChip={<PlayerChip rating={rating} career={career} onOpen={openCareer} />}
           tierPrefs={tierPrefs}
@@ -2277,69 +2289,71 @@ export function HighwayGame() {
             </div>
           </div>
 
-          {/* Row 2: Spatial Stem-Switcher Chips */}
-          <div
-            role="tablist"
-            aria-label="Switch instrument stem"
-            className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-5 gap-1.5"
-          >
-            {SPATIAL_STEM_ORDER.map((stem, idx) => {
-              const exists = availableStems.includes(stem);
-              if (!exists) {
-                return <div key={stem} className="min-h-[40px]" aria-hidden="true" />;
-              }
-              const isSelected = activeStem === stem;
-              const isStemDucked = duckedMap[stem];
-              return (
-                <button
-                  key={stem}
-                  type="button"
-                  role="tab"
-                  tabIndex={-1}
-                  aria-selected={isSelected}
-                  aria-label={`${STEM_LABELS[stem]}${isStemDucked ? ' (ducked)' : ''}`}
-                  data-stem-chip={stem}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    handleSwitchStem(stem);
-                  }}
-                  className={`flex min-h-[40px] flex-col items-center justify-center rounded-md px-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                    isSelected
-                      ? isStemDucked
-                        ? 'bg-[#2C1A19] text-[#F4F2ED] ring-1 ring-[#E05A47]/80'
-                        : 'bg-[#F4F2ED] text-[#0B0D10]'
-                      : isStemDucked
-                        ? 'bg-[#171920]/90 text-[#E05A47]/80 ring-1 ring-[#E05A47]/35 hover:text-[#E05A47]'
-                        : 'bg-[#14181F]/90 text-[#F4F2ED]/70 hover:bg-[#1E242E] hover:text-[#F4F2ED]'
-                  }`}
-                >
-                  <span
-                    className={`whitespace-nowrap text-[11px] font-semibold leading-tight ${
-                      isStemDucked && !isSelected ? 'line-through' : ''
+          {/* Row 2: Spatial Stem-Switcher Chips. A drill is on one part, so it has none. */}
+          {!drillView && (
+            <div
+              role="tablist"
+              aria-label="Switch instrument stem"
+              className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-5 gap-1.5"
+            >
+              {SPATIAL_STEM_ORDER.map((stem, idx) => {
+                const exists = availableStems.includes(stem);
+                if (!exists) {
+                  return <div key={stem} className="min-h-[40px]" aria-hidden="true" />;
+                }
+                const isSelected = activeStem === stem;
+                const isStemDucked = duckedMap[stem];
+                return (
+                  <button
+                    key={stem}
+                    type="button"
+                    role="tab"
+                    tabIndex={-1}
+                    aria-selected={isSelected}
+                    aria-label={`${STEM_LABELS[stem]}${isStemDucked ? ' (ducked)' : ''}`}
+                    data-stem-chip={stem}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      handleSwitchStem(stem);
+                    }}
+                    className={`flex min-h-[40px] flex-col items-center justify-center rounded-md px-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                      isSelected
+                        ? isStemDucked
+                          ? 'bg-[#2C1A19] text-[#F4F2ED] ring-1 ring-[#E05A47]/80'
+                          : 'bg-[#F4F2ED] text-[#0B0D10]'
+                        : isStemDucked
+                          ? 'bg-[#171920]/90 text-[#E05A47]/80 ring-1 ring-[#E05A47]/35 hover:text-[#E05A47]'
+                          : 'bg-[#14181F]/90 text-[#F4F2ED]/70 hover:bg-[#1E242E] hover:text-[#F4F2ED]'
                     }`}
                   >
-                    {STEM_LABELS[stem]}
-                  </span>
-                  <span
-                    className={`hidden font-mono text-[9px] leading-tight sm:block ${
-                      isSelected && !isStemDucked ? 'text-[#0B0D10]/55' : 'text-[#F4F2ED]/35'
-                    }`}
-                  >
-                    {idx + 1}
-                  </span>
-                  <span className="mt-0.5 block h-[3px] w-4/5 rounded-full bg-[#808890]/35">
                     <span
-                      ref={(el) => {
-                        meterRefs.current[stem] = el;
-                        paintStemMeter(el, scorerRef.current, stem, Math.max(0, stateRef.current.songTime));
-                      }}
-                      className="block h-full w-0 rounded-full"
-                    />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                      className={`whitespace-nowrap text-[11px] font-semibold leading-tight ${
+                        isStemDucked && !isSelected ? 'line-through' : ''
+                      }`}
+                    >
+                      {STEM_LABELS[stem]}
+                    </span>
+                    <span
+                      className={`hidden font-mono text-[9px] leading-tight sm:block ${
+                        isSelected && !isStemDucked ? 'text-[#0B0D10]/55' : 'text-[#F4F2ED]/35'
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <span className="mt-0.5 block h-[3px] w-4/5 rounded-full bg-[#808890]/35">
+                      <span
+                        ref={(el) => {
+                          meterRefs.current[stem] = el;
+                          paintStemMeter(el, scorerRef.current, stem, Math.max(0, stateRef.current.songTime));
+                        }}
+                        className="block h-full w-0 rounded-full"
+                      />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Row 3: live score (hidden behind the results card once the song ends) */}
           {drillView && <PracticeHud view={drillView} onSpeed={changeDrillSpeed} onExit={goToMenu} />}
@@ -2373,7 +2387,9 @@ export function HighwayGame() {
               {countdownDisplay}
             </span>
             <span className="mt-1 max-w-[15rem] text-center text-xs text-[#F4F2ED]/70">
-              Fill a stem&apos;s meter to lock it. Every lock adds 1×.
+              {drillView
+                ? `${STEM_LABELS[drillView.stem]} only. Drills are never scored.`
+                : 'Fill a stem’s meter to lock it. Every lock adds 1×.'}
             </span>
           </div>
         </div>

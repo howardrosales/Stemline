@@ -3,6 +3,7 @@ import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RECORD_COVERAGE, RunReport } from '../game/scoring/report';
 import { PACE_STEP_SEC } from '../game/scoring/scorer';
 import { Grade, Lamp, RunGrade, bestGrade, bestLamp } from '../game/meta/grade';
+import { DrillSpot, SavedSpot, markDrilled, mergeWeakSpots } from '../game/meta/practice';
 
 const KEY = 'stemline-records-v1';
 
@@ -43,6 +44,11 @@ export interface SongRecord {
   grade?: Grade;
   lamp?: Lamp;
   rating?: number;
+  /**
+   * Where finished runs struggled, for drilling later. Missing on records saved
+   * before spots were kept; empty when nothing is weak.
+   */
+  weak?: SavedSpot[];
 }
 
 export type RecordsMap = Record<string, SongRecord>;
@@ -174,10 +180,26 @@ export function commitRun(
     grade: run ? bestGrade(previous?.grade, run.grade) : previous?.grade,
     lamp: run ? bestLamp(previous?.lamp, run.lamp) : previous?.lamp,
     rating: run ? Math.max(previous?.rating ?? 0, run.rating) : previous?.rating,
+    weak: mergeWeakSpots(song, Array.isArray(previous?.weak) ? previous.weak : [], report.targets ?? []),
   };
   records[recordKey(song)] = record;
   writeRecords(records);
   return { previous, record };
+}
+
+/**
+ * A drill cleared at full speed ticks its weak spot off. Nothing else about the
+ * record changes: drills are never scored.
+ */
+export function commitDrillCleared(song: HighwaySong, spot: DrillSpot): boolean {
+  const records = loadRecords();
+  const record = recordFor(records, song);
+  if (!record || !Array.isArray(record.weak)) return false;
+  const weak = markDrilled(song, record.weak, spot);
+  if (!weak) return false;
+  records[recordKey(song)] = { ...record, weak };
+  writeRecords(records);
+  return true;
 }
 
 /**

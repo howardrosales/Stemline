@@ -1,6 +1,6 @@
 /** Turns a finished run into the numbers, stories and goals shown on the results screen. */
 import { STEM_LABELS, StemId } from '../types';
-import { RouteSegment, RunMark, RunScorer, StemTally } from './scorer';
+import { JudgedTarget, RouteSegment, RunMark, RunScorer, StemTally } from './scorer';
 
 export const MASTERY_COVERAGE = 0.5;
 export const MASTERY_ACCURACY = 0.9;
@@ -41,6 +41,7 @@ export interface RunReport {
   stems: StemReport[];
   route: RouteSegment[];
   marks: RunMark[];
+  targets: JudgedTarget[];
   pace: number[];
   identity: { title: string; line: string };
   feats: Array<{ name: string; detail: string }>;
@@ -210,6 +211,7 @@ export function buildReport(scorer: RunScorer): RunReport {
     stems,
     route: [...scorer.route],
     marks: [...scorer.marks],
+    targets: [...scorer.targets],
     pace: [...scorer.pace],
     identity: identityFor(scorer, stems, hits, avgOffsetMs, jitterMs),
     feats,

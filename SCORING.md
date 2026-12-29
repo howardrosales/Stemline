@@ -179,6 +179,25 @@ covers a missed one. 1 XP per note hit, 50 per goal, 100 for all three. Stored i
 `localStorage` (`stemline-career-v1`).
 
 ## Practice drill (`game/meta/practice.ts`)
-Loops an 8-bar section at 60-100% speed: 90% hit moves up a step, under 60% moves
-down, 90% at full speed clears it. Real stems drop in pitch when slowed. Drills
-save nothing: no score, record, XP or streak.
+Loops **one part** of an 8-bar section at 60-100% speed, from that part's first
+note there (the stem switcher is hidden). 90% clean moves up a step, under 60%
+moves down, 90% at full speed clears it. Clean means hits / (hits + misses +
+stray taps), so drumming on every lane does not pass; taps before the first note
+are free. Real stems drop in pitch when slowed. Drills are never scored: no
+score, record, XP or streak.
+
+### Weak spots
+A finished run with at least one hit (the same rule as records) saves where it
+went wrong, in the song's record (`weak`, per tier):
+
+- A spot is one part of one section with 2 or more misses. Spots are ranked by
+  miss rate, `missed / (judged + 4)`; the worst 8 are kept and 3 are shown.
+- A later run re-judges a spot only if it played at least 60% of that part's
+  notes there (a worse short visit can still update it). Parts you did not play
+  keep what was known.
+- Clearing a drill at full speed marks the spot **Drilled**. The next finished
+  run that plays it decides again.
+- They show under the picked song in the menu and on the song card's Drill tab.
+  Re-charting or deleting a song removes them with its record.
+
+Records made before spots were kept have none until the song is finished again.

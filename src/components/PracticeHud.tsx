@@ -1,8 +1,12 @@
 /** Controls for a practice drill, shown where the live score normally sits. */
 import { Minus, Play, Plus, X } from 'lucide-react';
 import { DRILL_PASS, DRILL_RATES, PassResult } from '../game/meta/practice';
+import { STEM_THEMES } from '../game/rendering/atmosphere';
+import { STEM_LABELS, StemId } from '../game/types';
 
 export interface DrillView {
+  /** The one part being practised. */
+  stem: StemId;
   label: string;
   rate: number;
   pass: number;
@@ -32,11 +36,14 @@ export function PracticeHud({
       className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-1"
       style={{ textShadow: '0 1px 6px rgba(0,0,0,0.9)' }}
     >
+      <p data-testid="drill-part" className="max-w-full truncate text-xs tabular-nums text-[#F4F2ED]/75">
+        Drill ·{' '}
+        <span className="font-bold" style={{ color: STEM_THEMES[view.stem].accent }}>
+          {STEM_LABELS[view.stem]}
+        </span>{' '}
+        <span className="font-mono text-[11px]">{view.label}</span>
+      </p>
       <div className="flex w-full items-center justify-center gap-1.5">
-        <span className="mr-1 min-w-0 truncate font-mono text-[11px] tabular-nums text-[#F4F2ED]/75">
-          <span className="max-[389px]:hidden">Drill </span>
-          {view.label}
-        </span>
         <button type="button" tabIndex={-1} aria-label="Slower" disabled={i <= 0} onClick={() => onSpeed(-1)} className={button}>
           <Minus className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -58,7 +65,7 @@ export function PracticeHud({
       <p role="status" className="font-mono text-[11px] text-[#F4F2ED]/70">
         {view.last?.share == null
           ? `Hit ${percent(DRILL_PASS)} of a pass to speed up`
-          : `Pass ${view.pass - 1}: ${percent(view.last.share)} hit`}
+          : `Pass ${view.pass - 1}: ${percent(view.last.share)} ${view.last.strays > 0 ? `clean, ${view.last.strays} stray ${view.last.strays === 1 ? 'tap' : 'taps'}` : 'hit'}`}
         {view.rate < 1 && ' · tape speed'}
       </p>
     </div>
