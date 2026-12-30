@@ -120,6 +120,10 @@ export interface Slot {
   voicing?: Voicing;
   /** Guitar: a hammer-on or pull-off, which has no attack to speak of. */
   legato?: boolean;
+  /** Guitar: the transcription has a note starting here. */
+  written?: boolean;
+  /** Guitar: pitch classes of the transcribed stroke. */
+  classes?: number[];
 }
 
 /** What is sounding at time t according to the transcription. */
@@ -192,6 +196,9 @@ export function estimatePitch(pcm: Float32Array, t: number): number {
   return -1;
 }
 
+/** A transcribed onset this close to a grid line is a note written there (s). */
+const WRITTEN_SEC = 0.05;
+
 /** Step 1: one slot per 16th, switched on where the stem has a real attack. */
 export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, profile: Profile): Slot[] {
   const novelty = f.flux.map((v, i) => (1 - profile.attackMix) * v + profile.attackMix * f.attack[i]);
@@ -238,7 +245,12 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     const slot: Slot = { i, t, strength, level, on, chord: h.chord, root: h.root, heard, backed };
     if (profile.fretted) {
       slot.legato = legato;
-      if (on) slot.voicing = voicingOf(strokeAt(sorted, t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch])));
+      slot.written = sorted.some((e) => Math.abs(e.onset - t) <= WRITTEN_SEC);
+      if (on) {
+        const pitches = strokeAt(sorted, t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
+        slot.voicing = voicingOf(pitches);
+        slot.classes = pitches.map((p) => p % 12);
+      }
     }
     return slot;
   });
@@ -273,16 +285,32 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
       let low = Infinity;
       for (let i = start; i < Math.min(end, start + Math.round(2 * FPS)); i++) low = Math.min(low, f.rms[i]);
       if (low > level * 0.55) {
-        // A melody moving over a sustained level is played, not ringing.
+        // A melody moving over a sustained level is played, not ringing: a
+        // picked arpeggio never lets the level drop either.
         let pitch = on[a].root;
         for (let k = a + 1; k < b; k++) {
-          if (profile.eventAssist && on[k].root >= 0 && on[k].root !== pitch) pitch = on[k].root;
+          // For guitar an octave is not a move: it is as likely an overtone.
+          const moved = profile.eventAssist
+            ? on[k].root !== pitch
+            : Boolean(on[k].written) && on[k].root % 12 !== pitch % 12;
+          if (on[k].root >= 0 && moved) pitch = on[k].root;
           else if (!on[k].legato) on[k].on = false;
         }
       }
     }
     a = b;
   }
+}
+
+/**
+ * Is this pitch the usual one, misread? An octave slip always is. A guitar
+ * chord that still contains the usual root merely lost its lowest string.
+ */
+function isSlip(m: Slot, usual: number): boolean {
+  if (m.root % 12 === usual % 12) return true;
+  // A twelfth above: the overtone was heard and the string under it was not.
+  if (m.written && m.root - usual === 19) return true;
+  return Boolean(m.voicing === 'chord' && m.classes?.includes(usual % 12));
 }
 
 /** Repeated bars must look identical on the highway: apply each cluster's majority. */
@@ -338,15 +366,16 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
           ? m.on || (m.level > 0.25 && m.heard && !profile.requireEvent)
           : m.level > 0.25;
         // A fill or pickup this bar really plays is never voted away.
-        m.on = keep ? audible : Boolean(profile.mono && m.on && m.backed);
+        const ownNote = Boolean((profile.mono && m.backed) || (profile.fretted && m.written));
+        m.on = keep ? audible : m.on && ownNote;
         if (m.on) {
           if (voicing) m.voicing = voicing;
           // Keys need a clear majority: a tie must not turn single notes into chords.
           m.chord = profile.chords === 'poly' ? chordVotes * 2 > onCount : chordVotes * 2 >= onCount;
-          // A transcribed bass note keeps its own pitch (that is the chord
-          // change); only an octave slip is corrected to the majority.
-          const own = profile.mono && m.backed && m.root >= 0;
-          if (top && top[1] * 2 >= onCount && (!own || m.root % 12 === top[0] % 12)) m.root = top[0];
+          // A transcribed bass or guitar note keeps its own pitch (that is the
+          // chord change or turnaround); only a transcriber slip is corrected.
+          const own = ownNote && m.root >= 0;
+          if (top && top[1] * 2 >= onCount && (!own || isSlip(m, top[0]))) m.root = top[0];
         }
       }
     }
@@ -460,10 +489,35 @@ function frettedLanes(
 ): number[][] {
   const shapes = chordShapes(hits, laneCount);
   const singles = hits.filter((h) => !h.chord);
-  const placed = bassLanes(singles, laneCount, phase, homeLane(singles, laneCount, true), patterns, limits);
+  // A chugged chord root belongs under its chord, on the shape's lower lane.
+  const roots = new Map(hits.filter((h) => h.chord && h.root >= 0).map((h) => [h.root, shapes.get(h.root % 12)!]));
+  const range = homeLane(singles, laneCount, true);
+  const home = (pitch: number) => roots.get(pitch)?.[0] ?? range(pitch);
+  const placed = bassLanes(singles, laneCount, phase, home, patterns, limits);
   const fallback = laneCount >= 5 ? [0, 2] : [0, 1];
   let k = 0;
-  return hits.map((h) => (h.chord ? [...(shapes.get(h.root % 12) ?? fallback)] : placed[k++]));
+  const lanes = hits.map((h) => (h.chord ? [...(shapes.get(h.root % 12) ?? fallback)] : placed[k++]));
+  breakLaneRuns(hits, lanes, laneCount, limits);
+  return lanes;
+}
+
+/**
+ * The speed limits count repeats of one pitch, but two hand positions meeting at
+ * a bar line can put different pitches on one lane, and one thumb then has to
+ * play them all. The note that would make the run too long steps aside, the way
+ * its pitch went.
+ */
+function breakLaneRuns(hits: Slot[], lanes: number[][], laneCount: number, limits: SpeedLimits): void {
+  let run = 1;
+  for (let k = 1; k < hits.length; k++) {
+    const same = hits[k].t - hits[k - 1].t < limits.fastGap && lanes[k].join() === lanes[k - 1].join();
+    run = same ? run + 1 : 1;
+    if (run <= limits.maxRepeat || lanes[k].length > 1) continue;
+    const lane = lanes[k][0];
+    const up = hits[k].root >= hits[k - 1].root ? lane + 1 : lane - 1;
+    lanes[k] = [up >= 0 && up < laneCount ? up : 2 * lane - up];
+    run = 1;
+  }
 }
 
 /** Longest transcribed note starting at t, 0 when there is none. */
@@ -501,9 +555,8 @@ export function finishPitched(
     // No transcription at all for this stem: listen for the pitch instead.
     if (s.root < 0 && !events.length) s.root = estimatePitch(pcm, s.t);
   }
-  if (profile.chords === 'power') decideVoicedChords(hits, lowStabs(hits));
-  else if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
-  else hits.forEach((h, k) => (h.chord = h.chord && (k === 0 || h.i - hits[k - 1].i > 1)));
+  if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
+  else if (profile.chords === 'poly') hits.forEach((h, k) => (h.chord = h.chord && (k === 0 || h.i - hits[k - 1].i > 1)));
   if (profile.mono) {
     limitSpeed(slots, phase, patterns);
     hits = hits.filter((s) => s.on);
@@ -511,6 +564,9 @@ export function finishPitched(
     limitSpeed(slots, phase, patterns, profile.limits);
     hits = hits.filter((s) => s.on);
   }
+  // Guitar chords are voiced on the notes that survived: a pickup that was
+  // thinned away must not cost the stab after it its chord.
+  if (profile.chords === 'power') decideVoicedChords(hits, lowStabs(hits));
   const lanes = profile.mono
     ? bassLanes(hits, laneCount, phase, homeLane(hits, laneCount, true), patterns)
     : profile.fretted

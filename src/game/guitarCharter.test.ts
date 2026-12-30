@@ -6,7 +6,8 @@ import { GUITAR_LIMITS } from './charter/bass';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
 import { isLegato, strokeAt, voicingOf } from './charter/guitar';
-import type { LaneCount } from './types';
+import { arrangements } from './tiers';
+import type { HighwaySong, LaneCount } from './types';
 
 interface Stroke {
   t: number;
@@ -166,4 +167,104 @@ test('only a fretting-hand move out of one note counts as a hammer-on', () => {
   assert.ok(!isLegato(after(60), 1.25, 0.05), 'same note');
   assert.ok(!isLegato(after(72), 1.25, 0.05), 'octave ghost');
   assert.ok(!isLegato(after(62, 1.6), 1.6, 0.05), 'picked after a rest');
+});
+
+/** Eight bars of one riff, with bars 4 and 8 replaced. */
+function withVariation(bpm: number, riff: number[], other: Array<[number, number[], number?]>) {
+  const song = part(bpm, 8, eighths(riff));
+  const six = 15 / bpm;
+  const varied = part(bpm, 1, other).strokes;
+  const inBar = (t: number, bar: number) => t >= 1 + bar * 16 * six - 0.01 && t < 1 + (bar + 1) * 16 * six - 0.01;
+  const strokes = song.strokes.filter((s) => !inBar(s.t, 3) && !inBar(s.t, 7));
+  for (const bar of [3, 7]) strokes.push(...varied.map((s) => ({ ...s, t: s.t + bar * 16 * six })));
+  return { ...song, strokes: strokes.sort((a, b) => a.t - b.t) };
+}
+
+const barOfOutput = <T extends { t: number }>(out: T[], bpm: number, bar: number) =>
+  out.filter((o) => Math.floor((o.t - 1 + 0.05) / (240 / bpm)) === bar);
+
+test('a turnaround keeps its own notes instead of copying the usual bar', () => {
+  const riff = [52, 55, 57, 55, 59, 57, 55, 52];
+  const turn = eighths([52, 55, 57, 55, 59, 57, 62, 65]);
+  for (const lanes of [4, 5] as const) {
+    const out = chart(withVariation(130, riff, turn), lanes);
+    const [usual, last] = [0, 3].map((b) => barOfOutput(out, 130, b).map((o) => Number(o.lanes)));
+    assert.notDeepEqual(last, usual);
+    assert.ok(last[7] > last[6] && last[6] > last[5], `the climb goes right: ${last}`);
+  }
+});
+
+test('a fill played in one repeat is charted', () => {
+  const riff = [52, 55, 57, 55, 59, 57, 55, 52];
+  const fill: Array<[number, number[], number?]> = [...eighths(riff), [9, [60]], [11, [62]]];
+  const out = chart(withVariation(120, riff, fill));
+  assert.equal(barOfOutput(out, 120, 0).length, 8);
+  assert.equal(barOfOutput(out, 120, 3).length, 10);
+});
+
+test('a thinned-away pickup does not cost the stab after it its chord', () => {
+  // At 140 BPM the 16th before beats 1 and 3 is too close to play.
+  const song = part(140, 4, [
+    [0, [40, 47], 2], [4, [40], 2], [7, [40]], [8, [43, 50], 2], [12, [40], 2], [15, [40]],
+  ]);
+  const out = chart(song);
+  for (let bar = 0; bar < 4; bar++) {
+    const sizes = barOfOutput(out, 140, bar).map((o) => o.list.length);
+    assert.deepEqual(sizes, [2, 1, 2, 1], `bar ${bar}`);
+  }
+  // The chugged root sits under its chord.
+  assert.equal(out[1].list[0].lane, Math.min(...out[0].list.map((n) => n.lane)));
+});
+
+test('a chord does not open a 16th run', () => {
+  const out = chart(part(120, 4, [[0, [40, 47]], [1, [43]], [2, [45]], [3, [47]], [8, [45, 52], 4]]));
+  for (let bar = 0; bar < 4; bar++) {
+    assert.deepEqual(barOfOutput(out, 120, bar).map((o) => o.list.length), [1, 1, 1, 1, 2]);
+  }
+});
+
+test('harder tiers keep one note on one lane within a bar', () => {
+  const full: Array<[number, number[], number?]> = [
+    [0, [40]], [2, [43]], [3, [45]], [4, [47]], [6, [45]], [7, [43]], [8, [40]], [10, [43]], [11, [45]],
+    [12, [47, 54]], [14, [50]], [15, [52]],
+  ];
+  for (const lanes of [4, 5] as const) {
+    const heard = part(100, 16, full);
+    // Standard is charted from the beats only; the rest is there to be added.
+    const sparse = part(100, 16, full.filter(([at]) => at % 4 === 0 || at === 6));
+    const beat = 60 / 100;
+    const guitar = chartSongFromAudio({
+      pcm: { guitar: render(sparse.strokes, sparse.duration) },
+      events: { guitar: transcribed(sparse.strokes) },
+      bpm: 100,
+      beats: Array.from({ length: 65 }, (_, i) => 1 + i * beat),
+      downbeats: Array.from({ length: 16 }, (_, i) => 1 + i * 4 * beat),
+      duration: sparse.duration,
+      laneCount: lanes,
+    }).stems.guitar!;
+    const song: HighwaySong = {
+      id: 'riff', title: 'riff', bpm: 100, duration: heard.duration, nativeLaneCount: lanes,
+      beats: Array.from({ length: 65 }, (_, i) => 1 + i * beat),
+      downbeats: Array.from({ length: 16 }, (_, i) => 1 + i * 4 * beat),
+      sections: [{ label: 'chorus', start: 0, end: heard.duration }],
+      stems: { drums: [], bass: [], guitar, piano: [], other: [] },
+    };
+    const { songs, available } = arrangements(song, () => ({ guitar: transcribed(heard.strokes) }));
+    assert.ok(available.length > 1, 'a harder tier exists');
+    for (const tier of available.slice(1)) {
+      const notes = songs[tier]!.stems.guitar;
+      for (let bar = 0; bar < 16; bar++) {
+        const seen = new Map<number, number>();
+        for (const stroke of heard.strokes) {
+          if (Math.floor((stroke.t - 1 + 0.05) / (4 * beat)) !== bar) continue;
+          const at = notes.filter((n) => Math.abs(n.spotTime - stroke.t) < 0.05);
+          // Two notes at once are a two-thumb accent, not a hand position.
+          if (at.length !== 1 || stroke.pitches.length !== 1) continue;
+          const [pitch] = stroke.pitches;
+          assert.equal(at[0].lane, seen.get(pitch) ?? at[0].lane, `tier ${tier} bar ${bar} pitch ${pitch}`);
+          seen.set(pitch, at[0].lane);
+        }
+      }
+    }
+  }
 });

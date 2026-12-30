@@ -14,14 +14,16 @@
  *     a bridge, so the shape of the song survives.
  *   - Hard ceilings on note spacing, notes per second and run length. A chart
  *     already at a ceiling is left alone.
- *   - Bass keeps its hand position: an added note takes the lane its pitch
- *     already has in that bar, or is left out.
+ *   - Bass and guitar keep their hand position: an added note takes the lane its
+ *     pitch already has in that bar (a guitar chord is read by its lowest
+ *     string), or is left out.
  *   - Never more than two touch targets at once: the two-thumb pass runs last.
  */
 import { getEffectiveLane } from './engine';
 import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
 import { drumLanes, eventKind } from './charter/drums';
 import type { SourceEvent } from './charter/common';
+import { STROKE_SEC } from './charter/guitar';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, SongSection, StemId } from './types';
 
@@ -217,8 +219,12 @@ interface Candidate {
   classes: number[];
 }
 
-/** Transcribed onsets that fall on the song's grid, one per grid line. */
-function candidatesFor(events: readonly SourceEvent[], grid: Grid): Candidate[] {
+/**
+ * Transcribed onsets that fall on the song's grid, one per grid line. The pitch
+ * is the loudest note's, or with `lowVoice` the lowest string of that stroke
+ * (what a guitar note's lane is laid out by).
+ */
+function candidatesFor(events: readonly SourceEvent[], grid: Grid, lowVoice = false): Candidate[] {
   if (!events.length || !grid.lines.length) return [];
   const { lineTimes } = grid;
   const reach = Math.min(SNAP_SEC, (grid.beatSec / 4) * 0.45);
@@ -256,10 +262,18 @@ function candidatesFor(events: readonly SourceEvent[], grid: Grid): Candidate[] 
         line,
         velocity: (loudest.velocity ?? 80) / median,
         voices: Math.max(1, classes.length || pitches.length),
-        pitch: loudest.pitch ?? null,
+        pitch: (lowVoice ? lowestString(list, loudest.onset) : loudest.pitch) ?? null,
         classes,
       };
     });
+}
+
+/** Lowest pitch struck with the note at `onset`. */
+function lowestString(events: readonly SourceEvent[], onset: number): number | undefined {
+  const pitches = events.flatMap((e) =>
+    e.pitch !== undefined && Math.abs(e.onset - onset) <= STROKE_SEC ? [e.pitch] : []
+  );
+  return pitches.length ? Math.min(...pitches) : undefined;
 }
 
 /* ---------------------------------- lanes ---------------------------------- */
@@ -340,7 +354,7 @@ interface Anchor {
 }
 
 /**
- * The lane for an added bass note: the one its pitch already has nearby in the
+ * The lane for an added bass or guitar note: the one its pitch already has nearby in the
  * bar, so the hand position survives. A new pitch goes between its lower and
  * higher neighbours. Null (no note) rather than move a note off its lane.
  */
@@ -408,7 +422,8 @@ function arrangeStem(
   const native = song.nativeLaneCount ?? 5;
   // A bass line is one note at a time: overtones are neither notes nor accents.
   const played = stem === 'bass' ? dropBassOvertones(cleanBassEvents(events)) : events;
-  const candidates = candidatesFor(played, grid);
+  const fretted = stem === 'guitar';
+  const candidates = candidatesFor(played, grid, fretted);
   const byLine = new Map(candidates.map((c) => [c.line, c]));
 
   const notes = previous.map((n) => ({ ...n }));
@@ -473,7 +488,7 @@ function arrangeStem(
 
   const barOf = (t: number) => Math.max(0, lastAtOrBefore(grid.barStarts, t, 0.07));
 
-  /* Bass: where each pitch already sits, bar by bar. */
+  /* Bass and guitar: where each pitch already sits, bar by bar. */
   const anchors = new Map<number, Anchor[]>();
   const addAnchor = (t: number, pitch: number, lane: number) => {
     const bar = barOf(t);
@@ -481,16 +496,27 @@ function arrangeStem(
     if (list) list.push({ t, pitch, lane });
     else anchors.set(bar, [{ t, pitch, lane }]);
   };
-  if (stem === 'bass') {
-    const pitched = played.filter((e) => e.pitch !== undefined);
+  if (stem === 'bass' || fretted) {
+    const pitched = played.filter((e) => e.pitch !== undefined).sort((a, b) => a.onset - b.onset);
     const times = pitched.map((e) => e.onset);
-    for (const n of previous) {
+    // Guitar reads its single notes: the Standard ones and those an earlier tier
+    // added. Chords keep fixed shapes and a two-thumb accent is no hand position.
+    const charted = new Set(standard.map((n) => n.id));
+    const positions = fretted
+      ? [
+          ...onsetsOf(standard).filter((o) => o.notes.length === 1),
+          ...onsetsOf(previous).filter((o) => o.notes.length === 1 && !charted.has(o.notes[0].id)),
+        ]
+      : onsetsOf(previous);
+    for (const o of positions) {
       // Notes sit on the attack, which can lead or trail the written onset.
-      const i = lastAtOrBefore(times, n.spotTime);
+      const i = lastAtOrBefore(times, o.t);
       const e = [pitched[i], pitched[i + 1]]
-        .filter((x) => x && Math.abs(x.onset - n.spotTime) <= 0.07)
-        .sort((a, b) => Math.abs(a.onset - n.spotTime) - Math.abs(b.onset - n.spotTime))[0];
-      if (e) addAnchor(n.spotTime, e.pitch!, n.lane);
+        .filter((x) => x && Math.abs(x.onset - o.t) <= 0.07)
+        .sort((a, b) => Math.abs(a.onset - o.t) - Math.abs(b.onset - o.t))[0];
+      if (!e) continue;
+      if (fretted) addAnchor(o.t, lowestString(pitched, e.onset)!, o.notes[0].lane);
+      else for (const n of o.notes) addAnchor(n.spotTime, e.pitch!, n.lane);
     }
   }
 
@@ -609,14 +635,15 @@ function arrangeStem(
       if (!blocked) continue;
       if (blocked.size && !room(c.t, 0.24)) continue;
       if (tooBusy(onsets, c.t, rules)) continue;
-      const hand = stem === 'bass' && c.pitch !== null;
+      // Guitar with nothing charted to go by in this bar is placed freely.
+      const hand = c.pitch !== null && (stem === 'bass' || (fretted && anchors.has(bar)));
       const lane = hand
         ? bassLane(c, c.pitch!, anchors.get(bar) ?? [], onsets, blocked, native)
         : pickLane(c, stem, onsets, blocked, native, pitchRank, false);
       if (lane === null) continue;
       const added = makeNote(c.t, lane);
       notes.push(added);
-      if (hand) addAnchor(c.t, c.pitch!, lane);
+      if (c.pitch !== null && (stem === 'bass' || fretted)) addAnchor(c.t, c.pitch, lane);
       onsets.splice(firstFrom(onsets, c.t), 0, { t: c.t, notes: [added] });
       usedLines.add(c.line);
       carry -= 1;

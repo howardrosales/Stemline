@@ -14,7 +14,7 @@ import type { Slot } from './pitched';
 export type Voicing = 'chord' | 'single';
 
 /** Onsets this close to the nearest one belong to the same stroke (s). */
-const STROKE_SEC = 0.035;
+export const STROKE_SEC = 0.035;
 /** Furthest a transcribed onset may sit from its grid line (s). */
 const REACH_SEC = 0.07;
 /** A lone octave or twelfth over a note is as often an overtone as a string. */
@@ -69,8 +69,10 @@ export function decideVoicedChords(hits: Slot[], fallback: (hit: Slot, k: number
   // Read every fallback before changing a flag: it looks at the old ones.
   const guess = hits.map((h, k) => fallback(h, k));
   hits.forEach((h, k) => {
-    // Chords are stabs and strums, never part of a 16th run.
-    const spaced = k === 0 || h.i - hits[k - 1].i > 1;
+    // Chords are stabs and strums, never part of a 16th run: not inside one,
+    // and not opening one (both thumbs would have to lift and run at once).
+    const opensRun = hits[k + 1]?.i === h.i + 1 && hits[k + 2]?.i === h.i + 2;
+    const spaced = (k === 0 || h.i - hits[k - 1].i > 1) && !opensRun;
     const v = votes.get(h.root);
     if (!spaced || h.root < 0) h.chord = false;
     else if (!v) h.chord = guess[k];

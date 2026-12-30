@@ -136,7 +136,14 @@ the other parts are not affected.
   within 35 ms). A chord is two or more pitches that are not just octaves. Each root's
   strokes are judged together, so a dropped or invented string does not flip a chord.
   With no transcription, the old "low, spaced stroke = power chord" guess is used.
-- **No chords inside 16th runs.** The same repeated stroke is voiced the same way.
+- **No chords inside 16th runs,** and none opening one. Chords are voiced after the speed
+  limits, so a pickup that was thinned away does not turn the stab after it into a single
+  note. The same repeated stroke is voiced the same way.
+- **Fills and turnarounds survive repeats:** a transcribed note a bar really plays is never
+  voted away and keeps its own pitch. Only a slip is corrected to the usual one (an octave,
+  a twelfth above, or a chord that lost its lowest string).
+- **Picked arpeggios:** where the level never drops, a transcribed move to a new note is
+  still a note, not ringing.
 - **Hammer-ons and pull-offs:** one note flowing out of one other note, 1-5 semitones
   away, on a beat or 8th, is kept even with no audio peak.
 - **Speed limits** (`GUITAR_LIMITS`): as bass (110 ms apart, 7 in any second, 5.75 per
@@ -144,7 +151,12 @@ the other parts are not affected.
   survives. The bar line, beats and accents (Harmonica velocity) go last. Straight 8ths
   are never thinned up to 170 BPM; above about 136 BPM, 16ths are left out.
 - **Hand positions:** within a bar the same note is the same lane and a higher note is
-  further right; repeated bars get identical lanes. Chords keep fixed shapes.
+  further right; repeated bars get identical lanes. Chords keep fixed shapes, and a single
+  note on a chord's root sits on that shape's lower lane.
+- **No hidden jacks:** where two hand positions would put a fourth fast note on one lane,
+  it steps aside the way its pitch went.
+- **Harder tiers** keep hand positions too: an added note takes the lane its pitch already
+  has in that bar, or is left out.
 - **Let-ring:** a written note that is heard ringing is held even when a rest follows.
 - **Not measured yet:** checked on synthesized guitar with known notes and noisy
   transcriptions, not on real separated stems or real Harmonica output.
