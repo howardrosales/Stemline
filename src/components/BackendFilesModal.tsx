@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Download, FileArchive, X } from 'lucide-react';
+import { Check, Copy, Download, X } from 'lucide-react';
 
 interface BackendFile {
   name: string;
@@ -9,27 +9,17 @@ interface BackendFile {
 
 const KAGGLE_SCRIPT: BackendFile = {
   name: 'stemline_kaggle.py',
-  url: '/hf-space/stemline_kaggle.py',
-  note: 'Single or batch · Dual T4',
+  url: '/kaggle/stemline_kaggle.py',
+  note: 'v3.1 · Single script · Dual T4',
 };
 
 const KAGGLE_NOTEBOOK: BackendFile = {
   name: 'stemline_kaggle.ipynb',
-  url: '/hf-space/stemline_kaggle.ipynb',
-  note: 'Kaggle notebook (single/batch)',
+  url: '/kaggle/stemline_kaggle.ipynb',
+  note: 'v3.1 · 4-cell Kaggle notebook',
 };
 
-const BACKEND_FILES: BackendFile[] = [
-  { name: 'README.md', url: '/hf-space/README.md', note: 'Gradio ZeroGPU config' },
-  { name: 'requirements.txt', url: '/hf-space/requirements.txt', note: 'Python packages' },
-  { name: 'app.py', url: '/hf-space/app.py', note: 'BS-RoFormer + BEAT_THIS' },
-];
-
-const ZIP_FILE: BackendFile = {
-  name: 'stemline-hf-space.zip',
-  url: '/hf-space/stemline-hf-space.zip',
-  note: 'All 3 HF Space files',
-};
+const KAGGLE_FILES: BackendFile[] = [KAGGLE_SCRIPT, KAGGLE_NOTEBOOK];
 
 function copyWithFallback(text: string): boolean {
   const textarea = document.createElement('textarea');
@@ -128,7 +118,7 @@ export function BackendFilesModal({ onClose }: BackendFilesModalProps) {
               Stem separator scripts
             </h2>
             <p className="text-xs text-[#F4F2ED]/55">
-              Copy the Kaggle script into one cell, or grab the HF Space files.
+              Copy the v3.1 Kaggle script into one cell, or download the notebook.
             </p>
           </div>
           <button
@@ -143,7 +133,7 @@ export function BackendFilesModal({ onClose }: BackendFilesModalProps) {
 
         <div className="mb-4 space-y-2">
           <div className="text-[11px] font-medium text-[#F4F2ED]/55">
-            Kaggle (Free · no card)
+            Kaggle v3.1 · Dual T4 · 6 stems w/ vocals
           </div>
           <button
             type="button"
@@ -162,45 +152,13 @@ export function BackendFilesModal({ onClose }: BackendFilesModalProps) {
               </>
             )}
           </button>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleDownload(KAGGLE_SCRIPT)}
-              disabled={downloadingName === KAGGLE_SCRIPT.name}
-              className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md bg-[#1D222B] px-2.5 text-[11px] font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Save .py</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownload(KAGGLE_NOTEBOOK)}
-              disabled={downloadingName === KAGGLE_NOTEBOOK.name}
-              className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md bg-[#1D222B] px-2.5 text-[11px] font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Save .ipynb</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[11px] font-medium text-[#F4F2ED]/55">
-            Hugging Face Space
-          </span>
-          <button
-            type="button"
-            onClick={() => handleDownload(ZIP_FILE)}
-            disabled={downloadingName === ZIP_FILE.name}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E5A93C] hover:underline disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-          >
-            <FileArchive className="h-3 w-3" aria-hidden="true" />
-            <span>Save .zip</span>
-          </button>
+          <p className="text-[11px] leading-relaxed text-[#F4F2ED]/48">
+            Single or batch upload. Runs BS-RoFormer SW, Beat This!, ADT_STR, Transkun V2, Harmonica x-large, and SongFormer.
+          </p>
         </div>
 
         <div className="space-y-2">
-          {BACKEND_FILES.map((file) => {
+          {KAGGLE_FILES.map((file) => {
             const isCopied = copiedName === file.name;
             return (
               <div
