@@ -1,7 +1,8 @@
 import { RefObject, useMemo, useRef, useState } from 'react';
 import { loadRecords } from '../../audio/runRecords';
 import { loadScrollPrefs, scrollSpeedFor } from '../../audio/scrollPrefs';
-import type { PlayableSongBundle, StemAudioEngine } from '../../audio/stemSynth';
+import type { StemAudioEngine } from '../../audio/stemSynth';
+import type { PlayableSongBundle } from '../../model/bundle';
 import { loadTierPrefs } from '../../audio/tierPrefs';
 import { loadUserPrefs } from '../../audio/trackLibraryStorage';
 import { DEMO_SONGS } from '../../game/demoSongs';

@@ -2,7 +2,7 @@
  * The demo songs' synthesised instruments. Each note returns the sources it
  * started, so the caller can silence them early.
  */
-import type { SynthEvent } from '../../game/demoSongs';
+import type { SynthEvent } from '../../model/bundle';
 
 export type Voice = AudioScheduledSourceNode[];
 

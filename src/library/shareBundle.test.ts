@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateBundle } from '../../server/library/validate';
 import { extractStemlineBatchZip } from '../audio/zipLoader';
-import { CHARTER_VERSION } from '../audio/audioCharting';
+import { CHARTER_VERSION } from '../game/charter/charterVersion';
 import { buildShareZip, savedTrackEntry } from './shareBundle';
 import { unpackChart } from './sharedChart';
 

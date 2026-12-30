@@ -1,9 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import type {
-  PlayableSongBundle,
-  RealStemSongBundle,
-  StemAudioEngine,
-} from '../../audio/stemSynth';
+import type { StemAudioEngine } from '../../audio/stemSynth';
+import type { PlayableSongBundle, RealStemSongBundle } from '../../model/bundle';
 import { saveUserPrefs } from '../../audio/trackLibraryStorage';
 import type { EngineRefs } from './useEngineRefs';
 

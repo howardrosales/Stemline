@@ -10,7 +10,7 @@ import {
   saveStoredTracks,
   saveUserPrefs,
 } from './trackLibraryStorage';
-import { RealStemSongBundle } from './stemSynth';
+import type { RealStemSongBundle } from '../model/bundle';
 import { HighwaySong } from '../game/types';
 
 function makeSong(id: string, title: string): HighwaySong {

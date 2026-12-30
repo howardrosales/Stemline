@@ -1,44 +1,7 @@
 /** Shapes shared by the analysis-only chart engine. */
 import type { ChartNote, SongSection, StemId } from '../../types';
 import type { ChartConfig } from './config';
-
-export interface RawDrumEvent {
-  onset: number;
-  class: number;
-  velocity?: number;
-}
-
-export interface RawPitchedEvent {
-  onset: number;
-  offset: number;
-  pitch: number;
-  velocity?: number;
-}
-
-export interface AnalysisJson {
-  version?: number;
-  title?: string;
-  duration: number;
-  bpm: number;
-  beats: number[];
-  downbeats: number[];
-  sections?: SongSection[];
-  /** Per-beat normalized [0..1] stem RMS energy aligned with `beats`. */
-  stemEnergy?: Partial<Record<StemId, number[]>>;
-  events: {
-    drums?: RawDrumEvent[];
-    bass?: RawPitchedEvent[];
-    guitar?: RawPitchedEvent[];
-    piano?: RawPitchedEvent[];
-    other?: RawPitchedEvent[];
-  };
-  stemsReady?: boolean;
-  modelsRun?: string[];
-  /** 'gm' once drum classes are General MIDI (see drumClasses.ts). */
-  drumMap?: 'gm';
-  /** A finished chart carried by songs from the shared library (checked before use). */
-  chart?: unknown;
-}
+export type { RawDrumEvent, RawPitchedEvent, AnalysisJson } from '../../../model/analysis';
 
 /** 0 = beat start (on-beat/downbeat), 2 = offbeat midpoint, 1 and 3 = outer 16ths. */
 export type SubIndex = 0 | 1 | 2 | 3;

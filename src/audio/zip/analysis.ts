@@ -3,7 +3,8 @@ import type { AnalysisJson } from '../../game/charting';
 import { normalizeDrumClasses } from '../../game/drumClasses';
 import { decodeUtf8 } from './binary';
 import { extractEntryBytes } from './entries';
-import type { AudioSourceData, ZipEntry } from './types';
+import type { ZipEntry } from './types';
+import type { AudioSourceData } from '../../model/bundle';
 
 export function validateAnalysisJson(raw: unknown): AnalysisJson {
   if (!raw || typeof raw !== 'object') {

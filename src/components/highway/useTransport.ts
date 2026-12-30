@@ -6,7 +6,7 @@ import {
   resetSongRuntime,
   switchStem as applySwitchStem,
 } from '../../game/engine';
-import type { PlayableSongBundle } from '../../audio/stemSynth';
+import type { PlayableSongBundle } from '../../model/bundle';
 import type { DrillSpot } from '../../game/meta/practice';
 import type { EngineFeedbackEvent, GamePhase, StemId } from '../../game/types';
 import type { BundleDecode } from './useBundleDecode';

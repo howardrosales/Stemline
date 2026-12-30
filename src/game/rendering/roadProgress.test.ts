@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { SongRecord } from '../../audio/runRecords';
+import type { SongRecord } from '../../model/records';
 import { DEMO_SONGS } from '../demoSongs';
 import { EngineFeedbackEvent, HighwaySong, SPATIAL_STEM_ORDER } from '../types';
 import { TRAIL_LENGTH } from './roadGrowth';

@@ -2,7 +2,7 @@
  * Uploading saved songs to the shared library. The queue outlives the share
  * sheet: close it, play, and the songs keep going.
  */
-import type { RealStemSongBundle } from '../audio/stemSynth';
+import type { RealStemSongBundle } from '../model/bundle';
 import { LibraryError, uploadSong } from '../library/api';
 import { savedTrackEntry } from '../library/shareBundle';
 import { addActivity, removeActivity, updateActivity } from './activity';

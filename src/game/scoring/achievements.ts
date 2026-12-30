@@ -3,7 +3,7 @@
  * and the saved record only, so the song menu can show it before anything is played.
  * The rules themselves live in scorer.ts and report.ts.
  */
-import type { SongRecord } from '../../audio/runRecords';
+import type { SongRecord } from '../../model/records';
 import { HighwaySong, SPATIAL_STEM_ORDER, STEM_LABELS, StemId } from '../types';
 import { MASTERY_ACCURACY, MASTERY_COVERAGE } from './report';
 import { lockHitsNeeded } from './scorer';

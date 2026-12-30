@@ -2,7 +2,7 @@
  * Downloads from the shared library. They live here, not in the library panel,
  * so they carry on while the player switches tabs or plays.
  */
-import type { ImportOutcome } from '../components/SongMenu';
+import type { ImportOutcome } from '../model/importOutcome';
 import { downloadSong, LibrarySong, saveToDevice } from '../library/api';
 import { addActivity, removeActivity, updateActivity } from './activity';
 import { createLock, whenNotPlaying } from './pacing';

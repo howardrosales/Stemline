@@ -1,5 +1,6 @@
 import { RefObject, useEffect } from 'react';
-import type { PlayableSongBundle, StemAudioEngine } from '../../audio/stemSynth';
+import type { StemAudioEngine } from '../../audio/stemSynth';
+import type { PlayableSongBundle } from '../../model/bundle';
 import { handleLanePress, handleLaneRelease, setLanePressed } from '../../game/engine';
 import { EngineFeedbackEvent, EngineState, SPATIAL_STEM_ORDER, StemId } from '../../game/types';
 import type { Drill } from './helpers';

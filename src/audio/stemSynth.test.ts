@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StemAudioEngine, type PlayableSongBundle, type RealStemSongBundle } from './stemSynth';
+import { StemAudioEngine } from './stemSynth';
+import type { PlayableSongBundle, RealStemSongBundle } from '../model/bundle';
 
 // Just enough Web Audio to see which notes would still be heard.
 interface Voice {

@@ -4,8 +4,7 @@
  */
 import { holdForForeground } from '../../background/pacing';
 import { SPATIAL_STEM_ORDER, StemId } from '../../game/types';
-import type { AudioSourceData } from '../zipLoader';
-import type { RealStemSongBundle } from './bundles';
+import type { AudioSourceData, RealStemSongBundle } from '../../model/bundle';
 
 export interface DecodedTrackData {
   stems: Partial<Record<StemId, AudioBuffer>>;

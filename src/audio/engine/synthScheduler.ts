@@ -1,5 +1,5 @@
 /** Feeds a demo song's notes to the synth a little ahead of the clock. */
-import type { SynthEvent } from '../../game/demoSongs';
+import type { SynthEvent } from '../../model/bundle';
 import type { StemMixer } from './mixer';
 import { playSynthEvent } from './synthVoices';
 

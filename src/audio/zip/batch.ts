@@ -6,13 +6,13 @@ import { readBatchManifest } from './manifest';
 import { getBaseName, getDirName, humanizeSlug, isIgnorableEntry } from './paths';
 import { readStemAudio } from './stemFiles';
 import type {
-  AudioSourceData,
   BatchExtractOptions,
   BatchExtractResult,
   BatchManifestSong,
   ZipBatchSongEntry,
   ZipEntry,
 } from './types';
+import type { AudioSourceData } from '../../model/bundle';
 
 /** One song waiting to be read, whichever way it is packed. */
 interface PendingSong {

@@ -1,13 +1,10 @@
 import { MouseEvent, useCallback, useEffect, useState } from 'react';
-import {
-  CHARTER_VERSION,
-  CHART_REVISION,
-  applyAudioCharts,
-  measureSongBounds,
-} from '../../audio/audioCharting';
+import { applyAudioCharts, measureSongBounds } from '../../audio/audioCharting';
+import { CHARTER_VERSION, CHART_REVISION } from '../../game/charter/charterVersion';
 import { chartSignature, deleteRecord, migrateRecordChart } from '../../audio/runRecords';
 import { forgetSongSpeed } from '../../audio/scrollPrefs';
-import { RealStemSongBundle, StemAudioEngine } from '../../audio/stemSynth';
+import { StemAudioEngine } from '../../audio/stemSynth';
+import type { RealStemSongBundle } from '../../model/bundle';
 import { forgetSongTier } from '../../audio/tierPrefs';
 import {
   deleteBestMisses,

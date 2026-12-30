@@ -3,7 +3,6 @@
  * everything outside that folder keeps importing from here.
  */
 export type {
-  AudioSourceData,
   BatchExtractOptions,
   BatchExtractResult,
   BatchManifest,

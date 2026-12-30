@@ -1,20 +1,7 @@
 import { enforceMobileGroupLimit } from './engine';
 import { makeTwoThumbPlayable } from './twoThumbs';
-import { ChartNote, HighwaySong, SongSection, StemId } from './types';
-
-export interface SynthEvent {
-  stem: StemId;
-  time: number;
-  duration: number;
-  freq?: number; // pitched stems
-  drumKind?: 'kick' | 'snare' | 'hat' | 'clap' | 'tom';
-  gain: number;
-}
-
-export interface DemoSongBundle {
-  song: HighwaySong;
-  synthEvents: SynthEvent[];
-}
+import { ChartNote, SongSection } from './types';
+import type { SynthEvent, DemoSongBundle } from '../model/bundle';
 
 function midiToHz(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);

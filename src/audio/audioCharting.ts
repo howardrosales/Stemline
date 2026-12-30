@@ -8,11 +8,9 @@ import type { SongChartInput, SongChartResult } from '../game/charter';
 import type { SourceEvent } from '../game/charter/common';
 import { applyBounds } from '../game/songBounds';
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
-import type { AudioSourceData } from './zipLoader';
+import type { AudioSourceData } from '../model/bundle';
 
-import { CHARTER_VERSION, CHART_REVISION } from './charterVersion';
-
-export { CHARTER_VERSION, CHART_REVISION };
+import { CHARTER_VERSION, CHART_REVISION } from '../game/charter/charterVersion';
 
 const SAMPLE_RATE = 22050;
 /** Samples mixed between chances to yield. */

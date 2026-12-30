@@ -1,14 +1,13 @@
 /** Shapes shared by the ZIP readers. */
 import type { AnalysisJson } from '../../game/charting';
 import type { StemId } from '../../game/types';
+import type { AudioSourceData } from '../../model/bundle';
 
 export interface ExtractedBundleFiles {
   analysis: AnalysisJson;
   stemWavBuffers: Partial<Record<StemId, ArrayBuffer>>;
   backingAudio?: ArrayBuffer;
 }
-
-export type AudioSourceData = ArrayBuffer | Blob;
 
 export interface ZipBatchSongEntry {
   slug: string;

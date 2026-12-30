@@ -18,20 +18,16 @@ import { HighwaySong } from '../game/types';
 import { bundleArrangements } from '../game/tierEvents';
 import { TIER_COLORS, TIER_NAMES, Tier } from '../game/tiers';
 import { TierPicker } from './TierPicker';
-import { PlayableSongBundle, RealStemSongBundle } from '../audio/stemSynth';
+import type { PlayableSongBundle, RealStemSongBundle } from '../model/bundle';
 import { DEMO_SONGS } from '../game/demoSongs';
 import { levelRangeLabel } from '../game/meta/grade';
 import { SPATIAL_STEM_ORDER } from '../game/types';
 import { LibraryPanel } from './LibraryPanel';
 import { SongRecordLine } from './SongRecordLine';
 import { TaskTray } from './TaskTray';
+import type { ImportOutcome } from '../model/importOutcome';
 
 export type MenuTab = 'mine' | 'library';
-
-export interface ImportOutcome {
-  ok: boolean;
-  message: string;
-}
 
 interface SongMenuProps {
   tab: MenuTab;

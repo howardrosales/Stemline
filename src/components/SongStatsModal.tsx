@@ -1,7 +1,7 @@
 /** Song card opened from the menu: bests, achievements and goals, without playing first. */
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Check, Lock, Play, X } from 'lucide-react';
-import { SongRecord } from '../audio/runRecords';
+import type { SongRecord } from '../model/records';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { featStatus, stemGoals, suggestedGoals } from '../game/scoring/achievements';
 import { MASTERY_ACCURACY } from '../game/scoring/report';

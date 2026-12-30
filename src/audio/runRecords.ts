@@ -2,54 +2,11 @@
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { RECORD_COVERAGE, RunReport } from '../game/scoring/report';
 import { PACE_STEP_SEC } from '../game/scoring/scorer';
-import { Grade, Lamp, RunGrade, bestGrade, bestLamp } from '../game/meta/grade';
-import { DrillSpot, SavedSpot, markDrilled, mergeWeakSpots } from '../game/meta/practice';
+import { RunGrade, bestGrade, bestLamp } from '../game/meta/grade';
+import { DrillSpot, markDrilled, mergeWeakSpots } from '../game/meta/practice';
+import type { LastRun, SongRecord } from '../model/records';
 
 const KEY = 'stemline-records-v1';
-
-/** The latest completed run, trimmed to what the song menu can show. */
-export interface LastRun {
-  at: number;
-  score: number;
-  accuracy: number;
-  bestStreak: number;
-  maxLayers: number;
-  missed: number;
-  overstrums: number;
-  pocket: number;
-  tight: number;
-  early: number;
-  late: number;
-  avgOffsetMs: number | null;
-  style: string;
-  stems: Array<{ stem: StemId; accuracy: number | null; notesHit: number; chartNotes: number }>;
-}
-
-export interface SongRecord {
-  /** Note counts per stem; a re-charted song starts a fresh record. */
-  chart: string;
-  plays: number;
-  bestScore: number;
-  bestAccuracy: number;
-  bestStreak: number;
-  bestLayers: number;
-  pace: number[];
-  mastered: StemId[];
-  stemAccuracy: Partial<Record<StemId, number>>;
-  recent: number[];
-  /** Every feat earned on this chart. Missing on records saved before feats were kept. */
-  feats?: string[];
-  last?: LastRun;
-  /** Best grade, lamp and rating. Missing until a run is finished after grades arrived. */
-  grade?: Grade;
-  lamp?: Lamp;
-  rating?: number;
-  /**
-   * Where finished runs struggled, for drilling later. Missing on records saved
-   * before spots were kept; empty when nothing is weak.
-   */
-  weak?: SavedSpot[];
-}
 
 export type RecordsMap = Record<string, SongRecord>;
 

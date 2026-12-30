@@ -1,4 +1,4 @@
-import type { PlayableSongBundle, RealStemSongBundle } from '../../audio/stemSynth';
+import type { PlayableSongBundle, RealStemSongBundle } from '../../model/bundle';
 import { TierPrefs, playTier, unlockedTier } from '../../audio/tierPrefs';
 import { RecordsMap, songRatings } from '../../audio/runRecords';
 import { playerRating } from '../../game/meta/grade';

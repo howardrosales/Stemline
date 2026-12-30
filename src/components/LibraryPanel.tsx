@@ -16,8 +16,8 @@ import {
   setOwnerKey,
 } from '../library/api';
 import { ShareSongSheet } from './ShareSongSheet';
-import type { RealStemSongBundle } from '../audio/stemSynth';
-import type { ImportOutcome } from './SongMenu';
+import type { RealStemSongBundle } from '../model/bundle';
+import type { ImportOutcome } from '../model/importOutcome';
 
 interface LibraryPanelProps {
   savedTracks: RealStemSongBundle[];

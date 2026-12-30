@@ -1,14 +1,10 @@
 import { prepareSongInBackground } from '../background/tasks';
 import type { AnalysisJson } from '../game/charting';
 import { LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
-import { RealStemSongBundle } from './stemSynth';
+import type { RealStemSongBundle, AudioSourceData } from '../model/bundle';
 import type { HighwaySong } from '../game/types';
 import { applyAudioCharts, measureSongBounds } from './audioCharting';
-import {
-  AudioSourceData,
-  extractStemlineBatchZip,
-  validateAnalysisJson,
-} from './zipLoader';
+import { extractStemlineBatchZip, validateAnalysisJson } from './zipLoader';
 
 const SUPPORTED_EXTS = ['.mp3', '.flac', '.m4a', '.ogg', '.wav'] as const;
 

@@ -15,6 +15,8 @@ import { BundleError, ReadRange, validateBundle } from './validate';
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 const REPORTS_TO_HIDE = 3;
 const STALE_UPLOAD_MS = 60 * 60 * 1000;
+/** The only JSON the library takes is a title and a size. */
+const MAX_JSON_BYTES = 16 * 1024;
 
 export interface LibraryOptions {
   db: NodePgDatabase<Record<string, unknown>>;
@@ -35,6 +37,25 @@ class HttpError extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * Reads at most `limit` bytes. A chunked request carries no content-length, so the
+ * size has to be counted as it arrives. The stream is left uncancelled on purpose:
+ * cancelling drops the connection before the caller can read the error.
+ */
+async function readBody(req: Request, limit: number, tooLarge: string): Promise<Buffer> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const reader = req.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) throw new HttpError(413, tooLarge);
+    parts.push(value);
+  }
+  return Buffer.concat(parts);
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -179,11 +200,13 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
     const uploads = recentHits(`upload:${ip}`, 60 * 60 * 1000);
     if (!isOwner && uploads.length >= 10) throw new HttpError(429, 'Upload limit reached. Try again in an hour.');
 
-    const body = (await req.json().catch(() => null)) as {
-      title?: unknown;
-      size?: unknown;
-      rightsConfirmed?: unknown;
-    } | null;
+    const text = (await readBody(req, MAX_JSON_BYTES, 'Request too large.')).toString('utf8');
+    let body: { title?: unknown; size?: unknown; rightsConfirmed?: unknown } | null = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // Treated like a missing title below.
+    }
     const title = typeof body?.title === 'string' ? body.title.replace(/\s+/g, ' ').trim() : '';
     const size = Number(body?.size);
     if (!title || title.length > 80) throw new HttpError(400, 'Give the song a name (up to 80 characters).');
@@ -244,7 +267,7 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
     const expected = idx === count - 1 ? song.sizeBytes - idx * CHUNK_BYTES : CHUNK_BYTES;
     if (idx < 0 || idx >= count) throw new HttpError(400, 'Unexpected chunk.');
     if (Number(req.headers.get('content-length') ?? 0) > expected) throw new HttpError(413, 'Chunk too large.');
-    const data = Buffer.from(await req.arrayBuffer());
+    const data = await readBody(req, expected, 'Chunk too large.');
     if (data.length !== expected) throw new HttpError(400, 'Chunk arrived incomplete.');
     await db
       .insert(libraryChunks)

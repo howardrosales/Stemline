@@ -117,6 +117,7 @@ npm test
 ## Project Structure
 
 - `src/components/` — UI shell, song menu, live HUD (`RunHud.tsx`), results screen (`ResultsScreen.tsx`), and `highway/` hooks & modals
+- `src/model/` — shared types (song, analysis, bundle, records); declarations only, imports nothing outside the folder
 - `src/game/` — pure engine modules (`engine/`), two-thumb pass, types, demo songs, and renderer facade
 - `src/game/charter/` — audio-driven charting DSP pipeline, Web Worker, and analysis-based charter (`analysis/`)
 - `src/game/rendering/` — `OffscreenCanvas` worker, painter (`paint/`), geometry, palette, stem venues (`atmosphere.ts`), and the road (`roadProgress.ts`, `roadGrowth.ts`, `roadStyle.ts`, `roadside.ts`, `roadWild.ts`, `roadSprites.ts`, `roadEvents.ts`)

@@ -6,7 +6,12 @@
 }
 
 /* Two columns: desktops, tablets and phones held sideways. */
-@custom-variant wide (@media (min-width: 760px), (orientation: landscape) and (max-height: 540px) and (min-width: 560px));
+/* Block form: the shorthand splits at the comma and drops the sideways-phone half. */
+@custom-variant wide {
+  @media (min-width: 760px), (orientation: landscape) and (max-height: 540px) and (min-width: 560px) {
+    @slot;
+  }
+}
 /* Smaller phones: tighten the summary's header so the detail still has room. */
 @custom-variant compact (@media (max-height: 700px));
 /* A phone held sideways: every row of height counts. */

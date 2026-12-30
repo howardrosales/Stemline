@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import type { PlayableSongBundle, RealStemSongBundle } from '../../audio/stemSynth';
+import type { PlayableSongBundle, RealStemSongBundle } from '../../model/bundle';
 import { DEMO_SONGS } from '../../game/demoSongs';
 
 /** The songs on hand: saved imports followed by the built-in demos. */

@@ -3,7 +3,7 @@ import { importStemlineBatch } from '../../audio/bundleImport';
 import { saveStoredTracks } from '../../audio/trackLibraryStorage';
 import { addActivity, removeActivity, updateActivity } from '../../background/activity';
 import { beforeHeavyStep, createLock } from '../../background/pacing';
-import type { ImportOutcome } from '../SongMenu';
+import type { ImportOutcome } from '../../model/importOutcome';
 import type { BundleDecode } from './useBundleDecode';
 import type { EngineRefs } from './useEngineRefs';
 import type { LibraryStore } from './useLibraryStore';

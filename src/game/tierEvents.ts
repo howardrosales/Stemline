@@ -1,6 +1,5 @@
 /** Where the tier arranger finds "what was really played" for a bundle. */
-import type { DemoSongBundle, SynthEvent } from './demoSongs';
-import type { PlayableSongBundle } from '../audio/stemSynth';
+import type { DemoSongBundle, SynthEvent, PlayableSongBundle } from '../model/bundle';
 import type { AnalysisJson } from './charting';
 import type { SourceEvent } from './charter/common';
 import { normalizeDrumClasses } from './drumClasses';

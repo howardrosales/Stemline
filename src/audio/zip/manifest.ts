@@ -3,12 +3,12 @@ import { decodeUtf8 } from './binary';
 import { extractEntryBytes } from './entries';
 import { getBaseName, normalizePath } from './paths';
 import type {
-  AudioSourceData,
   BatchExtractResult,
   BatchManifest,
   BatchManifestSong,
   ZipEntry,
 } from './types';
+import type { AudioSourceData } from '../../model/bundle';
 
 /**
  * Returns the manifest's songs by slug, in its order, and adds the tracks Kaggle

@@ -8,6 +8,8 @@
  */
 import type { JudgedTarget } from '../scoring/scorer';
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
+import type { SavedSpot } from '../../model/records';
+export type { SavedSpot } from '../../model/records';
 
 export const DRILL_RATES: readonly number[] = [0.6, 0.7, 0.8, 0.9, 1];
 export const DRILL_START_RATE = 0.7;
@@ -120,17 +122,6 @@ export interface WeakSpot extends DrillSpot {
   misses: number;
   /** Targets judged there (a chord is one). */
   total: number;
-}
-
-/** A weak spot as kept with a song record. `start`/`end` are the section's. */
-export interface SavedSpot {
-  stem: StemId;
-  start: number;
-  end: number;
-  missed: number;
-  total: number;
-  /** Cleared in a drill since the run that found it. */
-  drilled?: boolean;
 }
 
 /** Fewer misses than this is a slip, not a weak spot. */

@@ -1,6 +1,7 @@
 /** Pulls one entry's bytes out of a ZIP, held in memory or left on disk as a Blob. */
 import { LOCAL_HEADER_SIGNATURE, readUint16, readUint32 } from './binary';
-import type { AudioSourceData, ZipEntry } from './types';
+import type { ZipEntry } from './types';
+import type { AudioSourceData } from '../../model/bundle';
 
 async function readRange(
   source: AudioSourceData,

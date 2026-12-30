@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, Loader2, X } from 'lucide-react';
 import { normalizeTrackTitle } from '../audio/bundleImport';
-import type { RealStemSongBundle } from '../audio/stemSynth';
+import type { RealStemSongBundle } from '../model/bundle';
 import { clearShareResults, share, shareTracks, stopSharing } from '../background/shareQueue';
 import { useStore } from '../background/store';
 import { shareTitle } from '../library/shareBundle';

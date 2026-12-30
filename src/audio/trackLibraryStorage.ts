@@ -1,6 +1,5 @@
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
-import { RealStemSongBundle } from './stemSynth';
-import { AudioSourceData } from './zipLoader';
+import type { RealStemSongBundle, AudioSourceData } from '../model/bundle';
 import { createSlicer } from '../background/pacing';
 import type { AnalysisJson } from '../game/charting';
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollPrefs, chooseSpeed, saveScrollPrefs, scrollSpeedFor } from '../../audio/scrollPrefs';
-import type { PlayableSongBundle } from '../../audio/stemSynth';
+import type { PlayableSongBundle } from '../../model/bundle';
 import { TierPrefs, saveTierPrefs } from '../../audio/tierPrefs';
 import { saveUserPrefs } from '../../audio/trackLibraryStorage';
 import {

@@ -1,0 +1,40 @@
+/** The separator's analysis.json. */
+import type { StemId, SongSection } from './song';
+
+export interface RawDrumEvent {
+  onset: number;
+  class: number;
+  velocity?: number;
+}
+
+export interface RawPitchedEvent {
+  onset: number;
+  offset: number;
+  pitch: number;
+  velocity?: number;
+}
+
+export interface AnalysisJson {
+  version?: number;
+  title?: string;
+  duration: number;
+  bpm: number;
+  beats: number[];
+  downbeats: number[];
+  sections?: SongSection[];
+  /** Per-beat normalized [0..1] stem RMS energy aligned with `beats`. */
+  stemEnergy?: Partial<Record<StemId, number[]>>;
+  events: {
+    drums?: RawDrumEvent[];
+    bass?: RawPitchedEvent[];
+    guitar?: RawPitchedEvent[];
+    piano?: RawPitchedEvent[];
+    other?: RawPitchedEvent[];
+  };
+  stemsReady?: boolean;
+  modelsRun?: string[];
+  /** 'gm' once drum classes are General MIDI (see drumClasses.ts). */
+  drumMap?: 'gm';
+  /** A finished chart carried by songs from the shared library (checked before use). */
+  chart?: unknown;
+}

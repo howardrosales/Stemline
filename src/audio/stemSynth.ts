@@ -6,7 +6,8 @@
  * in ./engine/.
  */
 import type { StemId } from '../game/types';
-import { isDemoBundle, PlayableSongBundle, RealStemSongBundle } from './engine/bundles';
+import { isDemoBundle } from './engine/bundles';
+import type { PlayableSongBundle, RealStemSongBundle } from '../model/bundle';
 import * as decodeCache from './engine/decodeCache';
 import { StemMixer } from './engine/mixer';
 import { playClank } from './engine/overstrum';
@@ -15,8 +16,6 @@ import { StemPlayer } from './engine/stemPlayer';
 import { SynthScheduler } from './engine/synthScheduler';
 import { createNoiseBuffer } from './engine/synthVoices';
 import { OutputLatencyTracker } from './outputLatency';
-
-export type { PlayableSongBundle, RealStemSongBundle } from './engine/bundles';
 
 /** Two thumbs landing together make one clank. */
 const OVERSTRUM_COOLDOWN_SEC = 0.09;

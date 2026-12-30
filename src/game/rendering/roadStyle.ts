@@ -6,7 +6,7 @@
  * Deterministic: the same song and history always build the same road.
  * Pure data (no canvas, no DOM) so it can be tested and posted to the worker.
  */
-import type { SongRecord } from '../../audio/runRecords';
+import type { SongRecord } from '../../model/records';
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
 import { SceneChapter, StemScene, sceneChapters, stemScene } from './sceneMood';
 import { hashString } from './seeded';

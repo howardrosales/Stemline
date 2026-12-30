@@ -11,9 +11,8 @@
  */
 import type { RunReport } from '../scoring/report';
 import { ChartNote, HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
-
-export type Grade = 'D' | 'C' | 'B' | 'A' | 'S' | 'SS';
-export type Lamp = 'none' | 'clear' | 'fc' | 'ap';
+import type { Grade, Lamp } from '../../model/records';
+export type { Grade, Lamp } from '../../model/records';
 
 export const GRADE_ORDER: readonly Grade[] = ['D', 'C', 'B', 'A', 'S', 'SS'];
 export const LAMP_ORDER: readonly Lamp[] = ['none', 'clear', 'fc', 'ap'];

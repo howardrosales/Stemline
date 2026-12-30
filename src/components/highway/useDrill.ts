@@ -1,7 +1,7 @@
 import { RefObject, useCallback, useRef } from 'react';
 import { commitDrillCleared } from '../../audio/runRecords';
 import { ScrollPrefs, scrollSpeedFor } from '../../audio/scrollPrefs';
-import type { PlayableSongBundle } from '../../audio/stemSynth';
+import type { PlayableSongBundle } from '../../model/bundle';
 import { clearAllPressedLanes, createInitialState } from '../../game/engine';
 import {
   DRILL_LEAD_SEC,

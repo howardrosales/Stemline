@@ -2,8 +2,8 @@
  * Packs a saved track into one clean single-song ZIP: analysis.json plus the stem
  * audio, stored uncompressed.
  */
-import type { RealStemSongBundle } from '../audio/stemSynth';
-import type { AudioSourceData, ZipBatchSongEntry } from '../audio/zipLoader';
+import type { RealStemSongBundle, AudioSourceData } from '../model/bundle';
+import type { ZipBatchSongEntry } from '../audio/zipLoader';
 import type { AnalysisJson } from '../game/charting';
 import { SPATIAL_STEM_ORDER } from '../game/types';
 import { packChart } from './sharedChart';

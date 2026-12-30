@@ -1,5 +1,5 @@
 import { commitRun, loadRecords, recordFor, recordKey } from '../../audio/runRecords';
-import type { PlayableSongBundle } from '../../audio/stemSynth';
+import type { PlayableSongBundle } from '../../model/bundle';
 import { TierPrefs, applyUnlock, unlockedTier } from '../../audio/tierPrefs';
 import { BestMissesResult, saveBestMisses } from '../../audio/trackLibraryStorage';
 import {
