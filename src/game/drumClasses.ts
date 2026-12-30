@@ -11,7 +11,7 @@
  */
 
 /** Model class -> General MIDI. 35..42 are the same in both. */
-const ADT_TO_GM: Readonly<Record<number, number>> = {
+export const ADT_TO_GM: Readonly<Record<number, number>> = {
   43: 44, // pedal hi-hat
   44: 46, // open hi-hat
   45: 47, // mid tom

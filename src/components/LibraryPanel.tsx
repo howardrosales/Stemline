@@ -149,7 +149,7 @@ export function LibraryPanel({ savedTracks, savedReady, onImport }: LibraryPanel
             />
             <button
               type="button"
-              disabled={!listing?.uploadsEnabled || !savedReady}
+              disabled={!listing || !savedReady}
               onClick={() => setSharing(true)}
               className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#E5A93C] px-3.5 text-sm font-semibold text-[#0B0D10] hover:bg-[#F0B84D] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
             >

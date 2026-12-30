@@ -73,15 +73,12 @@ AI Studio cannot create the database in some regions (for example `asia-east1`),
 2. In AI Studio **Settings → Secrets**, add `DATABASE_URL` (that string), `LIBRARY_CODE` and `ADMIN_KEY`.
 3. Publish, upload one song, publish again, and check the song is still listed.
 
-The tables are created on the first library request. Neon's free plan limits storage and monthly transfer (1 GB and 5 GB when this was written), so keep `LIBRARY_CAP_MB` at its default. Never commit the connection string to GitHub.
+The tables are created on the first library request. Neon's free plan limits storage and monthly transfer (1 GB and 5 GB when this was written). Never commit the connection string to GitHub.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `LIBRARY_CODE` | unset (open to anyone) | Required to view, download and upload |
 | `ADMIN_KEY` | unset (no owner tools) | Enables removing songs and clearing reports |
-| `LIBRARY_UPLOADS` | `on` | `off` stops new uploads |
-| `LIBRARY_CAP_MB` | `500` | Total space for songs |
-| `MAX_SONG_MB` | `60` | Largest single song |
 
 ### Moderating
 
@@ -112,20 +109,20 @@ npm run lint
 npm run build
 
 # Run unit tests
-npx tsx --test src/game/*.test.ts src/game/meta/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts src/library/*.test.ts
+npm test
 ```
 
 ---
 
 ## Project Structure
 
-- `src/components/` — UI shell, song menu, live HUD (`RunHud.tsx`), and results screen (`ResultsScreen.tsx`)
-- `src/game/` — pure engine logic, two-thumb pass, types, demo songs, and renderer facade
-- `src/game/charter/` — audio-driven charting DSP pipeline and Web Worker
-- `src/game/rendering/` — `OffscreenCanvas` worker, painter, geometry, palette, stem venues (`atmosphere.ts`), and the road (`roadProgress.ts`, `roadGrowth.ts`, `roadStyle.ts`, `roadside.ts`, `roadWild.ts`, `roadSprites.ts`, `roadEvents.ts`)
+- `src/components/` — UI shell, song menu, live HUD (`RunHud.tsx`), results screen (`ResultsScreen.tsx`), and `highway/` hooks & modals
+- `src/game/` — pure engine modules (`engine/`), two-thumb pass, types, demo songs, and renderer facade
+- `src/game/charter/` — audio-driven charting DSP pipeline, Web Worker, and analysis-based charter (`analysis/`)
+- `src/game/rendering/` — `OffscreenCanvas` worker, painter (`paint/`), geometry, palette, stem venues (`atmosphere.ts`), and the road (`roadProgress.ts`, `roadGrowth.ts`, `roadStyle.ts`, `roadside.ts`, `roadWild.ts`, `roadSprites.ts`, `roadEvents.ts`)
 - `src/game/scoring/` — scoring engine and end-of-run reports
 - `src/game/meta/` — grades and rating, daily setlist and streak, practice drill rules
-- `src/audio/` — Web Audio stem playback, bundle import, IndexedDB library storage, and local records
+- `src/audio/` — Web Audio stem playback (`engine/`), bundle loading (`zip/`), IndexedDB library storage, and local records
 - `src/library/` — browser client for the shared library and bundle repacking
 - `server.ts` & `server/library/` — web server and shared library API
 - `kaggle/` — companion stem separation / beat tracking pipeline files

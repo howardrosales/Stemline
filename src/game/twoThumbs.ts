@@ -5,7 +5,8 @@
  *   - A sustain that would need a third thumb (or sits in the lane the next
  *     note needs) is shortened, or becomes a tap if too little would be left.
  */
-import { enforceMobileGroupLimit, getEffectiveLane } from './engine';
+import { enforceMobileGroupLimit } from './engine/chords';
+import { getEffectiveLane } from './engine/lanes';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER } from './types';
 
 /** Time a thumb needs between letting go of a sustain and its next note. */

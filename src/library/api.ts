@@ -18,7 +18,6 @@ export interface LibraryListing {
   usedBytes: number;
   capBytes: number;
   maxSongBytes: number;
-  uploadsEnabled: boolean;
   isOwner: boolean;
 }
 

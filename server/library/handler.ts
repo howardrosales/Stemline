@@ -58,10 +58,8 @@ function clientAddress(req: Request): string {
 }
 
 export function createLibraryHandler({ db, ensureSchema, env = process.env }: LibraryOptions) {
-  const megabytes = (value: string | undefined, fallback: number) =>
-    (Number(value) > 0 ? Number(value) : fallback) * 1024 * 1024;
-  const maxSongBytes = megabytes(env.MAX_SONG_MB, 60);
-  const capBytes = megabytes(env.LIBRARY_CAP_MB, 500);
+  const maxSongBytes = 60 * 1024 * 1024;
+  const capBytes = 500 * 1024 * 1024;
 
   let schemaReady: Promise<void> | null = null;
   const ready = () => {
@@ -173,13 +171,11 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
       usedBytes: await usedBytes(),
       capBytes,
       maxSongBytes,
-      uploadsEnabled: env.LIBRARY_UPLOADS !== 'off',
       isOwner,
     });
   }
 
   async function startUpload(req: Request, ip: string, isOwner: boolean) {
-    if (env.LIBRARY_UPLOADS === 'off' && !isOwner) throw new HttpError(403, 'Uploads are turned off right now.');
     const uploads = recentHits(`upload:${ip}`, 60 * 60 * 1000);
     if (!isOwner && uploads.length >= 10) throw new HttpError(429, 'Upload limit reached. Try again in an hour.');
 

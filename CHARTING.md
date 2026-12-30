@@ -79,7 +79,7 @@ changes bump `CHART_REVISION` instead: the song card offers "Update chart" per s
   you switched never cut the audio.
 - A hit adds no sound of its own (as in Guitar Hero): hearing your part is the feedback.
 
-Tuning constants are at the top of `src/audio/stemSynth.ts`.
+Tuning constants are at the top of `src/audio/engine/mixer.ts`.
 
 ## What has been validated
 - Guitar: note-for-note identical to the improved guitar charter on
