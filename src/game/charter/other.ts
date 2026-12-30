@@ -2,10 +2,13 @@
  * Rules for the "other" part: synths, strings, pads, winds and whatever else the
  * separator could not name. A hand charter plays it as one lead line:
  *
- *   - the transcription is cleaned first (duplicates, octave overtones);
+ *   - the transcription is cleaned first (duplicates, ghosts, octave overtones);
+ *   - a transcriber that runs early or late by a constant amount is lined up;
+ *   - quiet notes stay off the off-16ths, loud ones count as accents;
  *   - the pulse wins: where two notes are too close, the stronger beat stays;
  *   - 16ths are kept only when the song is slow enough for them;
- *   - a full chord stab on the bar line is one hit for each thumb;
+ *   - a full chord stab on the bar line, or accented on a beat, is one hit
+ *     for each thumb;
  *   - a sustain lasts as long as the note was played, not as long as the stem
  *     (which also holds reverb and separation bleed) keeps sounding.
  *
@@ -25,29 +28,89 @@ const STAB_ROOM_SEC = 0.3;
 /** Two reports of one pitch this close are one note that keeps sounding (s). */
 const JOIN_SEC = 0.06;
 
+/** A note under this share of the loudest one struck with it is bleed or a ghost. */
+const GHOST_IN_STROKE = 0.4;
+/** A constant offset under this is left alone: the notes already find their lines (s). */
+const MIN_LAG_SEC = 0.03;
+/** Offsets this close to the typical one agree with it (s). */
+const LAG_SPREAD_SEC = 0.025;
+
 /**
- * Drops the same pitch reported twice, and octaves or twelfths struck together
- * with a lower note. A lower note always survives at that moment, so no note of
- * the chart is lost; only the lane stops following the overtone.
+ * Merges the same pitch reported twice, drops notes far quieter than the rest of
+ * their stroke (they would steer the lane from on top), then drops octaves and
+ * twelfths struck together with a lower note. One note always survives at that
+ * moment, so no note of the chart is lost.
  */
 export function cleanOtherEvents(events: readonly SourceEvent[]): SourceEvent[] {
   const sorted = events
     .filter((e) => Number.isFinite(e.onset))
     .sort((a, b) => a.onset - b.onset || (a.pitch ?? 0) - (b.pitch ?? 0));
-  return sorted.filter((e, i) => {
+
+  const merged: SourceEvent[] = [];
+  for (const e of sorted) {
+    let same = -1;
+    for (let k = merged.length - 1; k >= 0 && e.onset - merged[k].onset <= SAME_ONSET_SEC; k--) {
+      if (e.pitch !== undefined && merged[k].pitch === e.pitch) same = k;
+    }
+    if (same < 0) {
+      merged.push({ ...e });
+      continue;
+    }
+    // The report that goes may be the louder or the longer one.
+    const kept = merged[same];
+    if (e.velocity !== undefined) kept.velocity = Math.max(kept.velocity ?? 0, e.velocity);
+    if (e.offset !== undefined) kept.offset = Math.max(kept.offset ?? 0, e.offset);
+  }
+
+  /** The notes struck with `merged[i]`, itself included. */
+  const stroke = (list: readonly SourceEvent[], i: number): SourceEvent[] => {
+    let lo = i;
+    let hi = i + 1;
+    while (lo > 0 && list[i].onset - list[lo - 1].onset <= SAME_ONSET_SEC) lo--;
+    while (hi < list.length && list[hi].onset - list[i].onset <= SAME_ONSET_SEC) hi++;
+    return list.slice(lo, hi);
+  };
+  const clear = merged.filter(
+    (e, i) =>
+      e.velocity === undefined ||
+      e.velocity >= GHOST_IN_STROKE * Math.max(...stroke(merged, i).map((x) => x.velocity ?? 0)),
+  );
+  return clear.filter((e, i) => {
     const p = e.pitch;
-    if (p === undefined) return true;
-    for (let k = i - 1; k >= 0 && e.onset - sorted[k].onset <= SAME_ONSET_SEC; k--) {
-      if (sorted[k].pitch === p) return false;
-    }
-    for (let k = i - 1; k >= 0 && e.onset - sorted[k].onset <= SAME_ONSET_SEC; k--) {
-      if (OVERTONES.includes(p - (sorted[k].pitch ?? p))) return false;
-    }
-    for (let k = i + 1; k < sorted.length && sorted[k].onset - e.onset <= SAME_ONSET_SEC; k++) {
-      if (OVERTONES.includes(p - (sorted[k].pitch ?? p))) return false;
-    }
-    return true;
+    return p === undefined || !stroke(clear, i).some((x) => OVERTONES.includes(p - (x.pitch ?? p)));
   });
+}
+
+/**
+ * Soft attacks can put the whole transcription a little behind (or ahead of) the
+ * beat grid, far enough that its notes miss their lines and the highway comes out
+ * empty. When the notes near the 8th lines agree on one offset it is taken out.
+ * Swing and syncopation do not agree, so they are left as written.
+ */
+export function alignOtherEvents(
+  events: readonly SourceEvent[],
+  lines: readonly number[],
+  period: number,
+): SourceEvent[] {
+  const reach = Math.min(0.1, period * 0.2);
+  const eighths = lines.filter((_, i) => i % 2 === 0);
+  const offsets: number[] = [];
+  let k = 0;
+  for (const e of events) {
+    while (k + 1 < eighths.length && Math.abs(eighths[k + 1] - e.onset) <= Math.abs(eighths[k] - e.onset)) k++;
+    const d = e.onset - eighths[k];
+    if (Math.abs(d) <= reach) offsets.push(d);
+  }
+  if (offsets.length < 8 || offsets.length < events.length * 0.4) return [...events];
+  offsets.sort((a, b) => a - b);
+  const lag = offsets[offsets.length >> 1];
+  const agree = offsets.filter((d) => Math.abs(d - lag) <= LAG_SPREAD_SEC).length;
+  if (Math.abs(lag) < MIN_LAG_SEC || agree < offsets.length * 0.6) return [...events];
+  return events.map((e) => ({
+    ...e,
+    onset: e.onset - lag,
+    ...(e.offset === undefined ? {} : { offset: e.offset - lag }),
+  }));
 }
 
 /**
@@ -90,7 +153,10 @@ export function spaceByPulse(slots: Slot[], gap: number, phase: number, patterns
   }
 }
 
-/** Three or more different notes struck on a bar line, with room around them. */
+/**
+ * Three or more different notes with room around them, struck on a bar line or
+ * accented on a beat.
+ */
 export function markStabs(
   hits: Slot[],
   events: readonly SourceEvent[],
@@ -98,7 +164,8 @@ export function markStabs(
   patterns?: PatternBars,
 ): void {
   hits.forEach((h, k) => {
-    if (inBar(h.i, phase, patterns) !== 0) return;
+    const at = inBar(h.i, phase, patterns);
+    if (at !== 0 && !(at % 4 === 0 && h.accent)) return;
     if (k && h.t - hits[k - 1].t < STAB_ROOM_SEC) return;
     if (k + 1 < hits.length && hits[k + 1].t - h.t < STAB_ROOM_SEC) return;
     const classes = new Set(
@@ -107,6 +174,9 @@ export function markStabs(
     h.chord = classes.size >= 3;
   });
 }
+
+/** A written note shorter than this is a stab: a tap, however long the reverb rings (beats). */
+export const MIN_WRITTEN_HOLD_BEATS = 0.75;
 
 /**
  * How long the transcription hears the note at `t` sounding (s), joining a long

@@ -26,8 +26,8 @@ import { BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes,
 import type { SpeedLimits } from './bass';
 import { Voicing, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
-import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes } from './piano';
-import { markStabs, otherSlotGap, playedLength, spaceByPulse } from './other';
+import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes, pianoStrokes } from './piano';
+import { MIN_WRITTEN_HOLD_BEATS, markStabs, otherSlotGap, playedLength, spaceByPulse } from './other';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano' | 'other';
 
@@ -259,6 +259,8 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
   });
 
   if (profile.mono) applyBassDynamics(slots, sorted);
+  // Judged per stroke, so a soft inner voice does not mark its chord a ghost.
+  if (profile.lead) applyBassDynamics(slots, pianoStrokes(sorted));
   if (profile.fretted) markAccents(slots, sorted);
   // Piano: the struck keys are the notes, so none of them is a "ringing" misread.
   if (profile.keys && sorted.length) pianoStrikes(slots, sorted, grid.period, profile.gate);
@@ -278,6 +280,11 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
   const hard = (s: Slot) => {
     const c = Math.round(s.t * FPS);
     return maxIn(novelty, c - 4, c + 4).v >= profile.ringStrength;
+  };
+  const restruck = (s: Slot) => {
+    const c = Math.round(s.t * FPS);
+    // A weaker bump is the ring itself wavering; a real re-strike measures above this.
+    return maxIn(novelty, c - 4, c + 4).v >= profile.minAttack * 2;
   };
   const on = slots.filter((s) => s.on);
   let a = 0;
@@ -299,7 +306,9 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
             ? on[k].root !== pitch
             : Boolean(on[k].written) && on[k].root % 12 !== pitch % 12;
           if (on[k].root >= 0 && moved) pitch = on[k].root;
-          else if (!on[k].legato) on[k].on = false;
+          // A lead note that is written and clearly struck again is a re-strike,
+          // not the same note ringing (or the transcriber splitting it).
+          else if (!on[k].legato && !(profile.lead && on[k].backed && restruck(on[k]))) on[k].on = false;
         }
       }
     }
@@ -353,6 +362,7 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
       const onCount = members.filter((m) => m.on).length;
       const keep = onCount / members.length > consensus || (onCount * 2 === members.length && k % 2 === 0);
       const chordVotes = members.filter((m) => m.on && m.chord).length;
+      const accentVotes = members.filter((m) => m.on && m.accent).length;
       const dyadVotes = members.filter((m) => m.on && m.chord && m.dyad).length;
       const roots = new Map<number, number>();
       for (const m of members) if (m.on && m.root >= 0) roots.set(m.root, (roots.get(m.root) ?? 0) + 1);
@@ -376,6 +386,8 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
         const ownNote = Boolean(((profile.mono || profile.keys || profile.lead) && m.backed) || (profile.fretted && m.written));
         m.on = keep ? audible : m.on && ownNote;
         if (m.on) {
+          // Lead: accents decide chord stabs, so repeats must agree on them.
+          if (profile.lead) m.accent = accentVotes * 2 > onCount;
           if (voicing) m.voicing = voicing;
           // Keys need a clear majority: a tie must not turn single notes into chords.
           m.chord = profile.chords === 'poly' ? chordVotes * 2 > onCount : chordVotes * 2 >= onCount;
@@ -627,7 +639,7 @@ export function finishPitched(
     // The stem rings on with reverb and bleed: a lead sustain ends where the note did.
     const played = profile.lead && len ? playedLength(sorted, s.t) : null;
     if (played !== null) {
-      len = Math.min(len, played + period * 0.5);
+      len = played < period * MIN_WRITTEN_HOLD_BEATS ? 0 : Math.min(len, played + period * 0.5);
       if (len < period * 0.65) len = 0;
     }
     return { t: s.t, lanes: lanes[k], len, chord: lanes[k].length > 1 };

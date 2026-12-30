@@ -146,9 +146,20 @@ is the exported residual (mix minus the five named stems), so it also holds blee
   by ear. If the transcriber ran and found nothing, or judged the stem silent
   (`engines.other` in `analysis.json`, no events), it gets no highway: what is left is bleed.
   A failed transcription has no `engines` entry and is charted by ear.
-- **Clean-up:** the same pitch reported twice is one note; an octave, twelfth or double
-  octave struck together with a lower note is its overtone. A lower note always remains,
+- **Clean-up:** the same pitch reported twice is one note (keeping the louder velocity and
+  the later end); a note under 40% of the loudest velocity struck with it is a ghost or
+  bleed and is dropped, so it cannot steer the lane from on top; an octave, twelfth or
+  double octave struck together with a lower note is its overtone. One note always remains,
   so clean-up never removes a moment from the chart.
+- **Constant lag:** soft attacks can leave the whole transcription 30-100 ms behind (or
+  ahead of) the grid. When the notes near the 8th lines agree on one offset (at least 8 of
+  them, 60% within 25 ms) it is removed before notes are placed. Swing does not agree and
+  is left alone. Note timing still asks for the onsets as heard.
+- **Re-strikes:** a written note with a clear attack of its own is kept even when the level
+  never drops (a synth pulse over a pad). A held note that the transcriber merely splits has
+  no attack and stays one note.
+- **Dynamics:** as piano, per stroke: ghost notes are left off the off-16ths and accents
+  outlast their neighbours when a line is thinned.
 - **Density follows seconds:** 16ths are kept where one lasts 0.17 s or more (88 BPM and
   slower), otherwise notes are at least an 8th apart. Where two notes are too close, the
   bar line wins, then the beat, then the 8th, so a pickup never removes a downbeat.
@@ -157,15 +168,17 @@ is the exported residual (mix minus the five named stems), so it also holds blee
   and keeps its own pitch (only an octave slip is corrected).
 - **Lanes:** hand positions, as piano (`pianoLanes`): within a bar the same note is the
   same lane and a higher note is further right; repeated bars get identical lanes.
-- **Chord stabs:** three or more different notes struck on a bar line, with 0.3 s clear
-  on both sides, are one hit for each thumb. Every other stroke is a single note (its top).
+- **Chord stabs:** three or more different notes with 0.3 s clear on both sides, struck on
+  a bar line or accented on a beat, are one hit for each thumb. Every other stroke is a
+  single note (its top). Repeated bars agree on which strokes are accents.
 - **Sustains** end at most half a beat after the transcribed note does (pieces of one long
-  note are joined), however long the stem keeps sounding.
+  note are joined), however long the stem keeps sounding. A note written shorter than
+  three quarters of a beat is a tap, whatever the reverb does.
 - **Harder tiers** keep hand positions, as piano does.
 - **Not measured yet:** checked on synthesized tones, not on real separated `other` stems
   or real Harmonica output.
-- **Velocity is not read,** so this part has no ghost notes or accents. `harmonica-amt`
-  reports 0 (written as 1 by the script) when a checkpoint has no velocity head.
+- **Velocity** is relative only. The `x-large` checkpoint the script uses has a velocity
+  head; a checkpoint without one writes the same value everywhere, which marks nothing.
 
 ## Bass rules (`charter/bass.ts`, the `mono` profile)
 Bass only; the other parts have their own rules.

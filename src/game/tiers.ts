@@ -25,7 +25,7 @@ import { drumLanes, eventKind } from './charter/drums';
 import type { SourceEvent } from './charter/common';
 import { STROKE_SEC } from './charter/guitar';
 import { melodyNote } from './charter/piano';
-import { cleanOtherEvents } from './charter/other';
+import { alignOtherEvents, cleanOtherEvents } from './charter/other';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, SongSection, StemId } from './types';
 
@@ -437,7 +437,11 @@ function arrangeStem(
   const native = song.nativeLaneCount ?? 5;
   // A bass line is one note at a time: overtones are neither notes nor accents.
   const played =
-    stem === 'bass' ? dropBassOvertones(cleanBassEvents(events)) : stem === 'other' ? cleanOtherEvents(events) : events;
+    stem === 'bass'
+      ? dropBassOvertones(cleanBassEvents(events))
+      : stem === 'other'
+        ? alignOtherEvents(cleanOtherEvents(events), grid.lineTimes, grid.beatSec)
+        : events;
   const fretted = stem === 'guitar';
   // The "other" lead line is laid out like keys: its top note names the lane.
   const keys = stem === 'piano' || stem === 'other';

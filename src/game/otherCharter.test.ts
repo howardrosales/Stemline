@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { validateAnalysisJson } from '../audio/zip/analysis';
 import { chartSongFromAudio, SongChartInput } from './charter';
 import type { SourceEvent } from './charter/common';
+import { alignOtherEvents, cleanOtherEvents } from './charter/other';
 import { SR } from './charter/dsp';
 import { PROFILES, Slot, finishPitched } from './charter/pitched';
 import { arrangements } from './tiers';
@@ -200,4 +201,59 @@ test('harder tiers keep the hand position of the "other" part', () => {
     const e = events.find((x) => Math.abs(x.onset - n.spotTime) < 0.05)!;
     assert.equal(n.lane, lane[e.pitch!], `at ${n.spotTime}`);
   }
+});
+
+test('staccato notes stay taps however long the reverb rings', () => {
+  const tones = quarters([RIFF, RIFF, RIFF, RIFF]);
+  const events = tones.map(({ t, pitch }) => ({ onset: t, offset: t + 0.12, pitch, velocity: 80 }));
+  const notes = chart(tones.map((n) => ({ ...n, len: 0.48 })), { events });
+  assert.ok(notes.length > 8);
+  assert.deepEqual(notes.filter((n) => n.type === 'hold'), []);
+});
+
+test('a synth pulse re-struck over a pad keeps every note', () => {
+  const pulse: Tone[] = Array.from({ length: 32 }, (_, k) => ({ t: 2 + k * 0.25, len: 0.25, pitch: 64, amp: 0.1 }));
+  const notes = chart([{ t: 2, len: 8, pitch: 40, amp: 0.15 }, ...pulse], { events: written(pulse) });
+  assert.ok(notes.length >= 30, `kept ${notes.length}/32`);
+});
+
+test('a transcription that runs late by a constant amount still charts', () => {
+  const tones = quarters([RIFF, RIFF, RIFF, RIFF]);
+  const late = written(tones).map((e) => ({ ...e, onset: e.onset + 0.08, offset: e.offset! + 0.08 }));
+  const notes = chart(tones, { events: late });
+  assert.ok(notes.length >= 14, `kept ${notes.length}/16`);
+});
+
+test('swing is not mistaken for lag', () => {
+  const events = Array.from({ length: 32 }, (_, k) => ({ onset: k * 0.25 + (k % 2 ? 0.08 : 0), pitch: 64 }));
+  const lines = Array.from({ length: 80 }, (_, i) => i * 0.125);
+  assert.deepEqual(alignOtherEvents(events, lines, 0.5), events);
+});
+
+test('a ghost note on top does not steer the lane', () => {
+  const tones = quarters([[60, 62, 64, 65], [60, 62, 64, 65], [60, 62, 64, 65]]);
+  const ghosts = written(tones).map((e) => ({ ...e, pitch: 86, velocity: 15 }));
+  const noisy = chart(tones, { events: [...written(tones), ...ghosts] });
+  assert.deepEqual(noisy.map((n) => n.lane), chart(tones).map((n) => n.lane));
+});
+
+test('a duplicate report keeps the louder velocity and the later end', () => {
+  const [only, ...rest] = cleanOtherEvents([
+    { onset: 1, offset: 1.2, pitch: 64, velocity: 30 },
+    { onset: 1.01, offset: 2, pitch: 64, velocity: 100 },
+  ]);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([only.velocity, only.offset], [100, 2]);
+});
+
+test('an accented stab on a beat takes both thumbs, a plain one does not', () => {
+  const stab = (t: number, velocity: number) =>
+    [60, 64, 67].map((pitch) => ({ t, len: 0.3, pitch, amp: 0.15, velocity }));
+  const tones = [1, 2, 3, 4].flatMap((b) => [
+    ...stab(b * 2, 70), ...stab(b * 2 + 0.5, 120), ...stab(b * 2 + 1.25, 70),
+  ]);
+  const events = tones.map(({ t, len, pitch, velocity }) => ({ onset: t, offset: t + len, pitch, velocity }));
+  const notes = chart(tones, { events });
+  assert.equal(near(notes, 4.5).length, 2);
+  assert.equal(near(notes, 5.25).length, 1);
 });

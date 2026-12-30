@@ -4,7 +4,7 @@ import { Grid, SourceEvent, Strike, maxIn, median, percentile } from './common';
 import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
-import { cleanOtherEvents } from './other';
+import { alignOtherEvents, cleanOtherEvents } from './other';
 import { alignBeats, placeOnAttacks } from './timing';
 import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './modelGrid';
 import { enforceTwoThumbs } from '../twoThumbs';
@@ -185,6 +185,10 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const events: SongChartInput['events'] = { ...input.events };
   if (events.bass) events.bass = cleanBassEvents(events.bass);
   if (events.other) events.other = cleanOtherEvents(events.other);
+  // Notes are read with the transcriber's constant lag taken out; timing below
+  // still asks for the onsets as they were heard.
+  const heardOther = events.other;
+  if (events.other) events.other = alignOtherEvents(events.other, grid.lines, grid.period);
   // "Other" is what is left of the mix. When the transcriber heard nothing in it,
   // what the stem still holds is bleed, and charting it would invent notes.
   const unplayed = (stem: StemId) => stem === 'other' && !events.other?.length && input.transcribed?.includes('other');
@@ -207,7 +211,8 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const placed = new Map<StemId, { from: Strike[]; to: Strike[] }>();
   const place = (stem: StemId, strikes: Strike[]) => {
     const soft = stem !== 'drums' && Boolean(PROFILES[stem as PitchedStem].requireEvent);
-    const to = placeOnAttacks(strikes, input.pcm[stem]!, events[stem] ?? [], grid, soft);
+    const onsets = stem === 'other' ? heardOther : events[stem];
+    const to = placeOnAttacks(strikes, input.pcm[stem]!, onsets ?? [], grid, soft);
     placed.set(stem, { from: strikes, to });
     stems[stem] = toNotes(stem, to, input.duration, input.laneCount);
   };
