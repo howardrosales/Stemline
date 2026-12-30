@@ -18,7 +18,7 @@
  * The bass profile is also `mono`, and adds the rules in `bass.ts`.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
-import { bassLanes, limitBassSpeed } from './bass';
+import { applyBassDynamics, bassLanes, limitBassSpeed } from './bass';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano' | 'other';
@@ -107,6 +107,8 @@ export interface Slot {
   heard: boolean;
   /** The transcription has a note starting here. */
   backed?: boolean;
+  /** Played clearly harder than the notes around it (bass). */
+  accent?: boolean;
 }
 
 /** What is sounding at time t according to the transcription. */
@@ -215,6 +217,7 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     return { i, t, strength, level, on, chord: h.chord, root: h.root, heard, backed };
   });
 
+  if (profile.mono) applyBassDynamics(slots, sorted);
   muteRinging(slots, novelty, f, profile);
   return slots;
 }

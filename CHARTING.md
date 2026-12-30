@@ -106,14 +106,25 @@ Bass only; guitar, piano, other and drums are charted as before.
   note, even with no audio peak. An octave over a ringing note is treated as an overtone.
 - **Fills and chord changes survive repeats:** a transcribed note a bar really plays is
   never voted away, and keeps its own pitch (only an octave slip is corrected).
+- **Ghost notes** (transcribed velocity under 45% of the loud notes both before and after,
+  3 s each way) are left off the off-16ths, and a repeated bar cannot vote them back.
+  A change of section level marks nothing; equal velocities mark nothing.
+- **Accents** (velocity 1.2x the loud notes on both sides) outlast their neighbours when
+  a fast line is thinned. An accented off-beat never outranks a beat.
 - **Speed limits** (`BASS_LIMITS`, Standard): notes 110 ms apart, 7 in any second, 5.75 per
   second over 4 s, runs of at most 5 under 170 ms apart, and at most 2 of one note in a
   run. Downbeats and beats go last. A repeated bar loses the same notes every time.
   Straight 8ths are never thinned up to 170 BPM. Above about 136 BPM, 16ths are too close
   and are left out. Harder tiers can add notes back within their own limits.
 - **Hand positions:** within a bar, the same note is the same lane and a higher note is
-  further right. The same set of notes gets the same lanes all song. A bar with more notes
-  than lanes is split.
+  further right. The same set of notes gets the same lanes all song. A bar with one or two
+  notes too many lets notes a whole step or less apart share a lane (so the root does not
+  move, mostly on 4 lanes); otherwise it is split.
+- **Harder tiers** (`game/tiers.ts`) read the same cleaned events, without overtones. An
+  added single note takes the lane its pitch already has in that bar, or is left out; no
+  fast run on one lane is longer than in Standard. Two-thumb accents still use a second lane.
+- **Not measured yet:** the velocity thresholds are tuned on synthesized bass, not on real
+  Harmonica output.
 
 ## Drum classes (`game/drumClasses.ts`)
 adt-str writes its own class numbers, not General MIDI (50 = tambourine, 46 = crash).

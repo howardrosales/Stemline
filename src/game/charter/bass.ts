@@ -3,6 +3,7 @@
  * pipeline does not.
  *
  *   - one note at a time: the transcription is cleaned before it is believed;
+ *   - dynamics: ghost notes are left out, accents outlast their neighbours;
  *   - two-thumb speed limits, thinned the same way every time a bar repeats;
  *   - "hand positions": the same notes always sit on the same lanes, and up the
  *     neck is always to the right.
@@ -52,6 +53,77 @@ export function cleanBassEvents(events: readonly SourceEvent[]): SourceEvent[] {
   return out;
 }
 
+/**
+ * Drops an octave or twelfth reported over a note that is still sounding: an
+ * overtone, not a second pluck. For cleaned events, in onset order.
+ */
+export function dropBassOvertones(events: readonly SourceEvent[]): SourceEvent[] {
+  let under: SourceEvent | undefined;
+  return events.filter((e) => {
+    const step = (e.pitch ?? 0) - (under?.pitch ?? 0);
+    if (under && [12, 19, 24].includes(step) && (under.offset ?? under.onset) > e.onset + 0.05) return false;
+    under = e;
+    return true;
+  });
+}
+
+/* --------------------------------- dynamics -------------------------------- */
+
+/** A note under this share of the loud notes around it is a ghost. */
+const GHOST_SHARE = 0.45;
+/** A note this far over them is an accent. */
+const ACCENT_SHARE = 1.2;
+/** How far before and after a note its loudness is judged (s). */
+const DYNAMICS_SEC = 3;
+
+/**
+ * Ghost notes and accents, from the transcribed velocity. A note must be quiet
+ * (or loud) against what comes just before AND just after it, so a change of
+ * section level marks nothing. Equal velocities (no loudness
+ * information) mark nothing.
+ */
+export function bassDynamics(events: readonly SourceEvent[]): Map<SourceEvent, 'ghost' | 'accent'> {
+  const out = new Map<SourceEvent, 'ghost' | 'accent'>();
+  const sorted = [...events].sort((a, b) => a.onset - b.onset);
+  const loud = (from: number, to: number): number | null => {
+    const v = sorted.slice(from, to).flatMap((e) => (e.velocity === undefined ? [] : [e.velocity]));
+    if (v.length < 2) return null;
+    v.sort((a, b) => a - b);
+    return v[Math.floor((v.length - 1) * 0.75)];
+  };
+  let lo = 0;
+  let hi = 0;
+  sorted.forEach((e, k) => {
+    while (sorted[lo].onset < e.onset - DYNAMICS_SEC) lo++;
+    while (hi < sorted.length && sorted[hi].onset <= e.onset + DYNAMICS_SEC) hi++;
+    const sides = [loud(lo, k), loud(k + 1, hi)].filter((v): v is number => v !== null);
+    if (e.velocity === undefined || !sides.length) return;
+    if (e.velocity < Math.min(...sides) * GHOST_SHARE) out.set(e, 'ghost');
+    else if (e.velocity >= Math.max(...sides) * ACCENT_SHARE) out.set(e, 'accent');
+  });
+  return out;
+}
+
+/**
+ * A hand charter leaves ghost notes off the off-16ths (they are felt more than
+ * heard) and keeps the accents when a fast line has to be thinned.
+ */
+export function applyBassDynamics(slots: Slot[], events: readonly SourceEvent[]): void {
+  const marks = bassDynamics(events);
+  if (!marks.size) return;
+  for (const s of slots) {
+    let near: SourceEvent | undefined;
+    for (const e of events) {
+      const off = Math.abs(e.onset - s.t);
+      if (off <= 0.05 && (!near || off < Math.abs(near.onset - s.t))) near = e;
+    }
+    const mark = near && marks.get(near);
+    if (mark === 'accent') s.accent = true;
+    // All three flags, so a repeated bar cannot vote it back in.
+    else if (mark === 'ghost' && s.i % 2 === 1) s.on = s.heard = s.backed = false;
+  }
+}
+
 /* ------------------------------- speed limits ------------------------------ */
 
 interface Timed {
@@ -98,10 +170,11 @@ function insert(list: Timed[], item: Timed): void {
   list.splice(at, 0, item);
 }
 
-/** The pulse stays first: bar line, beats, 8ths, then 16ths; a new note beats a repeat. */
-function weight(inBar: number, changed: boolean): number {
+/** The pulse stays first: bar line, beats, 8ths, then 16ths; a new note or an accent beats a repeat. */
+function weight(inBar: number, changed: boolean, accent?: boolean): number {
   const metric = inBar === 0 ? 8 : inBar % 4 === 0 ? 6 : inBar % 2 === 0 ? 4 : 2;
-  return metric + (changed ? 1 : 0);
+  // Both bonuses together stay under one metric step: a beat still outlasts an off-beat.
+  return metric + (changed ? 1 : 0) + (accent ? 0.7 : 0);
 }
 
 /**
@@ -135,7 +208,7 @@ export function limitBassSpeed(slots: Slot[], phase: number, patterns?: PatternB
       // Enough copies either side to fill the longest window.
       const reps = Math.ceil(4 / span);
       const loop: Timed[] = [];
-      const rank = (k: number) => weight(k, changed.has(bar[k]));
+      const rank = (k: number) => weight(k, changed.has(bar[k]), bar[k].accent);
       const order = [...on].sort((a, b) => rank(b) - rank(a) || a - b);
       for (const k of order) {
         const trial = [...loop];
@@ -156,7 +229,7 @@ export function limitBassSpeed(slots: Slot[], phase: number, patterns?: PatternB
 
   const kept: Timed[] = [];
   const rest = slots
-    .map((s, i) => ({ s, w: weight((i - (starts[0] ?? 0) + length * 4) % length, changed.has(s)) }))
+    .map((s, i) => ({ s, w: weight((i - (starts[0] ?? 0) + length * 4) % length, changed.has(s), s.accent) }))
     .filter(({ s }) => s.on)
     .sort((a, b) => b.w - a.w || a.s.t - b.s.t);
   for (const { s } of rest) {
@@ -177,11 +250,52 @@ function positions(k: number, lanes: number, from = 0): number[][] {
   return out;
 }
 
+/** Furthest apart (semitones) two notes may be and still share a lane. */
+const SHARE_SEMITONES = 2;
+const MAX_SHARED = 2;
+
+/**
+ * One group per lane for a bar that has a note or two more than there are
+ * lanes: the closest pitches share, preferring a pair rarely played back to
+ * back. Null when that would not do, and the bar is split instead.
+ */
+function shareLanes(hits: readonly Slot[], pitches: readonly number[], laneCount: number): number[][] | null {
+  const groups = [...new Set(pitches)].sort((a, b) => a - b).map((p) => [p]);
+  if (groups.length - laneCount > MAX_SHARED) return null;
+  while (groups.length > laneCount) {
+    let best = -1;
+    let bestCost = Infinity;
+    for (let g = 0; g + 1 < groups.length; g++) {
+      const merged = [...groups[g], ...groups[g + 1]];
+      const span = merged[merged.length - 1] - merged[0];
+      if (merged[0] < 0 || span > SHARE_SEMITONES) continue;
+      let turns = 0;
+      let run = 1;
+      let longest = 1;
+      for (let k = 1; k < pitches.length; k++) {
+        const together = merged.includes(pitches[k]) && merged.includes(pitches[k - 1]);
+        if (together && pitches[k] !== pitches[k - 1]) turns++;
+        run = together && hits[k].t - hits[k - 1].t < BASS_LIMITS.fastGap ? run + 1 : 1;
+        longest = Math.max(longest, run);
+      }
+      if (longest > BASS_LIMITS.maxRepeat) continue;
+      if (turns * 10 + span < bestCost) {
+        best = g;
+        bestCost = turns * 10 + span;
+      }
+    }
+    if (best < 0) return null;
+    groups.splice(best, 2, [...groups[best], ...groups[best + 1]]);
+  }
+  return groups;
+}
+
 /**
  * Lanes for a bass line, bar by bar. All the notes of a bar share one hand
  * position (higher note, further right; same note, same lane), and the same set
- * of notes always gets the same position again. A bar with more notes than
- * lanes is split until each part fits.
+ * of notes always gets the same position again. A bar with a note or two too
+ * many lets close pitches share a lane; with more than that it is split until
+ * each part fits.
  */
 export function bassLanes(
   hits: readonly Slot[],
@@ -192,11 +306,11 @@ export function bassLanes(
 ): number[][] {
   const length = patterns?.length ?? 16;
   const origin = patterns?.starts[0] ?? phase * 4;
-  const barOf = (i: number) => {
-    if (!patterns) return Math.floor((i - origin) / length);
-    let b = patterns.starts.length - 1;
-    while (b >= 0 && patterns.starts[b] > i) b--;
-    return b;
+  // Pickups and odd bars fall outside the pattern bars and are counted as their own.
+  const barOf = (i: number): string => {
+    let b = patterns ? patterns.starts.length - 1 : -1;
+    while (b >= 0 && patterns!.starts[b] > i) b--;
+    return `${b}:${Math.floor((i - (b < 0 ? origin : patterns!.starts[b])) / length)}`;
   };
 
   // A note with no known pitch repeats the one before it.
@@ -208,21 +322,22 @@ export function bassLanes(
   let prevLane = 1;
   let prevMap = new Map<number, number>();
 
-  const position = (from: number, to: number): Map<number, number> => {
-    const set = [...new Set(pitches.slice(from, to))].sort((a, b) => a - b);
-    const key = set.join(',');
+  const position = (from: number, groups: number[][]): Map<number, number> => {
+    const set = groups.flat();
+    const key = groups.map((g) => g.join('+')).join(',');
     let map = chosen.get(key);
     if (map) return map;
     let best: number[] = [];
     let bestCost = Infinity;
-    for (const lanes of positions(set.length, laneCount)) {
+    for (const spots of positions(groups.length, laneCount)) {
+      const lanes = groups.flatMap((g, k) => g.map(() => spots[k]));
       let cost = 0;
       set.forEach((p, i) => {
         if (p >= 0) cost += Math.abs(lanes[i] - home(p));
         // Stay where the hand already was for a note it just played.
         const was = prevMap.get(p);
         if (was !== undefined) cost += 1.5 * Math.abs(lanes[i] - was);
-        if (i) {
+        if (i && lanes[i] !== lanes[i - 1]) {
           // Wide leaps look wide, steps look like steps.
           const wide = p - set[i - 1] >= 7;
           if (wide !== lanes[i] - lanes[i - 1] > 1) cost += 0.6;
@@ -246,7 +361,8 @@ export function bassLanes(
   };
 
   const lay = (from: number, to: number): void => {
-    if (new Set(pitches.slice(from, to)).size > laneCount) {
+    const groups = shareLanes(hits.slice(from, to), pitches.slice(from, to), laneCount);
+    if (!groups) {
       // Split at the bar position nearest the middle, keeping beats together.
       const mid = (hits[from].i + hits[to - 1].i) / 2;
       let cut = from + 1;
@@ -256,7 +372,7 @@ export function bassLanes(
       lay(cut, to);
       return;
     }
-    const map = position(from, to);
+    const map = position(from, groups);
     for (let k = from; k < to; k++) {
       prevLane = map.get(pitches[k])!;
       prevPitch = pitches[k];

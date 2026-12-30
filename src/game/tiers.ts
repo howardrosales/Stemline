@@ -14,9 +14,12 @@
  *     a bridge, so the shape of the song survives.
  *   - Hard ceilings on note spacing, notes per second and run length. A chart
  *     already at a ceiling is left alone.
+ *   - Bass keeps its hand position: an added note takes the lane its pitch
+ *     already has in that bar, or is left out.
  *   - Never more than two touch targets at once: the two-thumb pass runs last.
  */
 import { getEffectiveLane } from './engine';
+import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
 import { drumLanes, eventKind } from './charter/drums';
 import type { SourceEvent } from './charter/common';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
@@ -330,6 +333,56 @@ function pickLane(
   return best;
 }
 
+interface Anchor {
+  t: number;
+  pitch: number;
+  lane: number;
+}
+
+/**
+ * The lane for an added bass note: the one its pitch already has nearby in the
+ * bar, so the hand position survives. A new pitch goes between its lower and
+ * higher neighbours. Null (no note) rather than move a note off its lane.
+ */
+function bassLane(
+  c: Candidate,
+  pitch: number,
+  anchors: readonly Anchor[],
+  onsets: readonly Onset[],
+  blocked: ReadonlySet<number>,
+  native: LaneCount
+): number | null {
+  if (!anchors.length) return null;
+  const nearest = (list: readonly Anchor[]) =>
+    list.reduce((a, b) => (Math.abs(b.t - c.t) < Math.abs(a.t - c.t) ? b : a));
+  const same = anchors.filter((a) => a.pitch === pitch);
+  let lane: number;
+  if (same.length) {
+    lane = nearest(same).lane;
+  } else {
+    const lo = Math.max(0, ...anchors.filter((a) => a.pitch < pitch).map((a) => a.lane + 1));
+    const hi = Math.min(native - 1, ...anchors.filter((a) => a.pitch > pitch).map((a) => a.lane - 1));
+    const close = anchors.reduce((a, b) => (Math.abs(b.pitch - pitch) < Math.abs(a.pitch - pitch) ? b : a));
+    if (lo <= hi) lane = Math.max(lo, Math.min(hi, close.lane + Math.sign(pitch - close.pitch)));
+    else if (Math.abs(close.pitch - pitch) <= 2) lane = close.lane;
+    else return null;
+  }
+  const eff = effective(lane, native);
+  if (blocked.has(eff)) return null;
+  // One thumb plays a lane: no longer fast run on it than Standard allows.
+  let run = 1;
+  for (const step of [-1, 1]) {
+    let prev = c.t;
+    for (let i = firstFrom(onsets, c.t) + (step < 0 ? -1 : 0); i >= 0 && i < onsets.length; i += step) {
+      const o = onsets[i];
+      if (Math.abs(o.t - prev) >= FAST_SEC || !o.notes.some((n) => effective(n.lane, native) === eff)) break;
+      run++;
+      prev = o.t;
+    }
+  }
+  return run > BASS_LIMITS.maxRepeat ? null : lane;
+}
+
 /** A lane for the other thumb, mirrored across the highway where possible. */
 function partnerLane(lane: number, native: LaneCount): number | null {
   const side = thumb(lane, native);
@@ -353,7 +406,9 @@ function arrangeStem(
   if (standard.length === 0) return [...previous];
   const rules = TIER_RULES[tier];
   const native = song.nativeLaneCount ?? 5;
-  const candidates = candidatesFor(events, grid);
+  // A bass line is one note at a time: overtones are neither notes nor accents.
+  const played = stem === 'bass' ? dropBassOvertones(cleanBassEvents(events)) : events;
+  const candidates = candidatesFor(played, grid);
   const byLine = new Map(candidates.map((c) => [c.line, c]));
 
   const notes = previous.map((n) => ({ ...n }));
@@ -417,6 +472,27 @@ function arrangeStem(
   };
 
   const barOf = (t: number) => Math.max(0, lastAtOrBefore(grid.barStarts, t, 0.07));
+
+  /* Bass: where each pitch already sits, bar by bar. */
+  const anchors = new Map<number, Anchor[]>();
+  const addAnchor = (t: number, pitch: number, lane: number) => {
+    const bar = barOf(t);
+    const list = anchors.get(bar);
+    if (list) list.push({ t, pitch, lane });
+    else anchors.set(bar, [{ t, pitch, lane }]);
+  };
+  if (stem === 'bass') {
+    const pitched = played.filter((e) => e.pitch !== undefined);
+    const times = pitched.map((e) => e.onset);
+    for (const n of previous) {
+      // Notes sit on the attack, which can lead or trail the written onset.
+      const i = lastAtOrBefore(times, n.spotTime);
+      const e = [pitched[i], pitched[i + 1]]
+        .filter((x) => x && Math.abs(x.onset - n.spotTime) <= 0.07)
+        .sort((a, b) => Math.abs(a.onset - n.spotTime) - Math.abs(b.onset - n.spotTime))[0];
+      if (e) addAnchor(n.spotTime, e.pitch!, n.lane);
+    }
+  }
 
   /* Accents first: they are the musical high points and are few. */
   const targetBase = standard.length;
@@ -533,10 +609,14 @@ function arrangeStem(
       if (!blocked) continue;
       if (blocked.size && !room(c.t, 0.24)) continue;
       if (tooBusy(onsets, c.t, rules)) continue;
-      const lane = pickLane(c, stem, onsets, blocked, native, pitchRank, false);
+      const hand = stem === 'bass' && c.pitch !== null;
+      const lane = hand
+        ? bassLane(c, c.pitch!, anchors.get(bar) ?? [], onsets, blocked, native)
+        : pickLane(c, stem, onsets, blocked, native, pitchRank, false);
       if (lane === null) continue;
       const added = makeNote(c.t, lane);
       notes.push(added);
+      if (hand) addAnchor(c.t, c.pitch!, lane);
       onsets.splice(firstFrom(onsets, c.t), 0, { t: c.t, notes: [added] });
       usedLines.add(c.line);
       carry -= 1;

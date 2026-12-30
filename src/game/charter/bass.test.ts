@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BASS_LIMITS, bassLanes, cleanBassEvents, limitBassSpeed } from './bass';
+import {
+  BASS_LIMITS, applyBassDynamics, bassDynamics, bassLanes, cleanBassEvents, dropBassOvertones, limitBassSpeed,
+} from './bass';
+import { arrangements } from '../tiers';
+import type { ChartNote, HighwaySong } from '../types';
 import type { Slot } from './pitched';
 
 /** Bars of 16th slots at `bpm`; `roots(bar, k)` gives the pitch there, or null. */
@@ -71,5 +75,83 @@ test('a bar with more notes than lanes is split, and stays on the highway', () =
     const out = bassLanes(hits.filter((s) => s.on), lanes, 0, () => 1);
     assert.equal(out.length, 16);
     out.forEach(([l]) => assert.ok(Number.isInteger(l) && l >= 0 && l < lanes));
+  }
+});
+
+const pluck = (onset: number, velocity: number, pitch = 40) => ({ onset, offset: onset + 0.1, pitch, velocity });
+
+test('ghost notes are quiet on both sides; a quiet section is not made of ghosts', () => {
+  const groove = Array.from({ length: 32 }, (_, i) => pluck(i * 0.25, i % 4 === 3 ? 30 : 100));
+  const marks = bassDynamics(groove);
+  assert.deepEqual(groove.map((e) => marks.get(e) === 'ghost'), groove.map((e) => e.velocity === 30));
+  const drop = Array.from({ length: 32 }, (_, i) => pluck(i * 0.5, i < 16 ? 110 : 40));
+  assert.equal(bassDynamics(drop).size, 0);
+  // No loudness information: nothing is judged.
+  assert.equal(bassDynamics(groove.map((e) => ({ ...e, velocity: 80 }))).size, 0);
+});
+
+test('a ghost note is left off an off-16th only, and cannot be voted back', () => {
+  const list = slots(100, 2, () => 40);
+  const events = list.map((s) => pluck(s.t, s.i % 16 === 3 || s.i % 16 === 6 ? 25 : 100));
+  applyBassDynamics(list, events);
+  assert.equal(list[3].on || list[3].heard || Boolean(list[3].backed), false);
+  assert.equal(list[6].on, true);
+  assert.equal(list[2].on, true);
+});
+
+test('thinning keeps an accented 16th, and still keeps every beat', () => {
+  const thinned = (accent: boolean) => {
+    const list = slots(100, 8, (_, k) => 28 + k);
+    for (const s of list) s.accent = accent && s.i % 16 === 15;
+    limitBassSpeed(list, 0);
+    assertPlayable(list);
+    for (let k = 16; k < 32; k += 4) assert.ok(list[k].on);
+    return list[31].on;
+  };
+  assert.equal(thinned(false), false);
+  assert.equal(thinned(true), true);
+});
+
+test('one pitch too many shares a lane instead of moving the root', () => {
+  // E D E' G A: five notes on four lanes, D and E a whole step apart.
+  const riff = [28, 26, 40, 31, 33, 28, 40, 28];
+  const hits = slots(100, 4, (_, k) => (k % 2 ? null : riff[k / 2])).filter((s) => s.on);
+  const out = bassLanes(hits, 4, 0, () => 1).map((l) => l[0]);
+  const lanesOf = (p: number) => new Set(out.filter((_, i) => hits[i].root === p));
+  riff.forEach((p) => assert.equal(lanesOf(p).size, 1, `pitch ${p}`));
+  assert.deepEqual([...lanesOf(26)], [...lanesOf(28)]);
+  for (const [low, high] of [[28, 31], [31, 33], [33, 40]]) assert.ok([...lanesOf(low)][0] < [...lanesOf(high)][0]);
+});
+
+test('an overtone over a ringing note is not a second note', () => {
+  const out = dropBassOvertones([
+    { onset: 1, offset: 2, pitch: 28 },
+    { onset: 1.5, offset: 1.9, pitch: 40 },
+    { onset: 2.5, offset: 2.7, pitch: 40 },
+  ]);
+  assert.deepEqual(out.map((e) => e.onset), [1, 2.5]);
+});
+
+test('harder bass tiers keep each pitch on its Standard lane', () => {
+  const pitches = [28, 28, 31, 31, 33, 33, 35, 35];
+  const played = Array.from({ length: 128 }, (_, i) => pluck(1 + i * 0.3, 90, pitches[i % 8]));
+  const lane: Record<number, number> = { 28: 0, 31: 1, 33: 3, 35: 4 };
+  const none: ChartNote[] = [];
+  const bass = played.flatMap((e, i): ChartNote[] =>
+    i % 2 ? [] : [{ id: `b${i}`, stem: 'bass', spotTime: e.onset, lane: lane[e.pitch], type: 'tap', length: 0 }]
+  );
+  const beats = Array.from({ length: 70 }, (_, i) => 1 + i * 0.6);
+  const song = {
+    bpm: 100, duration: 42, beats, downbeats: beats.filter((_, i) => i % 4 === 0), sections: [],
+    stems: { drums: none, bass, guitar: none, piano: none, other: none }, nativeLaneCount: 5,
+  } as unknown as HighwaySong;
+  const harder = arrangements(song, () => ({ bass: played })).songs[2]!.stems.bass;
+  assert.ok(harder.length > bass.length);
+  const onsets = new Map<number, number>();
+  for (const n of harder) onsets.set(n.spotTime, (onsets.get(n.spotTime) ?? 0) + 1);
+  // Two-thumb accents are meant to add a second lane; single notes are not.
+  for (const n of harder.filter((x) => onsets.get(x.spotTime) === 1)) {
+    const e = played.find((x) => Math.abs(x.onset - n.spotTime) < 0.05)!;
+    assert.equal(n.lane, lane[e.pitch], `pitch ${e.pitch} at ${n.spotTime}`);
   }
 });
