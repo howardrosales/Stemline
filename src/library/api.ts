@@ -1,26 +1,8 @@
 /** Browser side of the shared song library. */
+import type { LibraryErrorBody, LibraryListing, LibrarySong, UploadTicket } from '../model/library';
 import { getLibraryCode, getOwnerKey } from '../storage/preferences';
 
-export interface LibrarySong {
-  id: string;
-  title: string;
-  duration: number;
-  bpm: number;
-  stemCount: number;
-  sizeBytes: number;
-  downloads: number;
-  createdAt: string;
-  hidden: boolean;
-  reports?: number;
-}
-
-export interface LibraryListing {
-  songs: LibrarySong[];
-  usedBytes: number;
-  capBytes: number;
-  maxSongBytes: number;
-  isOwner: boolean;
-}
+export type { LibraryListing, LibrarySong };
 
 export class LibraryError extends Error {
   constructor(
@@ -48,11 +30,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
     throw new LibraryError('Cannot reach the library. Check your connection.', 0);
   }
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      error?: string;
-      codeRequired?: boolean;
-      ownerKeyRejected?: boolean;
-    } | null;
+    const body = (await response.json().catch(() => null)) as LibraryErrorBody | null;
     throw new LibraryError(
       body?.error ?? 'The library is not available here.',
       response.status,
@@ -97,11 +75,7 @@ export async function uploadSong(
     body: JSON.stringify({ title, size: bundle.size, rightsConfirmed: true }),
     signal,
   });
-  const { id, token, chunkBytes } = (await start.json()) as {
-    id: string;
-    token: string;
-    chunkBytes: number;
-  };
+  const { id, token, chunkBytes } = (await start.json()) as UploadTicket;
   const count = Math.ceil(bundle.size / chunkBytes);
   for (let index = 0; index < count; index++) {
     const chunk = bundle.slice(index * chunkBytes, (index + 1) * chunkBytes);

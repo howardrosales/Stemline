@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { connectLibraryDb } from './server/library/db';
 import { createLibraryHandler } from './server/library/handler';
+import type { LibraryErrorBody } from './src/model/library';
 
 const connection = connectLibraryDb();
 const handleLibrary = connection ? createLibraryHandler(connection) : null;
@@ -17,7 +18,7 @@ app.disable('x-powered-by');
 
 app.use('/api/library', async (req, res) => {
   if (!handleLibrary) {
-    res.status(503).json({ error: 'The library is not set up yet (no database connected).' });
+    res.status(503).json({ error: 'The library is not set up yet (no database connected).' } satisfies LibraryErrorBody);
     return;
   }
   try {
@@ -45,7 +46,7 @@ app.use('/api/library', async (req, res) => {
     stream.pipe(res);
   } catch (error) {
     console.error('[library]', error);
-    if (!res.headersSent) res.status(500).json({ error: 'Something went wrong in the library.' });
+    if (!res.headersSent) res.status(500).json({ error: 'Something went wrong in the library.' } satisfies LibraryErrorBody);
     else res.destroy();
   }
 });

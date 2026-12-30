@@ -9,6 +9,7 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { LibraryErrorBody, LibraryListing, LibrarySong, UploadTicket } from '../../src/model/library';
 import { libraryChunks, librarySongs, SCHEMA_SQL } from './schema';
 import { BundleError, ReadRange, validateBundle } from './validate';
 
@@ -33,7 +34,7 @@ class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    readonly extra: Record<string, unknown> = {}
+    readonly extra: Omit<LibraryErrorBody, 'error'> = {}
   ) {
     super(message);
   }
@@ -171,7 +172,7 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
       .orderBy(desc(librarySongs.createdAt))
       .limit(500);
     const songs = rows
-      .map((row) => {
+      .map((row): LibrarySong => {
         const reports = row.reporters ? row.reporters.split(',').length : 0;
         return {
           id: row.id,
@@ -183,17 +184,18 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
           downloads: row.downloads,
           createdAt: row.createdAt.toISOString(),
           hidden: reports >= REPORTS_TO_HIDE,
-          ...(isOwner ? { reports } : {}),
+          reports: isOwner ? reports : undefined, // undefined is left out of the JSON
         };
       })
       .filter((song) => isOwner || !song.hidden);
-    return json({
+    const listing: LibraryListing = {
       songs,
       usedBytes: await usedBytes(),
       capBytes,
       maxSongBytes,
       isOwner,
-    });
+    };
+    return json(listing);
   }
 
   async function startUpload(req: Request, ip: string, isOwner: boolean) {
@@ -250,7 +252,8 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
       });
     });
     uploads.push(Date.now());
-    return json({ id, token, chunkBytes: CHUNK_BYTES }, 201);
+    const ticket: UploadTicket = { id, token, chunkBytes: CHUNK_BYTES };
+    return json(ticket, 201);
   }
 
   async function uploadTarget(req: Request, id: string) {
@@ -265,7 +268,7 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
     const song = await uploadTarget(req, id);
     const count = Math.ceil(song.sizeBytes / CHUNK_BYTES);
     const expected = idx === count - 1 ? song.sizeBytes - idx * CHUNK_BYTES : CHUNK_BYTES;
-    if (idx < 0 || idx >= count) throw new HttpError(400, 'Unexpected chunk.');
+    if (!Number.isInteger(idx) || idx < 0 || idx >= count) throw new HttpError(400, 'Unexpected chunk.');
     if (Number(req.headers.get('content-length') ?? 0) > expected) throw new HttpError(413, 'Chunk too large.');
     const data = await readBody(req, expected, 'Chunk too large.');
     if (data.length !== expected) throw new HttpError(400, 'Chunk arrived incomplete.');
@@ -384,9 +387,12 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
       }
       throw new HttpError(404, 'Unknown library route.');
     } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message, ...error.extra }, error.status);
+      if (error instanceof HttpError) {
+        const body: LibraryErrorBody = { error: error.message, ...error.extra };
+        return json(body, error.status);
+      }
       console.error('[library]', error);
-      return json({ error: 'Something went wrong in the library.' }, 500);
+      return json({ error: 'Something went wrong in the library.' } satisfies LibraryErrorBody, 500);
     }
   };
 }

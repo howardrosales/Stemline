@@ -127,4 +127,4 @@ npm test
 - `src/storage/` — everything saved in the browser (tracks, records, preferences, career). Nothing else touches `localStorage` or IndexedDB; anything new saved per song is removed in `storage/forget.ts`
 - `src/library/` — browser client for the shared library and bundle repacking
 - `server.ts` & `server/library/` — web server and shared library API
-- `kaggle/` — companion stem separation / beat tracking pipeline files
+- `kaggle/` — companion stem separation / beat tracking pipeline files. This is the only copy: `vite.kaggle.ts` publishes it at `/kaggle/` for players, so don't add one under `public/`
