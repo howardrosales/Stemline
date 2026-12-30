@@ -12,6 +12,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/modelGrid.ts` | Beat This output to beat grid and bar lines |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano, other (one pipeline, one profile each) |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
+| `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
@@ -93,14 +94,38 @@ Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
   bass adds the rules in the next section;
 - hold a long written note that is heard ringing, even when a rest follows
   (at least 1.2 beats);
-- stop repeated bars from adding a note this bar shows no sign of;
-- piano only: ignore a note an octave above another when choosing the lane
-  (a common transcription ghost).
+- stop repeated bars from adding a note this bar shows no sign of.
 
 Without a transcription these parts chart from the audio, as before.
 
+## Piano rules (`charter/piano.ts`, the `keys` profile)
+The rules a hand charter follows for keys, for two thumbs on 4 or 5 lanes. They read
+Transkun's notes (`events.piano`: onset, key release, pitch, velocity). The pip
+checkpoint does not extend offsets by the sustain pedal.
+
+- **Chords are struck together** (onsets within 35 ms): a triad, or two notes a fifth or
+  more apart. Keys that are only still ringing never make one.
+- **Chords are an event.** Where the hands merely coincide (two different notes), it is a
+  two-thumb hit only on the bar line, the half bar, or an accented beat; otherwise the
+  top note alone. No chord sits inside or opens a 16th run, and an off-beat chord within
+  0.3 s of another chord becomes a single.
+- **Melody on top:** the highest key names the lane; an octave doubling or ghost on top
+  is ignored.
+- **Dynamics:** as bass (quiet notes leave the off-16ths, accents outlast neighbours),
+  judged per stroke so a soft inner voice does not mark its chord.
+- **Speed limits** (`PIANO_LIMITS`): the same as bass. Above about 136 BPM, 16ths are too
+  close and are left out of Standard. Virtuoso (0.12 s minimum gap) can add 16ths back
+  only up to 125 BPM.
+- **Lanes:** single notes are hand positions (see bass). Chords put one thumb on each
+  side of the highway, also when a 5-lane chart is viewed on 4 lanes, and sit further
+  right the higher they are. The same bar always gets the same lanes.
+- **Fills survive repeats:** a transcribed note a bar really plays is never voted away.
+- **Harder tiers** keep hand positions: an added note takes the lane its pitch already
+  has in that bar, or is left out.
+- **Not measured yet:** checked on synthesized piano, not on real Transkun output.
+
 ## Bass rules (`charter/bass.ts`, the `mono` profile)
-Bass only; guitar, piano, other and drums are charted as before.
+Bass only; the other parts have their own rules.
 
 - **One note at a time:** overlapping transcribed notes are cleaned first (loudest wins,
   the lower pitch on a tie), and the nearest onset names the pitch.
