@@ -33,6 +33,7 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
     sections: Array.isArray(obj.sections) ? obj.sections : [],
     stemEnergy: validStemEnergy,
     events: obj.events,
+    ...(obj.engines && typeof obj.engines === 'object' ? { engines: obj.engines } : {}),
     stemsReady: Boolean(obj.stemsReady),
     modelsRun: Array.isArray(obj.modelsRun) ? obj.modelsRun : [],
     ...(obj.drumMap === 'gm' ? { drumMap: 'gm' as const } : {}),

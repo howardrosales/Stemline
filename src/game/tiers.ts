@@ -14,9 +14,9 @@
  *     a bridge, so the shape of the song survives.
  *   - Hard ceilings on note spacing, notes per second and run length. A chart
  *     already at a ceiling is left alone.
- *   - Bass, guitar and piano keep their hand position: an added note takes the
+ *   - Bass, guitar, piano and other keep their hand position: an added note takes the
  *     lane its pitch already has in that bar (a guitar chord is read by its lowest
- *     string; an added piano note by its top key), or is left out.
+ *     string; an added piano or other note by its top key), or is left out.
  *   - Never more than two touch targets at once: the two-thumb pass runs last.
  */
 import { getEffectiveLane } from './engine';
@@ -25,6 +25,7 @@ import { drumLanes, eventKind } from './charter/drums';
 import type { SourceEvent } from './charter/common';
 import { STROKE_SEC } from './charter/guitar';
 import { melodyNote } from './charter/piano';
+import { cleanOtherEvents } from './charter/other';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, SongSection, StemId } from './types';
 
@@ -435,9 +436,11 @@ function arrangeStem(
   const rules = TIER_RULES[tier];
   const native = song.nativeLaneCount ?? 5;
   // A bass line is one note at a time: overtones are neither notes nor accents.
-  const played = stem === 'bass' ? dropBassOvertones(cleanBassEvents(events)) : events;
+  const played =
+    stem === 'bass' ? dropBassOvertones(cleanBassEvents(events)) : stem === 'other' ? cleanOtherEvents(events) : events;
   const fretted = stem === 'guitar';
-  const keys = stem === 'piano';
+  // The "other" lead line is laid out like keys: its top note names the lane.
+  const keys = stem === 'piano' || stem === 'other';
   const candidates = candidatesFor(played, grid, fretted ? 'low' : keys ? 'top' : undefined);
   const byLine = new Map(candidates.map((c) => [c.line, c]));
 
@@ -651,7 +654,7 @@ function arrangeStem(
       if (!blocked) continue;
       if (blocked.size && !room(c.t, 0.24)) continue;
       if (tooBusy(onsets, c.t, rules)) continue;
-      // Guitar or piano with nothing charted to go by in this bar is placed freely.
+      // Guitar, piano or other with nothing charted to go by in this bar is placed freely.
       const hand = c.pitch !== null && (stem === 'bass' || ((fretted || keys) && anchors.has(bar)));
       const lane = hand
         ? bassLane(c, c.pitch!, anchors.get(bar) ?? [], onsets, blocked, native)

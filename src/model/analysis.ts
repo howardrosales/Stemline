@@ -31,6 +31,8 @@ export interface AnalysisJson {
     piano?: RawPitchedEvent[];
     other?: RawPitchedEvent[];
   };
+  /** Which model transcribed each stem; 'skipped-silent' when the part is absent. A failed stem has no entry. */
+  engines?: Partial<Record<StemId, string>>;
   stemsReady?: boolean;
   modelsRun?: string[];
   /** 'gm' once drum classes are General MIDI (see drumClasses.ts). */

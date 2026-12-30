@@ -13,6 +13,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/pitched.ts` | Guitar, bass, piano, other (one pipeline, one profile each) |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
+| `src/game/charter/other.ts` | Synth / string / pad lead-line rules |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
@@ -96,6 +97,8 @@ Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
   (at least 1.2 beats);
 - stop repeated bars from adding a note this bar shows no sign of.
 
+What "other" adds on top is under **Other rules**.
+
 Without a transcription these parts chart from the audio, as before.
 
 ## Piano rules (`charter/piano.ts`, the `keys` profile)
@@ -133,6 +136,36 @@ checkpoint does not extend offsets by the sustain pedal.
 - **Harder tiers** keep hand positions: an added note takes the lane its pitch already
   has in that bar, or is left out.
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.
+
+## Other rules (`charter/other.ts`, the `lead` profile)
+Synths, strings, pads, winds and anything the separator could not name, charted as one
+lead line. It reads the Harmonica notes of the separator's own `other` stem; the audio
+is the exported residual (mix minus the five named stems), so it also holds bleed.
+
+- **Only transcribed notes** are charted. With no transcription at all the part is charted
+  by ear. If the transcriber ran and found nothing, or judged the stem silent
+  (`engines.other` in `analysis.json`, no events), it gets no highway: what is left is bleed.
+  A failed transcription has no `engines` entry and is charted by ear.
+- **Clean-up:** the same pitch reported twice is one note; an octave, twelfth or double
+  octave struck together with a lower note is its overtone. A lower note always remains,
+  so clean-up never removes a moment from the chart.
+- **Density follows seconds:** 16ths are kept where one lasts 0.17 s or more (88 BPM and
+  slower), otherwise notes are at least an 8th apart. Where two notes are too close, the
+  bar line wins, then the beat, then the 8th, so a pickup never removes a downbeat.
+  Standard also obeys `BASS_LIMITS`.
+- **Fills survive repeats:** a transcribed note a bar really plays is never voted away
+  and keeps its own pitch (only an octave slip is corrected).
+- **Lanes:** hand positions, as piano (`pianoLanes`): within a bar the same note is the
+  same lane and a higher note is further right; repeated bars get identical lanes.
+- **Chord stabs:** three or more different notes struck on a bar line, with 0.3 s clear
+  on both sides, are one hit for each thumb. Every other stroke is a single note (its top).
+- **Sustains** end at most half a beat after the transcribed note does (pieces of one long
+  note are joined), however long the stem keeps sounding.
+- **Harder tiers** keep hand positions, as piano does.
+- **Not measured yet:** checked on synthesized tones, not on real separated `other` stems
+  or real Harmonica output.
+- **Velocity is not read,** so this part has no ghost notes or accents. `harmonica-amt`
+  reports 0 (written as 1 by the script) when a checkpoint has no velocity head.
 
 ## Bass rules (`charter/bass.ts`, the `mono` profile)
 Bass only; the other parts have their own rules.

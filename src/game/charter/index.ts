@@ -4,6 +4,7 @@ import { Grid, SourceEvent, Strike, maxIn, median, percentile } from './common';
 import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
+import { cleanOtherEvents } from './other';
 import { alignBeats, placeOnAttacks } from './timing';
 import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './modelGrid';
 import { enforceTwoThumbs } from '../twoThumbs';
@@ -20,6 +21,8 @@ export interface SongChartInput {
   downbeats: number[];
   duration: number;
   laneCount: LaneCount;
+  /** Stems the transcriber ran on (or judged silent): no events there means no notes. */
+  transcribed?: StemId[];
   /** Vocals PCM: never charted, but it counts as music when finding the start and end. */
   backing?: Float32Array;
   /** SongFormer structure, a second witness for where the song starts and ends. */
@@ -181,8 +184,12 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const grid = sharedGrid(playing, input);
   const events: SongChartInput['events'] = { ...input.events };
   if (events.bass) events.bass = cleanBassEvents(events.bass);
+  if (events.other) events.other = cleanOtherEvents(events.other);
+  // "Other" is what is left of the mix. When the transcriber heard nothing in it,
+  // what the stem still holds is bleed, and charting it would invent notes.
+  const unplayed = (stem: StemId) => stem === 'other' && !events.other?.length && input.transcribed?.includes('other');
   const detected = playing
-    .filter(([stem]) => stem !== 'drums')
+    .filter(([stem]) => stem !== 'drums' && !unplayed(stem))
     .map(([stem, f]) => ({
       stem: stem as PitchedStem,
       f,
