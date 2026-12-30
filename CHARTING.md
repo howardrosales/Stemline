@@ -12,6 +12,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/pitched.ts` | Guitar, bass, piano, other (one pipeline, one profile each) |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
+| `src/game/charter/drumBars.ts` | Drum bar lines from the model's downbeats |
 | `src/game/charter/drumPlayability.ts` | Two-thumb speed limits for Standard drums |
 | `src/game/charter/dsp.ts`, `common.ts` | FFT, onset features, beat tracking, helpers |
 | `src/game/charter/worker.ts` | Runs charting off the main thread |
@@ -71,7 +72,13 @@ audio when there is no transcription.
 goes to one line only. The stem must be audibly playing there, and the audio still
 decides the exact time.
 
-- **Ghost notes** (kick, snare or tom under 45% of that piece's usual loud velocity) are left out.
+- **Bar lines** come from the beat model's downbeats (`charter/drumBars.ts`), so "on the
+  beat" is right even where the audio beat tracker sits a 16th off. Without usable
+  downbeats the song's shared bar phase is used.
+- **Ghost notes** (kick, snare or tom under 45% of the loud hits of that piece *nearby*, two
+  bars before or after) are left out. A quiet verse is judged by its own level.
+- **Shuffles:** when most off-beat hi-hats sit two thirds through the beat, the swung note
+  takes the straight 8th's place. Strokes well off the 16th grid are timed from their onset.
 - A bar the model missed (no events, or it explains under 40% of the attacks) is read from
   the audio as before. If that is true of the whole song, the transcription only adds pieces.
 - Repeated grooves are still unified, but a transcribed fill or variation is never erased.
@@ -80,8 +87,11 @@ decides the exact time.
 
 **Speed limits** (`DRUM_LIMITS`, both cases): strikes 110 ms apart (140 ms when one thumb
 must play both), 7 in any second, 5.5 per second over 4 s, runs of at most 5 strikes under
-170 ms apart. Too-fast passages lose their weakest strikes: 16th double kick becomes 8ths.
-The bar line, beats, crashes and backbeat go last.
+170 ms apart. The middle lane of five belongs to whichever thumb is free. Too-fast passages
+lose their weakest strikes: the bar line, beats, crashes and backbeat go last. A repeated
+groove loses the same notes every time; only in fills does loudness decide.
+
+**Harder tiers** add a drum accent only where the transcription has a second piece.
 
 These are tuned on synthesized drums with known notes, not on real separated stems.
 

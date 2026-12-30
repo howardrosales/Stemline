@@ -95,8 +95,9 @@ function lineLanes(
     if (from === 4 && b - a === 1) return [a, a + 2];
   }
   const lanes = line.map((n) => map[n.lane]);
-  // Keep chord members on separate lanes while there is room for them.
-  if (lanes.length <= to) {
+  // Keep chord members on separate lanes while there is room for them. Drums stay
+  // on their pad: tom + crash share one on 4 lanes, and one tap hits both.
+  if (!drums && lanes.length <= to) {
     for (let i = 1; i < lanes.length; i++) if (lanes[i] <= lanes[i - 1]) lanes[i] = lanes[i - 1] + 1;
     for (let i = lanes.length - 1, max = to - 1; i >= 0; i--, max--) lanes[i] = Math.min(lanes[i], max);
   }
@@ -138,7 +139,7 @@ export function relaneNotes(
       line.forEach((note, i) => {
         let lane = lanes[i];
         // A lane under a running sustain is busy: take the nearest free one.
-        for (let d = 1; taken.has(lane) && d < to; d++) {
+        for (let d = 1; !drums && taken.has(lane) && d < to; d++) {
           const free = [lanes[i] + d, lanes[i] - d].find((l) => l >= 0 && l < to && !taken.has(l));
           if (free !== undefined) lane = free;
         }

@@ -9,7 +9,8 @@
  * and nothing faster than two thumbs can play (`drumPlayability.ts`).
  */
 import { Features, FPS, HOP, SILENCE_RMS, SR, fft, loudReference } from './dsp';
-import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, percentile, toBars } from './common';
+import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, percentile } from './common';
+import { barOfLine, drumBarStarts } from './drumBars';
 import { thinDrumStrikes } from './drumPlayability';
 import { applyTranscription } from './drumTranscription';
 import type { LaneCount } from '../types';
@@ -69,8 +70,15 @@ export interface DrumHit {
   strength: number;
   /** This bar follows the transcription. */
   trusted: boolean;
+  /** Transcribed onset of the loudest stroke here (s). */
+  onset?: number;
 }
 type Hit = DrumHit;
+
+/** A stroke further than this from its line was played between the 16ths (s). */
+const OFF_GRID_SEC = 0.035;
+/** Share of a groove's repeats that must lose a note before all of them do. */
+const UNEVEN_SHARE = 0.3;
 
 /**
  * General MIDI class -> drum piece. A ride keeps time, so it charts like a hat.
@@ -93,6 +101,7 @@ export function chartDrums(
   grid: Grid,
   phase: number,
   laneCount: number,
+  downbeats: readonly number[] = [],
 ): Strike[] {
   const env = bandEnvelopes(pcm);
   const novelty = f.flux.map((v, i) => 0.6 * v + 0.4 * f.attack[i]);
@@ -158,50 +167,119 @@ export function chartDrums(
     }
   }
 
-  applyTranscription(hits, events, phase, grid.period, (t) => {
+  const starts = drumBarStarts(grid.lines, downbeats, grid.period, phase);
+  applyTranscription(hits, events, starts, grid.period, (t) => {
     const c = Math.round(t * FPS);
     const rms = maxIn(f.rms, c - 2, c + 6).v;
     return rms > SILENCE_RMS && rms / loud > 0.04;
   });
   for (const h of hits) if (!h.kinds.size) h.on = false;
 
-  unifyGroove(hits, phase);
+  const grooved = unifyGroove(hits, starts);
+  const swung = swungHits(hits, starts, grid.period);
 
   const lanes = drumLanes(laneCount);
   const priority: Kind[] = ['crash', 'snare', 'kick', 'tom', 'hat'];
   const fast = grid.period < 0.45;
-  const out: Array<Strike & { weight: number; at: number }> = [];
+  const out: Array<Strike & { weight: number; at: number; slot?: string }> = [];
   for (const h of hits) {
     if (!h.on) continue;
+    const bar = barOfLine(starts, h.i);
+    const pos = h.i - starts[bar];
     const backbone = h.kinds.has('kick') || h.kinds.has('snare') || h.kinds.has('tom') || h.kinds.has('crash');
-    // Hats fill the gaps on 8ths (quarters when fast); they never stack on the backbone.
-    if (backbone || h.i % (fast ? 4 : 2) !== 0) h.kinds.delete('hat');
+    // Hats fill the gaps on 8ths (quarters when fast); they never stack on the
+    // backbone. In a shuffle the swung note takes the straight 8th's place.
+    const offbeat = swung ? swung.has(h.i) : pos % 2 === 0;
+    if (backbone || !(pos % 4 === 0 || (!fast && offbeat))) h.kinds.delete('hat');
     const chosen = [...new Set(priority.filter((k) => h.kinds.has(k)).slice(0, 2).map((k) => lanes[k]))].sort();
+    if (!chosen.length) continue;
+    // A stroke well off its 16th line (swing, triplets) is timed from where it was heard.
+    const late = h.onset === undefined || pos % 4 === 0 ? 0 : h.onset - h.t;
+    const off = Math.abs(late) > OFF_GRID_SEC ? late : 0;
     // Speed limits are judged at the song's steady tempo: beat-tracker jitter of a
     // few milliseconds must not decide which repeat of a groove gets thinned.
-    const at = (h.i * grid.period) / 4;
-    if (chosen.length) out.push({ t: at, at: h.t, lanes: chosen, len: 0, chord: false, weight: weigh(h, phase) });
+    const at = (h.i * grid.period) / 4 + off;
+    const groove = grooved.get(bar);
+    out.push({
+      t: at, at: h.t + off, lanes: chosen, len: 0, chord: false,
+      weight: weigh(h, pos, groove !== undefined),
+      slot: groove === undefined ? undefined : `${groove}:${pos}:${chosen.join()}`,
+    });
   }
-  return thinDrumStrikes(out, laneCount as LaneCount).map(({ at, lanes, len, chord }) => ({ t: at, lanes, len, chord }));
+  return evenRepeats(out, thinDrumStrikes(out, laneCount as LaneCount)).map(({ at, lanes, len, chord }) => ({ t: at, lanes, len, chord }));
 }
 
-/** How much a strike matters when a passage has to be thinned. */
-function weigh(h: Hit, phase: number): number {
-  const pos = (((h.i - phase * 4) % 16) + 16) % 16;
+/**
+ * A hand-made chart cuts the same notes in every repeat of a groove. Where the
+ * speed limits took a note from a good share of its repeats, take it from all of
+ * them. Removing notes can never break a limit.
+ */
+function evenRepeats<T extends { slot?: string }>(all: readonly T[], kept: readonly T[]): T[] {
+  const stayed = new Set<T>(kept);
+  const tally = new Map<string, { total: number; cut: number }>();
+  for (const s of all) {
+    if (s.slot === undefined) continue;
+    const t = tally.get(s.slot) ?? { total: 0, cut: 0 };
+    tally.set(s.slot, t);
+    t.total++;
+    if (!stayed.has(s)) t.cut++;
+  }
+  return kept.filter((s) => {
+    const t = s.slot === undefined ? undefined : tally.get(s.slot);
+    return !t || t.total < 4 || t.cut < t.total * UNEVEN_SHARE;
+  });
+}
+
+/** Which of two equally important 16ths stays: the same one in every bar. */
+const POSITION_ORDER = [0, 8, 4, 12, 2, 10, 6, 14, 3, 11, 7, 15, 1, 9, 5, 13];
+
+/**
+ * How much a strike matters when a passage has to be thinned. In a repeated
+ * groove only the pattern counts, so every repeat loses the same notes; in a
+ * fill or one-off bar the harder hits are kept.
+ */
+function weigh(h: Hit, pos: number, repeated: boolean): number {
   const metric = pos === 0 ? 4 : pos % 4 === 0 ? 3 : pos % 2 === 0 ? 2 : 0;
   const piece = h.kinds.has('crash') ? 4 : h.kinds.has('snare') ? 1.5 : h.kinds.has('kick') ? 1 : h.kinds.has('tom') ? 0.8 : 0;
-  return metric + piece + h.strength * 0.5;
+  const order = POSITION_ORDER.indexOf(pos % 16);
+  return metric + piece + (repeated ? 0 : h.strength * 0.5) - (order < 0 ? 16 : order) * 0.001;
 }
 
-/** Cluster bars by groove and give every repeat the majority pattern. */
-function unifyGroove(hits: Hit[], phase: number): void {
-  const bars = toBars(hits, phase);
+/**
+ * Lines holding a swung off-beat (about two thirds through the beat), or null
+ * when the song is straight. Decided for the whole song, so one late hi-hat in a
+ * straight groove is not read as swing.
+ */
+function swungHits(hits: Hit[], starts: readonly number[], period: number): Set<number> | null {
+  const swung = new Set<number>();
+  let offbeats = 0;
+  for (const h of hits) {
+    if (!h.said.has('hat') || h.onset === undefined) continue;
+    const step = (h.i - starts[barOfLine(starts, h.i)]) % 4;
+    const through = step / 4 + (h.onset - h.t) / period;
+    if (through < 0.38 || through > 0.88) continue;
+    offbeats++;
+    if (through > 0.59 && through < 0.73) swung.add(h.i);
+  }
+  return swung.size >= 8 && swung.size > offbeats * 0.6 ? swung : null;
+}
+
+/**
+ * Cluster bars by groove and give every repeat the majority pattern.
+ * Returns the groove each repeating bar belongs to.
+ */
+function unifyGroove(hits: Hit[], starts: readonly number[]): Map<number, number> {
+  const spans = starts.slice(0, -1).map((start, n) => ({ n, start, end: starts[n + 1] }));
+  const whole = spans.filter((s) => s.start >= 0 && s.end <= hits.length);
+  const bars = whole.map((s) => hits.slice(s.start, s.end));
+  const grooved = new Map<number, number>();
   const keys = bars.map((bar) => {
     const s = new Set<string>();
     bar.forEach((h, k) => h.on && h.kinds.forEach((kind) => s.add(`${k}:${kind}`)));
     return s;
   });
   const sim = (a: number, b: number) => {
+    if (bars[a].length !== bars[b].length) return 0;
     let inter = 0;
     for (const k of keys[a]) if (keys[b].has(k)) inter++;
     return inter / (keys[a].size + keys[b].size - inter || 1);
@@ -209,7 +287,8 @@ function unifyGroove(hits: Hit[], phase: number): void {
   const kinds: Kind[] = ['kick', 'snare', 'hat', 'tom', 'crash'];
   for (const group of clusterBars(bars.length, (i) => keys[i].size >= 3, sim, 0.6)) {
     if (group.length < 3) continue;
-    for (let k = 0; k < 16; k++) {
+    for (const g of group) grooved.set(whole[g].n, group[0]);
+    for (let k = 0; k < bars[group[0]].length; k++) {
       for (const kind of kinds) {
         // Fills and crashes are one-offs by design; leave them alone.
         if (kind === 'tom' || kind === 'crash') continue;
@@ -231,4 +310,5 @@ function unifyGroove(hits: Hit[], phase: number): void {
       }
     }
   }
+  return grooved;
 }

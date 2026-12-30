@@ -9,15 +9,26 @@
  * audio-only reading.
  */
 import { SourceEvent, percentile } from './common';
+import { barOfLine } from './drumBars';
 import type { DrumHit, DrumKind } from './drums';
 import { eventKind } from './drums';
 
-/** A hit this much softer than the piece's usual loud hit is a ghost note. */
+/** A hit this much softer than the loud hits of that piece around it is a ghost note. */
 const GHOST_RATIO = 0.45;
+/** "Around it": this many beats before or after (two bars). */
+const GHOST_WINDOW_BEATS = 8;
+/**
+ * A quiet passage is judged by its own level, but never against less than this
+ * share of the song's loud hit, so a break made only of ghosts stays quiet.
+ */
+const GHOST_FLOOR = 0.5;
 /** Share of the audible attacks in a bar the model must explain to be trusted. */
 const MIN_COVERAGE = 0.4;
-/** Furthest an event may sit from the grid line it is charted on (s). */
-const MAX_SNAP_SEC = 0.055;
+/**
+ * Furthest an event may sit from the grid line it is charted on (s). Wide enough
+ * for a swung eighth at slow tempos, which falls between two 16th lines.
+ */
+const MAX_SNAP_SEC = 0.07;
 
 const GHOSTABLE: ReadonlySet<DrumKind> = new Set(['kick', 'snare', 'tom']);
 
@@ -35,31 +46,69 @@ function nearestLine(hits: readonly DrumHit[], t: number): number {
 }
 
 /**
+ * The loud hit of each piece near a time. One loudness for the whole song would
+ * read every backbeat of a soft verse as a ghost note and empty the verse. The
+ * quieter of "just before" and "just after" is used, so the last bar ahead of a
+ * loud chorus is still judged as part of its verse.
+ */
+function loudHitNear(events: readonly SourceEvent[], reachSec: number): (kind: DrumKind, t: number) => number {
+  const byKind = new Map<DrumKind, Array<{ t: number; v: number }>>();
+  for (const e of events) {
+    const kind = eventKind(e.class ?? -1);
+    if (!kind || e.velocity === undefined || !Number.isFinite(e.onset)) continue;
+    const list = byKind.get(kind);
+    if (list) list.push({ t: e.onset, v: e.velocity });
+    else byKind.set(kind, [{ t: e.onset, v: e.velocity }]);
+  }
+  const song = new Map<DrumKind, number>();
+  for (const [kind, list] of byKind) {
+    list.sort((a, b) => a.t - b.t);
+    song.set(kind, percentile(list.map((x) => x.v), 0.8));
+  }
+  return (kind, t) => {
+    const list = byKind.get(kind);
+    if (!list) return 0;
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (list[mid].t < t - reachSec) lo = mid + 1;
+      else hi = mid;
+    }
+    const before: number[] = [];
+    const after: number[] = [];
+    for (let i = lo; i < list.length && list[i].t <= t + reachSec; i++) {
+      if (list[i].t <= t) before.push(list[i].v);
+      if (list[i].t >= t) after.push(list[i].v);
+    }
+    const overall = song.get(kind)!;
+    // A side holding only the stroke itself says nothing about its surroundings.
+    const sides = [before, after].filter((s) => s.length > 1).map((s) => percentile(s, 0.8));
+    const local = sides.length ? Math.min(...sides) : overall;
+    return Math.min(overall, Math.max(local, overall * GHOST_FLOOR));
+  };
+}
+
+/**
  * Rewrites the kinds of every hit in a trusted bar. Each event goes to exactly
  * one grid line, so one drum stroke can never become two notes.
  *
- * `audible` says whether the stem is really sounding at a time (bleed guard).
+ * `bars` is the grid line each bar starts on, or the beat (0..3) of the first
+ * bar line. `audible` says whether the stem is really sounding at a time (bleed
+ * guard).
  */
 export function applyTranscription(
   hits: DrumHit[],
   events: readonly SourceEvent[],
-  phase: number,
+  bars: number | readonly number[],
   period: number,
   audible: (t: number) => boolean,
 ): void {
   if (!events.length || !hits.length) return;
   const reach = Math.min(MAX_SNAP_SEC, period / 8 + 0.001);
-
-  // What a normal loud hit of each piece measures in this song.
-  const velocities = new Map<DrumKind, number[]>();
-  for (const e of events) {
-    const kind = eventKind(e.class ?? -1);
-    if (!kind || e.velocity === undefined) continue;
-    const list = velocities.get(kind);
-    if (list) list.push(e.velocity);
-    else velocities.set(kind, [e.velocity]);
-  }
-  const loudHit = new Map([...velocities].map(([kind, list]) => [kind, percentile(list, 0.8)]));
+  const loudHit = loudHitNear(events, period * GHOST_WINDOW_BEATS);
+  /** Loudest event seen on each line: its onset stands for the stroke. */
+  const leading = new Map<number, number>();
 
   /** Lines the model says anything about, percussion with no lane included. */
   const spoken = new Set<number>();
@@ -71,22 +120,28 @@ export function applyTranscription(
     spoken.add(i);
     const kind = eventKind(e.class);
     if (!kind) continue;
-    const ghost = GHOSTABLE.has(kind) && e.velocity !== undefined && e.velocity < (loudHit.get(kind) ?? 0) * GHOST_RATIO;
+    const loud = loudHit(kind, e.onset);
+    const ghost = GHOSTABLE.has(kind) && e.velocity !== undefined && e.velocity < loud * GHOST_RATIO;
     if (ghost) h.ghosts.add(kind);
     else {
       h.said.add(kind);
-      h.strength = Math.max(h.strength, e.velocity === undefined ? 1 : Math.min(1, e.velocity / (loudHit.get(kind) || 1)));
+      h.strength = Math.max(h.strength, e.velocity === undefined ? 1 : Math.min(1, e.velocity / (loud || 1)));
+      if ((e.velocity ?? 0) >= (leading.get(i) ?? 0)) {
+        leading.set(i, e.velocity ?? 0);
+        h.onset = e.onset;
+      }
     }
   }
 
   const near = (i: number) => spoken.has(i) || spoken.has(i - 1) || spoken.has(i + 1);
-  const barOf = (i: number) => Math.floor((i - phase * 4) / 16);
-  const bars = new Map<number, { heard: number; covered: number; spoken: boolean }>();
+  const barOf = (i: number) =>
+    typeof bars === 'number' ? Math.floor((i - bars * 4) / 16) : barOfLine(bars, i);
+  const coverage = new Map<number, { heard: number; covered: number; spoken: boolean }>();
   let heard = 0;
   let covered = 0;
   hits.forEach((h, i) => {
-    const bar = bars.get(barOf(i)) ?? { heard: 0, covered: 0, spoken: false };
-    bars.set(barOf(i), bar);
+    const bar = coverage.get(barOf(i)) ?? { heard: 0, covered: 0, spoken: false };
+    coverage.set(barOf(i), bar);
     if (spoken.has(i)) bar.spoken = true;
     if (!h.on) return;
     bar.heard++;
@@ -100,7 +155,7 @@ export function applyTranscription(
   const usable = covered >= heard * MIN_COVERAGE;
 
   hits.forEach((h, i) => {
-    const bar = bars.get(barOf(i))!;
+    const bar = coverage.get(barOf(i))!;
     if (!usable || !bar.spoken || bar.covered < bar.heard * MIN_COVERAGE) {
       // Audio reading, with whatever the model did hear added on top.
       if (h.on) h.said.forEach((kind) => h.kinds.add(kind));

@@ -162,7 +162,9 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   }
   const drums = playing.find(([stem]) => stem === 'drums');
   if (drums) {
-    place('drums', chartDrums(input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, input.laneCount));
+    place('drums', chartDrums(
+      input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, input.laneCount, input.downbeats,
+    ));
   }
 
   // Beat lines follow the clearest clocks first.

@@ -33,10 +33,18 @@ export interface DrumStrike {
 
 export function thinDrumStrikes<T extends DrumStrike>(strikes: readonly T[], laneCount: LaneCount): T[] {
   const { minGap, sameThumbGap, burst, sustained, fastSec, maxRun } = DRUM_LIMITS;
-  /** 0 = left thumb, 1 = right, -1 = both. */
+  /** 0 = left thumb, 1 = right, -1 = both, null = whichever is free (middle of five). */
   const thumbs = (s: T) => {
-    const sides = new Set(s.lanes.map((l) => (getEffectiveLane(l, 4, laneCount) < 2 ? 0 : 1)));
-    return s.lanes.length > 1 ? -1 : [...sides][0];
+    if (s.lanes.length > 1) return -1;
+    if (laneCount === 5 && s.lanes[0] === 2) return null;
+    return getEffectiveLane(s.lanes[0], 4, laneCount) < 2 ? 0 : 1;
+  };
+  const oneThumb = (a: T, b: T): boolean => {
+    const x = thumbs(a);
+    const y = thumbs(b);
+    if (x === -1 || y === -1) return true;
+    // The same pad twice in a row is one thumb, wherever the pad is.
+    return a.lanes[0] === b.lanes[0] || (x !== null && x === y);
   };
   /** Accepted strikes, in time order. */
   const kept: T[] = [];
@@ -56,9 +64,7 @@ export function thinDrumStrikes<T extends DrumStrike>(strikes: readonly T[], lan
     for (const n of [kept[at - 1], kept[at + 1]]) {
       if (!n) continue;
       const gap = Math.abs(n.t - s.t);
-      const a = thumbs(n);
-      const b = thumbs(s);
-      if (gap < (a === b || a < 0 || b < 0 ? sameThumbGap : minGap) - 1e-6) return false;
+      if (gap < (oneThumb(n, s) ? sameThumbGap : minGap) - 1e-6) return false;
     }
     let run = 1;
     for (let i = at; i > 0 && kept[i].t - kept[i - 1].t < fastSec; i--) run++;

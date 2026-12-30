@@ -239,7 +239,14 @@ function candidatesFor(events: readonly SourceEvent[], grid: Grid): Candidate[] 
       const line = grid.lines[k];
       const loudest = list.reduce((a, b) => ((b.velocity ?? 80) > (a.velocity ?? 80) ? b : a));
       const drift = loudest.onset - line.t;
-      const classes = [...new Set(list.flatMap((e) => (e.class === undefined ? [] : [e.class])))];
+      // Loudest first: an added drum note takes the piece that leads the hit.
+      const classes = [
+        ...new Set(
+          [...list]
+            .sort((a, b) => (b.velocity ?? 80) - (a.velocity ?? 80))
+            .flatMap((e) => (e.class === undefined ? [] : [e.class]))
+        ),
+      ];
       const pitches = [...new Set(list.flatMap((e) => (e.pitch === undefined ? [] : [e.pitch])))];
       return {
         t: Number((line.t + Math.max(-0.02, Math.min(0.02, drift))).toFixed(4)),
@@ -454,12 +461,12 @@ function arrangeStem(
     if (o.notes.length === 1) {
       const own = o.notes[0].lane;
       let lane = partnerLane(own, native);
-      if (stem === 'drums' && c) {
-        // Prefer the second drum that was actually hit.
-        const other = c.classes
+      if (stem === 'drums') {
+        // Only a second drum that was really hit, preferably for the other thumb.
+        const others = (c?.classes ?? [])
           .map((cls) => drumLane(cls, native))
-          .find((l): l is number => l !== null && thumb(l, native) !== thumb(own, native));
-        if (other !== undefined) lane = other;
+          .filter((l): l is number => l !== null && effective(l, native) !== effective(own, native));
+        lane = others.find((l) => thumb(l, native) !== thumb(own, native)) ?? others[0] ?? null;
       }
       if (lane === null) continue;
       const added = makeNote(o.notes[0].spotTime, lane);

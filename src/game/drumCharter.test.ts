@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { thinDrumStrikes, DRUM_LIMITS } from './charter/drumPlayability';
 import { applyTranscription } from './charter/drumTranscription';
 import type { DrumHit, DrumKind } from './charter/drums';
+import { drumBarStarts } from './charter/drumBars';
+import { relaneNotes } from './laneLayout';
 import { buildChartFromAnalysis } from './charting';
 
 /** A 16th grid at 120 bpm; `heard` lines have an audio attack read as `kinds`. */
@@ -65,4 +67,43 @@ test('the no-audio chart gives hand percussion no lane', () => {
   });
   assert.ok(song.stems.drums.length > 0);
   assert.ok(song.stems.drums.every((n) => n.lane === 0));
+});
+
+const SIXTEENTHS = Array.from({ length: 160 }, (_, i) => i * 0.125);
+
+test('a soft verse keeps its backbeat next to a loud chorus, and ghosts still go', () => {
+  // Four bars at 38% of the chorus velocity, then four loud bars with one ghost.
+  const events = Array.from({ length: 32 }, (_, beat) => ({
+    onset: beat * 0.5, class: 38, velocity: beat < 16 ? 38 : 100,
+  }));
+  events.push({ onset: 12.125, class: 38, velocity: 25 });
+  events.sort((a, b) => a.onset - b.onset);
+  const hits = lines(128);
+  applyTranscription(hits, events, 0, 0.5, loud);
+  assert.ok(Array.from({ length: 32 }, (_, beat) => hits[beat * 4].kinds.has('snare')).every(Boolean));
+  assert.equal(hits[97].on, false);
+});
+
+test('drum bars follow the model downbeats, even where the grid phase disagrees', () => {
+  const downbeats = [0.25, 2.25, 4.25, 6.25, 8.25];
+  const starts = drumBarStarts(SIXTEENTHS, downbeats, 0.5, 0);
+  assert.deepEqual(starts.filter((s) => s >= 0 && s <= 66), [2, 18, 34, 50, 66]);
+  // A skipped downbeat is filled in, and no downbeats falls back to the phase.
+  assert.ok(drumBarStarts(SIXTEENTHS, [0, 2, 4, 8, 10], 0.5, 0).includes(48));
+  assert.ok(drumBarStarts(SIXTEENTHS, [], 0.5, 1).includes(4));
+});
+
+test('the middle pad of five is played by whichever thumb is free', () => {
+  // Snare (left), then a hat in the middle lane one 16th later at 125 bpm.
+  const strikes = [{ t: 0, lanes: [1], weight: 2 }, { t: 0.12, lanes: [2], weight: 1 }];
+  assert.equal(thinDrumStrikes(strikes, 5).length, 2);
+  // The same pad twice is still one thumb.
+  assert.equal(thinDrumStrikes([{ ...strikes[1], t: 0 }, strikes[1]], 5).length, 1);
+});
+
+test('tom and crash together stay off the hi-hat pad on four lanes', () => {
+  const notes = [3, 4].map((lane) => ({
+    id: `d${lane}`, stem: 'drums' as const, spotTime: 1, lane, type: 'tap' as const, length: 0,
+  }));
+  assert.deepEqual(relaneNotes(notes, 5, 4, 'drums', [0]).map((n) => n.lane), [3, 3]);
 });
