@@ -1,18 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  Pause,
-  Play,
-  RotateCcw,
-  Settings,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
 import { importStemlineBatch } from '../audio/bundleImport';
 import { addActivity, removeActivity, updateActivity } from '../background/activity';
 import { beforeHeavyStep, createLock, setGameplayActive } from '../background/pacing';
-import { TaskPill } from './TaskTray';
 import { PlayableSongBundle, RealStemSongBundle, StemAudioEngine } from '../audio/stemSynth';
 import { heardSongTime } from '../audio/outputLatency';
 import { CHARTER_VERSION, CHART_REVISION, applyAudioCharts, measureSongBounds } from '../audio/audioCharting';
@@ -39,7 +28,6 @@ import {
   recordFor,
   recordKey,
   RecordsMap,
-  songRatings,
 } from '../audio/runRecords';
 import {
   TierPrefs,
@@ -52,7 +40,7 @@ import {
   unlockedTier,
 } from '../audio/tierPrefs';
 import { flowAt, flowFor } from '../game/flow';
-import { Tier, TIER_COLORS, TIER_NAMES } from '../game/tiers';
+import { Tier } from '../game/tiers';
 import { bundleArrangements } from '../game/tierEvents';
 import { PALETTES, WEATHER_NAMES, stemScene } from '../game/rendering/sceneMood';
 import { BOUNDS_VERSION, finishTime } from '../game/songBounds';
@@ -69,12 +57,12 @@ import { buildReport } from '../game/scoring/report';
 import { RunScorer, ScoreCallout } from '../game/scoring/scorer';
 import { BackendFilesModal } from './BackendFilesModal';
 import { ResultsScreen, RunResult } from './ResultsScreen';
-import { RunHud, RunHudHandle, paintStemMeter } from './RunHud';
+import { RunHudHandle, paintStemMeter } from './RunHud';
 import { ImportOutcome, MenuTab, SongMenu } from './SongMenu';
 import { SongStatsModal } from './SongStatsModal';
 import { TierPicker } from './TierPicker';
 import { PlayerChip, PlayerSheet } from './PlayerCard';
-import { DrillCleared, DrillView, PracticeHud } from './PracticeHud';
+import { DrillCleared, DrillView } from './PracticeHud';
 import {
   Career,
   applyRun,
@@ -83,7 +71,7 @@ import {
   saveCareer,
   withSetlist,
 } from '../game/meta/career';
-import { gradeRun, nextTarget, playerRating, typicalTargets } from '../game/meta/grade';
+import { gradeRun, nextTarget, typicalTargets } from '../game/meta/grade';
 import {
   DRILL_LEAD_SEC,
   DRILL_RATES,
@@ -132,53 +120,20 @@ import {
   STEM_LABELS,
   StemId,
 } from '../game/types';
-
-/** How long the song menu stays mounted to animate away (see index.css). */
-const MENU_EXIT_MS = 420;
-/** How long the last of the audio takes to fade when only silence would follow. */
-const END_FADE_SEC = 1.8;
-const SCENE_TAKE_KEY = 'stemline-scene-take';
-
-/**
- * The next scene not yet played. Each run is dealt a different sky (see
- * sceneMood.ts), and the menu preview shows it BEFORE the run does.
- */
-function readSceneTake(): number {
-  try {
-    return Number(window.localStorage.getItem(SCENE_TAKE_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-/** The running practice drill. `view` is the part React draws. */
-interface Drill extends DrillSpot {
-  full: PlayableSongBundle;
-  /** The whole chart at the tier played, and the slice of it that loops. */
-  chart: EngineState['song'];
-  song: EngineState['song'];
-  hits: number;
-  misses: number;
-  strays: number;
-  view: DrillView;
-}
-
-const ratingOf = (records: RecordsMap) => playerRating(songRatings(records));
-
-function formatClock(seconds: number): string {
-  const clamped = Math.max(0, Math.floor(seconds));
-  const m = Math.floor(clamped / 60);
-  const s = clamped % 60;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
-function setlistSongs(bundles: readonly PlayableSongBundle[]) {
-  return bundles.map((b) => ({
-    id: b.song.id,
-    title: b.song.title,
-    stemCount: SPATIAL_STEM_ORDER.filter((s) => b.song.stems[s].length > 0).length,
-  }));
-}
+import { CountdownOverlay, PausedOverlay } from './highway/GameOverlays';
+import { GameHud } from './highway/GameHud';
+import { SettingsModal } from './highway/SettingsModal';
+import { useKeyboardControls } from './highway/useKeyboardControls';
+import {
+  Drill,
+  END_FADE_SEC,
+  MENU_EXIT_MS,
+  SCENE_TAKE_KEY,
+  formatClock,
+  ratingOf,
+  readSceneTake,
+  setlistSongs,
+} from './highway/helpers';
 
 export function HighwayGame() {
   const initialPrefs = useMemo(() => loadUserPrefs(), []);
@@ -333,6 +288,14 @@ export function HighwayGame() {
   const showBackendFilesRef = useRef<boolean>(false);
   showBackendFilesRef.current = showBackendFiles;
   const previewDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** Drops a preview decode that is still waiting out its debounce. */
+  const cancelPreviewDecode = useCallback(() => {
+    if (previewDebounceTimerRef.current) {
+      clearTimeout(previewDebounceTimerRef.current);
+      previewDebounceTimerRef.current = null;
+    }
+  }, []);
 
   // Imports run one after another, behind whatever the player is doing.
   const importLock = useMemo(() => createLock(), []);
@@ -770,10 +733,7 @@ export function HighwayGame() {
 
   const selectAndPreviewBundle = useCallback(
     async (bundle: PlayableSongBundle, fromGesture = true) => {
-      if (previewDebounceTimerRef.current) {
-        clearTimeout(previewDebounceTimerRef.current);
-        previewDebounceTimerRef.current = null;
-      }
+      cancelPreviewDecode();
 
       const seq = ++decodeSeqRef.current;
       countdownRef.current = 0;
@@ -859,7 +819,7 @@ export function HighwayGame() {
         }
       }, 250);
     },
-    [dealFreshScene, endDrill, refreshRunUi, syncBodyState, syncStemUi]
+    [cancelPreviewDecode, dealFreshScene, endDrill, refreshRunUi, syncBodyState, syncStemUi]
   );
 
   const handlePreviewIconClick = useCallback(
@@ -907,10 +867,7 @@ export function HighwayGame() {
   );
 
   const goToMenu = useCallback(() => {
-    if (previewDebounceTimerRef.current) {
-      clearTimeout(previewDebounceTimerRef.current);
-      previewDebounceTimerRef.current = null;
-    }
+    cancelPreviewDecode();
     decodeSeqRef.current += 1;
     countdownRef.current = 0;
     endDrill();
@@ -949,7 +906,7 @@ export function HighwayGame() {
       audio.setFocusMix(false, next.activeStem);
       audio.start(0);
     }
-  }, [dealFreshScene, endDrill, refreshRunUi, syncBodyState, syncStemUi]);
+  }, [cancelPreviewDecode, dealFreshScene, endDrill, refreshRunUi, syncBodyState, syncStemUi]);
 
   /**
    * Launches the playable chart for `bundle`. Reuses already-decoded menu preview
@@ -960,10 +917,7 @@ export function HighwayGame() {
       // A saved track may have been re-charted since this button's bundle was captured.
       const bundle =
         allBundlesRef.current.find((b) => b.song.id === requested.song.id) ?? requested;
-      if (previewDebounceTimerRef.current) {
-        clearTimeout(previewDebounceTimerRef.current);
-        previewDebounceTimerRef.current = null;
-      }
+      cancelPreviewDecode();
       const seq = ++decodeSeqRef.current;
       countdownRef.current = 0;
       endDrill();
@@ -1082,7 +1036,7 @@ export function HighwayGame() {
       wakeRenderRef.current();
       (document.activeElement as HTMLElement | null)?.blur?.();
     },
-    [beginPass, endDrill, startRun, syncBodyState, syncStemUi]
+    [beginPass, cancelPreviewDecode, endDrill, startRun, syncBodyState, syncStemUi]
   );
 
   const openSettings = useCallback(() => {
@@ -1850,10 +1804,7 @@ export function HighwayGame() {
       disposed = true;
       loopActive = false;
       wakeRenderRef.current = () => {};
-      if (previewDebounceTimerRef.current) {
-        clearTimeout(previewDebounceTimerRef.current);
-        previewDebounceTimerRef.current = null;
-      }
+      cancelPreviewDecode();
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('blur', releaseAll);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -1862,7 +1813,7 @@ export function HighwayGame() {
       rendererRef.current = null;
       audioRef.current = null;
     };
-  }, [applyFeedbackEffects, refreshRunUi, startRun, syncBodyState]);
+  }, [applyFeedbackEffects, cancelPreviewDecode, refreshRunUi, startRun, syncBodyState]);
 
   // The highway has one place in the menu and another in play. Move between them
   // before the browser paints, so the new layout is never seen jumping in.
@@ -1884,169 +1835,21 @@ export function HighwayGame() {
     return () => clearTimeout(timer);
   }, [inMenu]);
 
-  // Keyboard bindings: osu!mania 4K (D F J K) & 5K (D F Space J K), 1-5 stem switch, Esc/P/Space(4K) pause toggle, M mute, R restart
-  useEffect(() => {
-    const keyMap4: Record<string, number> = {
-      KeyD: 0,
-      KeyF: 1,
-      KeyJ: 2,
-      KeyK: 3,
-    };
-    const keyMap5: Record<string, number> = {
-      KeyD: 0,
-      KeyF: 1,
-      Space: 2,
-      KeyJ: 3,
-      KeyK: 4,
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-
-      if (settingsOpenRef.current) {
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          closeSettings();
-        }
-        return;
-      }
-
-      if (showBackendFilesRef.current) {
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          setShowBackendFiles(false);
-        }
-        return;
-      }
-
-      if (playerOpenRef.current) {
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          setPlayerOpen(false);
-        }
-        return;
-      }
-
-      // A finished drill waits for a button.
-      if (drillRef.current?.view.done) {
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          goToMenu();
-        }
-        return;
-      }
-
-      // The song card is a dialog: keys must not start or steer a song behind it.
-      if (statsOpenRef.current) {
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          setStatsSongId(null);
-        }
-        return;
-      }
-
-      const s = stateRef.current;
-
-      // A keyboard-focused button keeps its own action (another row's Play, "Song menu"...).
-      if ((s.phase === 'title' || s.phase === 'ended') && (e.code === 'Enter' || e.code === 'Space')) {
-        const control = (e.target as HTMLElement | null)?.closest?.('button, input, summary, a');
-        if (control && control.getAttribute('data-select-song') !== bundleRef.current.song.id) return;
-      }
-
-      if (s.phase === 'title') {
-        if (e.code === 'Enter' || e.code === 'Space') {
-          e.preventDefault();
-          void playBundle(bundleRef.current);
-        }
-        return;
-      }
-
-      if (s.phase === 'ended') {
-        // During the wrap-up a key only moves on to the summary.
-        if (finaleRef.current) {
-          if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') {
-            e.preventDefault();
-            setFinale(false);
-          }
-          return;
-        }
-        if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
-          e.preventDefault();
-          restartGame();
-        } else if (e.code === 'Escape') {
-          e.preventDefault();
-          goToMenu();
-        }
-        return;
-      }
-
-      if (e.code === 'Escape' || e.code === 'KeyP') {
-        e.preventDefault();
-        togglePauseResume();
-        return;
-      }
-
-      if (e.code === 'Space' && (s.phase === 'paused' || (s.phase === 'playing' && s.laneCount === 4))) {
-        e.preventDefault();
-        togglePauseResume();
-        return;
-      }
-
-      if (e.code === 'KeyM') {
-        handleToggleMute();
-        return;
-      }
-
-      if (e.code === 'KeyR' && (s.phase === 'playing' || s.phase === 'paused')) {
-        restartGame();
-        return;
-      }
-
-      audioRef.current?.unlockFromGesture();
-
-      if (e.code.startsWith('Digit')) {
-        const idx = Number(e.code.replace('Digit', '')) - 1;
-        if (idx >= 0 && idx < SPATIAL_STEM_ORDER.length) {
-          handleSwitchStem(SPATIAL_STEM_ORDER[idx]);
-          return;
-        }
-      }
-
-      const laneMap = s.laneCount === 4 ? keyMap4 : keyMap5;
-      const lane = laneMap[e.code];
-      if (lane !== undefined && lane < s.laneCount && s.phase === 'playing') {
-        e.preventDefault();
-        // Counting back in: note the finger (to pick a sustain up again), judge nothing.
-        if (countdownRef.current > 0) {
-          stateRef.current = setLanePressed(s, lane, true);
-          return;
-        }
-        const { state: next, events } = handleLanePress(s, lane, liveSongTime(s, e.timeStamp));
-        stateRef.current = next;
-        applyFeedbackEffects(events, true);
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      const s = stateRef.current;
-      const laneMap = s.laneCount === 4 ? keyMap4 : keyMap5;
-      const lane = laneMap[e.code];
-      // Only release what was actually pressed: the Space that resumes a paused
-      // 5-lane run must not drop the sustain waiting in the middle lane.
-      if (lane !== undefined && lane < s.laneCount && s.pressedLanes[lane]) {
-        const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s, e.timeStamp));
-        stateRef.current = next;
-        applyFeedbackEffects(events, true);
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [
+  useKeyboardControls({
+    stateRef,
+    bundleRef,
+    audioRef,
+    drillRef,
+    countdownRef,
+    finaleRef,
+    settingsOpenRef,
+    showBackendFilesRef,
+    playerOpenRef,
+    statsOpenRef,
+    setShowBackendFiles,
+    setPlayerOpen,
+    setStatsSongId,
+    setFinale,
     applyFeedbackEffects,
     closeSettings,
     goToMenu,
@@ -2056,7 +1859,7 @@ export function HighwayGame() {
     playBundle,
     restartGame,
     togglePauseResume,
-  ]);
+  });
 
   // Multi-touch / pointer whole-column lane handlers
   const handlePointerDown = useCallback(
@@ -2175,256 +1978,40 @@ export function HighwayGame() {
         />
       )}
 
-      {/* PAGE 2: GAMEPLAY LOOP HUD — compact top strip leaving entire highway unobstructed */}
+      {/* PAGE 2: GAMEPLAY LOOP HUD */}
       {phase !== 'title' && (
-        <div className="hud-enter pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col gap-2 px-3 pt-2.5 sm:px-5 sm:pt-3">
-          {/* Row 1: Back to songs + quiet track info + top-right controls (Restart, Pause/Resume toggle, Mute, Settings) */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label="Back to songs"
-                data-testid="hud-back"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  goToMenu();
-                }}
-                className="pointer-events-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-
-              <div className="flex min-w-0 items-center gap-2 text-xs text-[#F4F2ED]/75 max-sm:flex-col max-sm:items-start max-sm:gap-0">
-                <span className="max-w-full truncate font-semibold text-[#F4F2ED]">{currentSong.title}</span>
-                <span aria-hidden="true" className="text-[#F4F2ED]/30 max-sm:hidden">·</span>
-                {stateRef.current.song.tier && (
-                  <span
-                    data-testid="hud-tier"
-                    className="font-semibold"
-                    style={{ color: TIER_COLORS[stateRef.current.song.tier] }}
-                  >
-                    {TIER_NAMES[stateRef.current.song.tier]}
-                  </span>
-                )}
-                <span ref={timeDisplayRef} className="font-mono tabular-nums text-[#F4F2ED]/65">
-                  0:00
-                </span>
-                <span aria-hidden="true" className="hidden text-[#F4F2ED]/30 sm:inline">·</span>
-                <span className="hidden font-mono tabular-nums text-[#F4F2ED]/50 sm:inline">
-                  {scrollSpeed.toFixed(1)}×
-                </span>
-              </div>
-            </div>
-
-            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label="Restart"
-                data-testid="hud-restart"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  restartGame();
-                }}
-                className="flex h-10 w-10 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={phase === 'ended'}
-                aria-label={phase === 'paused' ? 'Resume' : 'Pause'}
-                aria-pressed={phase === 'paused'}
-                data-testid="hud-pause-toggle"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  togglePauseResume();
-                }}
-                className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                  phase === 'paused'
-                    ? 'bg-[#F4F2ED] text-[#0B0D10] hover:bg-white'
-                    : 'bg-[#14181F]/90 text-[#F4F2ED]/80 hover:bg-[#1E242E] hover:text-[#F4F2ED]'
-                }`}
-              >
-                {phase === 'paused' ? (
-                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                ) : (
-                  <Pause className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  handleToggleMute();
-                }}
-                className="flex h-10 w-10 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                {muted ? (
-                  <VolumeX className="h-4 w-4 text-[#E05A47]" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label="Settings"
-                data-testid="hud-settings"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  openSettings();
-                }}
-                className="flex h-10 w-10 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/80 transition-colors hover:bg-[#1E242E] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                <Settings className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          {/* Row 2: Spatial Stem-Switcher Chips. A drill is on one part, so it has none. */}
-          {!drillView && (
-            <div
-              role="tablist"
-              aria-label="Switch instrument stem"
-              className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-5 gap-1.5"
-            >
-              {SPATIAL_STEM_ORDER.map((stem, idx) => {
-                const exists = availableStems.includes(stem);
-                if (!exists) {
-                  return <div key={stem} className="min-h-[40px]" aria-hidden="true" />;
-                }
-                const isSelected = activeStem === stem;
-                const isStemDucked = duckedMap[stem];
-                return (
-                  <button
-                    key={stem}
-                    type="button"
-                    role="tab"
-                    tabIndex={-1}
-                    aria-selected={isSelected}
-                    aria-label={`${STEM_LABELS[stem]}${isStemDucked ? ' (ducked)' : ''}`}
-                    data-stem-chip={stem}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      handleSwitchStem(stem);
-                    }}
-                    className={`flex min-h-[40px] flex-col items-center justify-center rounded-md px-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                      isSelected
-                        ? isStemDucked
-                          ? 'bg-[#2C1A19] text-[#F4F2ED] ring-1 ring-[#E05A47]/80'
-                          : 'bg-[#F4F2ED] text-[#0B0D10]'
-                        : isStemDucked
-                          ? 'bg-[#171920]/90 text-[#E05A47]/80 ring-1 ring-[#E05A47]/35 hover:text-[#E05A47]'
-                          : 'bg-[#14181F]/90 text-[#F4F2ED]/70 hover:bg-[#1E242E] hover:text-[#F4F2ED]'
-                    }`}
-                  >
-                    <span
-                      className={`whitespace-nowrap text-[11px] font-semibold leading-tight ${
-                        isStemDucked && !isSelected ? 'line-through' : ''
-                      }`}
-                    >
-                      {STEM_LABELS[stem]}
-                    </span>
-                    <span
-                      className={`hidden font-mono text-[9px] leading-tight sm:block ${
-                        isSelected && !isStemDucked ? 'text-[#0B0D10]/55' : 'text-[#F4F2ED]/35'
-                      }`}
-                    >
-                      {idx + 1}
-                    </span>
-                    <span className="mt-0.5 block h-[3px] w-4/5 rounded-full bg-[#808890]/35">
-                      <span
-                        ref={(el) => {
-                          meterRefs.current[stem] = el;
-                          paintStemMeter(el, scorerRef.current, stem, Math.max(0, stateRef.current.songTime));
-                        }}
-                        className="block h-full w-0 rounded-full"
-                      />
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Row 3: live score (hidden behind the results card once the song ends) */}
-          {drillView && <PracticeHud view={drillView} onSpeed={changeDrillSpeed} onExit={goToMenu} />}
-          <div className={phase === 'ended' || drillView ? 'hidden' : 'contents'}>
-            <RunHud
-              ref={(handle) => {
-                hudRef.current = handle;
-                if (handle && scorerRef.current) {
-                  handle.update(scorerRef.current, Math.max(0, stateRef.current.songTime), bestPaceRef.current);
-                }
-              }}
-            />
-          </div>
-        </div>
+        <GameHud
+          title={currentSong.title}
+          tier={stateRef.current.song.tier}
+          scrollSpeed={scrollSpeed}
+          phase={phase}
+          muted={muted}
+          drillView={drillView}
+          availableStems={availableStems}
+          activeStem={activeStem}
+          duckedMap={duckedMap}
+          timeDisplayRef={timeDisplayRef}
+          meterRefs={meterRefs}
+          hudRef={hudRef}
+          scorerRef={scorerRef}
+          bestPaceRef={bestPaceRef}
+          stateRef={stateRef}
+          onExit={goToMenu}
+          onRestart={restartGame}
+          onTogglePause={togglePauseResume}
+          onToggleMute={handleToggleMute}
+          onOpenSettings={openSettings}
+          onSwitchStem={handleSwitchStem}
+          onDrillSpeed={changeDrillSpeed}
+        />
       )}
 
-      {/* COUNTDOWN OVERLAY — start and resume, only when notes are already on the highway.
-          No card behind it: the notes stay readable through the numeral. */}
       {phase === 'playing' && countdownDisplay !== null && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="start-countdown"
-          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center pb-16 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_0_18px_rgba(0,0,0,0.7)]"
-        >
-          <div className="flex flex-col items-center gap-1">
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-[#E5A93C]">
-              Get ready
-            </span>
-            <span className="font-display text-6xl font-bold leading-none tabular-nums text-[#F4F2ED]/70 sm:text-7xl">
-              {countdownDisplay}
-            </span>
-            <span className="mt-1 max-w-[15rem] text-center text-xs text-[#F4F2ED]/70">
-              {drillView
-                ? `${STEM_LABELS[drillView.stem]} only. Drills are never scored.`
-                : 'Fill a stem’s meter to lock it. Every lock adds 1×.'}
-            </span>
-          </div>
-        </div>
+        <CountdownOverlay count={countdownDisplay} drillStem={drillView?.stem} />
       )}
 
-      {/* PAUSED CUE — a frame at the screen edge plus a small glass pill under the judgment
-          line, so the highway and upcoming notes stay completely uncovered. */}
       {phase === 'paused' && !settingsOpen && !drillView?.done && (
-        <div data-testid="paused-banner" className="pointer-events-none fixed inset-0 z-10">
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 border-2 border-[#F4F2ED]/35 shadow-[inset_0_0_36px_rgba(244,242,237,0.09)]"
-          />
-          <div className="absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] flex flex-col-reverse items-center gap-1.5 sm:bottom-[max(1rem,env(safe-area-inset-bottom))] [@media(max-height:500px)]:items-start [@media(max-height:500px)]:pl-[max(0.75rem,env(safe-area-inset-left))]">
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                resumeGame();
-              }}
-              className="pointer-events-auto flex min-h-[44px] items-center gap-2.5 rounded-full bg-[#0B0D10]/65 py-1 pl-1.5 pr-4 text-[#F4F2ED] ring-1 ring-[#F4F2ED]/30 transition-[transform,background-color] duration-150 hover:bg-[#0B0D10]/85 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-            >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F4F2ED]/90 text-[#0B0D10]">
-                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              </span>
-              <span className="text-xs font-bold uppercase tracking-[0.2em]">Paused</span>
-              <span className="border-l border-[#F4F2ED]/25 pl-2.5 font-mono text-[11px] text-[#F4F2ED]/75 [@media(max-height:500px)]:hidden">
-                <span className="pointer-fine:hidden">Tap to resume</span>
-                <span className="hidden pointer-fine:inline">Esc to resume</span>
-              </span>
-            </button>
-            <TaskPill />
-          </div>
-        </div>
+        <PausedOverlay onResume={resumeGame} />
       )}
 
       {/* END-OF-SONG RESULTS */}
@@ -2517,247 +2104,35 @@ export function HighwayGame() {
         />
       )}
 
-      {/* SETTINGS MODAL — shared across Song Menu and Gameplay */}
+      {/* SETTINGS MODAL */}
       {settingsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Settings"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 px-5"
-          onClick={closeSettings}
-        >
-          <div
-            className="scroll-slim max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-xl bg-[#13171E] p-6 ring-1 ring-[#F4F2ED]/12"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-5 flex items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold tracking-tight text-[#F4F2ED]">Settings</h2>
-              <button
-                type="button"
-                aria-label="Close settings"
-                onClick={closeSettings}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#1D222B] text-[#F4F2ED]/75 hover:bg-[#252C37] hover:text-[#F4F2ED] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="space-y-5">
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs">
-                  <label htmlFor="scroll-speed-input" className="font-medium text-[#F4F2ED]/85">
-                    Scroll speed
-                  </label>
-                  <span className="font-mono tabular-nums text-[#E5A93C]">
-                    {scrollSpeed.toFixed(1)}×
-                  </span>
-                </div>
-                <input
-                  id="scroll-speed-input"
-                  type="range"
-                  min="0.6"
-                  max="2.2"
-                  step="0.1"
-                  value={scrollSpeed}
-                  onChange={(e) => handleChangeScrollSpeed(parseFloat(e.target.value))}
-                  className="console-slider"
-                />
-                <div data-testid="scroll-speed-info" className="text-[11px] leading-snug text-[#F4F2ED]/45">
-                  <p>
-                    {scrollPrefs.all !== null
-                      ? 'Same speed for every song.'
-                      : scrollPrefs.bySong[currentSong.id] !== undefined
-                        ? `Your speed for “${currentSong.title}”, saved.`
-                        : `Default for “${currentSong.title}”.`}{' '}
-                    Song default: {songDefaultSpeed.toFixed(1)}× (from {Math.round(currentSong.bpm)} bpm).
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {scrollPrefs.all === null && scrollPrefs.bySong[currentSong.id] !== undefined && (
-                      <button
-                        type="button"
-                        onClick={() => commitScrollPrefs(forgetSongSpeed(scrollPrefsRef.current, currentSong.id))}
-                        className="min-h-[32px] rounded-md bg-[#1D222B] px-2.5 font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37]"
-                      >
-                        Reset to default
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-pressed={scrollPrefs.all !== null}
-                      onClick={() =>
-                        commitScrollPrefs({
-                          ...scrollPrefsRef.current,
-                          all: scrollPrefsRef.current.all === null ? scrollSpeed : null,
-                        })
-                      }
-                      className="min-h-[32px] rounded-md bg-[#1D222B] px-2.5 font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37]"
-                    >
-                      {scrollPrefs.all === null
-                        ? `Use ${scrollSpeed.toFixed(1)}× for every song`
-                        : 'Go back to per-song speeds'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-2 text-xs font-medium text-[#F4F2ED]/85">Lanes</div>
-                <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0C0F14] p-1">
-                  {([4, 5] as const).map((count) => {
-                    const selected = laneCount === count;
-                    return (
-                      <button
-                        key={count}
-                        type="button"
-                        onClick={() => handleChangeLaneCount(count)}
-                        className={`min-h-[40px] rounded-md text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                          selected
-                            ? 'bg-[#232934] text-[#F4F2ED]'
-                            : 'text-[#F4F2ED]/55 hover:text-[#F4F2ED]'
-                        }`}
-                      >
-                        {count} lanes
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs">
-                  <label htmlFor="input-offset-input" className="font-medium text-[#F4F2ED]/85">
-                    Timing offset
-                  </label>
-                  <span className="font-mono tabular-nums text-[#E5A93C]">{inputOffsetMs} ms</span>
-                </div>
-                <input
-                  id="input-offset-input"
-                  type="range"
-                  min="-150"
-                  max="150"
-                  step="5"
-                  value={inputOffsetMs}
-                  onChange={(e) => handleChangeInputOffset(parseInt(e.target.value, 10))}
-                  className="console-slider"
-                />
-                <p className="text-[11px] text-[#F4F2ED]/45">
-                  Raise it if you keep reading LATE (common with Bluetooth audio).
-                </p>
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={latencySync}
-                  onClick={handleToggleLatencySync}
-                  className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85"
-                >
-                  Audio latency sync
-                  <span
-                    className={`rounded-md px-3 py-1.5 font-semibold tabular-nums ${latencySync ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
-                  >
-                    {latencySync
-                      ? audioRef.current?.getOutputLatencyMs()
-                        ? `Auto · ${audioRef.current.getOutputLatencyMs()} ms`
-                        : 'Auto'
-                      : 'Off'}
-                  </span>
-                </button>
-                <p className="mt-1 text-[11px] text-[#F4F2ED]/45">
-                  Lines notes up with what you hear. Set Timing offset for anything left over.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={venueMotion}
-                onClick={handleToggleVenueMotion}
-                className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85"
-              >
-                Highway animation
-                <span
-                  className={`rounded-md px-3 py-1.5 font-semibold ${venueMotion ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
-                >
-                  {venueMotion ? 'On' : 'Off'}
-                </span>
-              </button>
-
-              <div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={sectionFlow}
-                  onClick={handleToggleSectionFlow}
-                  className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85"
-                >
-                  Section speed-up
-                  <span
-                    className={`rounded-md px-3 py-1.5 font-semibold ${sectionFlow ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
-                  >
-                    {sectionFlow ? 'On' : 'Off'}
-                  </span>
-                </button>
-                <p className="mt-1 text-[11px] text-[#F4F2ED]/45">
-                  The highway moves a little faster in a chorus and eases in a bridge. Timing is unchanged.
-                </p>
-              </div>
-
-              <details className="text-[11px] leading-relaxed text-[#F4F2ED]/60">
-                <summary className="cursor-pointer text-xs font-medium text-[#F4F2ED]/85">
-                  How scoring works
-                </summary>
-                <p className="mt-1.5">
-                  Pocket (±35 ms) 100 · Tight (±65 ms) 80 · Early or Late 50. Chords pay extra.
-                  Sustains keep paying while you hold: let go early and you keep what you
-                  earned.
-                </p>
-                <p className="mt-1">Streaks of 10, 25 and 50 raise the multiplier to ×4.</p>
-                <p className="mt-1">
-                  Clean hits fill a stem&apos;s meter and lock it for a while: +1× per locked stem,
-                  and +2× more for the full band. A miss drops that stem&apos;s lock.
-                </p>
-                <p className="mt-1">
-                  Clean play builds the road over the length of the song: kerbs, guard rails,
-                  roadside, then Overdrive. What grows beside it comes from how you play. Misses
-                  wear it back down.
-                </p>
-              </details>
-            </div>
-
-            <div className="mt-6 flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={closeSettings}
-                className="flex min-h-[44px] w-full items-center justify-center rounded-lg bg-[#F4F2ED] px-4 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
-              >
-                Done
-              </button>
-              {phase === 'title' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    setShowBackendFiles(true);
-                  }}
-                  className="flex min-h-[42px] w-full items-center justify-center rounded-lg bg-[#1D222B] px-3 py-2 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                >
-                  Stem separator scripts
-                </button>
-              )}
-              {phase !== 'title' && (
-                <button
-                  type="button"
-                  onClick={goToMenu}
-                  className="flex min-h-[42px] w-full items-center justify-center rounded-lg bg-[#1D222B] px-3 py-2 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                >
-                  Song menu
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <SettingsModal
+          phase={phase}
+          song={currentSong}
+          songDefaultSpeed={songDefaultSpeed}
+          scrollSpeed={scrollSpeed}
+          scrollPrefs={scrollPrefs}
+          scrollPrefsRef={scrollPrefsRef}
+          laneCount={laneCount}
+          inputOffsetMs={inputOffsetMs}
+          latencySync={latencySync}
+          latencyMs={latencySync ? audioRef.current?.getOutputLatencyMs() : undefined}
+          venueMotion={venueMotion}
+          sectionFlow={sectionFlow}
+          commitScrollPrefs={commitScrollPrefs}
+          onScrollSpeed={handleChangeScrollSpeed}
+          onLaneCount={handleChangeLaneCount}
+          onInputOffset={handleChangeInputOffset}
+          onToggleLatencySync={handleToggleLatencySync}
+          onToggleVenueMotion={handleToggleVenueMotion}
+          onToggleSectionFlow={handleToggleSectionFlow}
+          onOpenScripts={() => {
+            setSettingsOpen(false);
+            setShowBackendFiles(true);
+          }}
+          onSongMenu={goToMenu}
+          onClose={closeSettings}
+        />
       )}
 
       {showBackendFiles && (
