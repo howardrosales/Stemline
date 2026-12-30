@@ -47,9 +47,37 @@ export function drumBarStarts(
   const offset = (Math.atan2(y, x) / (2 * Math.PI)) * step;
   const marks = [...new Set(nearest(sorted.map((d) => d - offset)))];
 
-  const size = commonBar(marks, MIN_BAR);
-  const bar = size ?? 16;
-  return barsFromMarks(size ? marks : [phase * 4], bar, lines.length);
+  const found = songBar(marks, MIN_BAR, 4);
+  return barsFromMarks(found?.marks ?? [phase * 4], found?.size ?? 16, lines.length);
+}
+
+/**
+ * The bar length and the downbeats to build it from. The beat model often marks
+ * every half bar of a 4/4 song for a stretch; when enough of the song shows whole
+ * bars, those set the bar lines and the half-bar marks are ignored.
+ * `beat` is the number of mark units in one beat.
+ */
+export function songBar(
+  marks: readonly number[],
+  min: number,
+  beat: number,
+): { size: number; marks: readonly number[] } | null {
+  const size = commonBar(marks, min);
+  const half = beat * 2;
+  const full = beat * 4;
+  if (size === null || size === half) {
+    const gaps = marks.slice(1).map((m, i) => m - marks[i]);
+    const halves = gaps.filter((g) => g === half).length;
+    const fulls = gaps.filter((g) => g === full).length;
+    // Whole bars must cover a quarter of what the two readings cover together.
+    if (halves && fulls * full * 3 >= halves * half && halves + fulls >= Math.max(3, gaps.length * MIN_AGREEMENT)) {
+      // Only two whole bars in a row place the bar line: a lone gap can be a missed mark.
+      const whole = (i: number) => marks[i + 1] - marks[i] === full;
+      const trusted = marks.filter((_, i) => [i - 2, i - 1, i].some((k) => whole(k) && whole(k + 1)));
+      if (trusted.length) return { size: full, marks: trusted };
+    }
+  }
+  return size === null ? null : { size, marks };
 }
 
 /**

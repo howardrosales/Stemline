@@ -25,6 +25,20 @@ fitted over neighbours (they arrive on a 20 ms frame grid), double and half-time
 stretches put back on the main pulse, missed beats filled, tempo folded into 70-170 BPM,
 and the pulse run out to both ends of the song.
 
+What the model tends to get wrong, and how it is handled:
+
+- **Real tempo changes** are followed once 12 beats agree on a new pulse, like a new tempo
+  marker in a hand-made chart. An exact 3:2 or 2:3 jump is treated as a triplet misreading.
+- **Half time for part of the song:** when at least 40% of the gaps are whole stretches at
+  twice the usual speed, the faster pulse is used for all of it.
+- **Downbeats every half bar:** if the song also shows two or more whole bars in a row, those
+  set the bar lines (`songBar`, also used for drums). A song that is really in two keeps 2/4.
+- **Above 170 BPM** the pulse is halved, keeping the half that holds the downbeats, and moving
+  over (one longer beat) after an odd bar.
+
+`tempoStable` and `beatsPerBar` from the script are not read: the game derives both from
+`beats` and `downbeats`. `stemEnergy` is only used by the analysis-only fallback.
+
 The audio tracker (`dsp.ts`) is used instead when the model has fewer than 16 beats,
 covers under half the song, has under 75% of the grid from real detections, or its
 16th lines explain clearly fewer of the attacks than the tracker's (`FIT_MARGIN`).

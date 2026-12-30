@@ -8,13 +8,14 @@
  *   - times come on a 20 ms frame grid: each beat is fitted to its neighbours;
  *   - a stretch read at double or half time is put back on the main pulse;
  *   - missed beats are filled in and stray ones dropped;
+ *   - a real tempo change (a new steady pulse) is followed, not walked over;
  *   - the tempo is folded into the 70-170 BPM range the note rules assume;
  *   - the grid is extended to both ends of the song.
  * When too much of it had to be invented, `cleanBeats` returns null and the
  * charter tracks the audio itself.
  */
 import { median } from './common';
-import { barsFromMarks, commonBar } from './drumBars';
+import { barsFromMarks, songBar } from './drumBars';
 
 const MIN_BEATS = 16;
 /** Share of the tidied beats that must come from the model. */
@@ -23,12 +24,57 @@ const MIN_REAL = 0.75;
 const MIN_SPAN = 0.5;
 /** A beat further than this from its neighbours' line is a real tempo step. */
 const MAX_SMOOTH_SEC = 0.03;
+/** Gaps that must agree before they count as a new tempo (three bars of 4/4). */
+const NEW_TEMPO_BEATS = 12;
+/** Share of gaps that must sit at double speed before that pulse wins over the usual one. */
+const MIN_FAST_SHARE = 0.4;
 
 export interface CleanBeats {
   /** Beat times from about 0 to `end` (s). */
   beats: number[];
   /** Usual seconds per beat. */
   period: number;
+}
+
+/**
+ * The tempo of the gaps starting at `times[from]` when they are a steady new
+ * pulse, else null. Small drift is followed beat by beat already, and double,
+ * half or triplet time is a reading of the same tempo, so neither counts.
+ */
+function newTempo(times: readonly number[], from: number, ref: number): number | null {
+  if (from + NEW_TEMPO_BEATS >= times.length) return null;
+  const gaps = Array.from({ length: NEW_TEMPO_BEATS }, (_, k) => times[from + k + 1] - times[from + k]);
+  const pulse = median(gaps);
+  const ratio = pulse / ref;
+  if ((ratio > 0.8 && ratio < 1.2) || ratio < 0.56 || ratio > 1.8) return null;
+  // Exactly 3:2 or 2:3 is the model hearing triplets; a band changing speed rarely lands that close.
+  const mean = (times[from + NEW_TEMPO_BEATS] - times[from]) / NEW_TEMPO_BEATS;
+  if (Math.abs(mean / ref / 1.5 - 1) < 0.012 || Math.abs((mean / ref) * 1.5 - 1) < 0.012) return null;
+  return gaps.every((g) => Math.abs(g - pulse) < pulse * 0.08) ? pulse : null;
+}
+
+/**
+ * The pulse the song is counted in. When the model reads long stretches at half
+ * time and others at full, only the full pulse holds both.
+ */
+function mainPulse(gaps: readonly number[]): number {
+  // Beat times sit on a 20 ms grid: average the gaps around the median.
+  const middle = median([...gaps]);
+  const close = gaps.filter((g) => Math.abs(g - middle) <= middle * 0.08);
+  const usual = close.reduce((sum, g) => sum + g, 0) / close.length;
+  const fast = usual / 2;
+  if (fast < 60 / 170) return usual;
+  let count = 0;
+  let run = 0;
+  for (let i = 0; i <= gaps.length; i++) {
+    if (i < gaps.length && Math.abs(gaps[i] - fast) < fast * 0.12) run++;
+    else {
+      // Scattered doubled detections are noise: only whole stretches count.
+      if (run >= 8) count += run;
+      run = 0;
+    }
+  }
+  return count >= gaps.length * MIN_FAST_SHARE ? fast : usual;
 }
 
 /**
@@ -40,6 +86,7 @@ function follow(times: readonly number[], period: number): Array<{ t: number; re
   let last = times[0];
   let ref = period;
   for (let i = 1; i < times.length; ) {
+    if (times[i - 1] === last) ref = newTempo(times, i - 1, ref) ?? ref;
     // The reported beat closest to where the next one is due.
     let best = -1;
     let j = i;
@@ -60,7 +107,8 @@ function follow(times: readonly number[], period: number): Array<{ t: number; re
     const gap = times[j] - last;
     const whole = Math.round(gap / ref);
     if (whole >= 2 && Math.abs(gap / whole - ref) < ref * 0.12) {
-      for (let k = 1; k < whole; k++) out.push({ t: last + (gap * k) / whole, real: false });
+      // One midpoint between two detections is half time, not guesswork.
+      for (let k = 1; k < whole; k++) out.push({ t: last + (gap * k) / whole, real: whole === 2 });
       last = times[j];
       out.push({ t: last, real: true });
     } else {
@@ -104,6 +152,31 @@ const near = (sorted: readonly number[], t: number, reach: number): boolean => {
   return lo < sorted.length && sorted[lo] <= t + reach;
 };
 
+/**
+ * Half the beats: the half that holds the downbeats. An odd bar in a fast song
+ * moves the downbeats to the other half, so the count restarts there (one longer
+ * beat) once three downbeats in a row agree.
+ */
+function everyOther(beats: readonly number[], downbeats: readonly number[], period: number): number[] {
+  const ones = [...downbeats].sort((a, b) => a - b);
+  const marks = beats.flatMap((t, i) => (near(ones, t, period * 0.3) ? [i] : []));
+  const settled = marks.filter(
+    (m, k) => k + 2 < marks.length && marks[k + 1] % 2 === m % 2 && marks[k + 2] % 2 === m % 2,
+  );
+  const odd = marks.filter((m) => m % 2 === 1).length;
+  let keep = settled.length ? settled[0] % 2 : Number(odd * 2 > marks.length);
+  const turns = new Set(settled);
+  const out: number[] = [];
+  beats.forEach((t, i) => {
+    if (turns.has(i) && i % 2 !== keep) {
+      keep = i % 2;
+      out.pop();
+    }
+    if (i % 2 === keep) out.push(t);
+  });
+  return out;
+}
+
 export function cleanBeats(raw: readonly number[], downbeats: readonly number[], end: number): CleanBeats | null {
   const times: number[] = [];
   for (const t of [...raw].filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b)) {
@@ -111,7 +184,7 @@ export function cleanBeats(raw: readonly number[], downbeats: readonly number[],
   }
   if (times.length < MIN_BEATS) return null;
   const gaps = times.slice(1).map((t, i) => t - times[i]);
-  const usual = median(gaps);
+  const usual = mainPulse(gaps);
   // Start from the first place where four beats in a row agree with the song.
   const anchor = gaps.findIndex((_, i) => i + 4 <= gaps.length && gaps.slice(i, i + 4).every((g) => Math.abs(g - usual) < usual * 0.1));
   if (anchor < 0) return null;
@@ -128,10 +201,7 @@ export function cleanBeats(raw: readonly number[], downbeats: readonly number[],
   let period = median(beats.slice(1).map((t, i) => t - beats[i]));
   // The same range the audio tracker works in: a 16th must stay a playable unit.
   while (period < 60 / 170) {
-    const ones = [...downbeats].sort((a, b) => a - b);
-    const hits = [0, 1].map((p) => beats.filter((t, i) => i % 2 === p && near(ones, t, period * 0.3)).length);
-    const keep = hits[1] > hits[0] ? 1 : 0;
-    beats = beats.filter((_, i) => i % 2 === keep);
+    beats = everyOther(beats, downbeats, period);
     period *= 2;
   }
   while (period > 60 / 70) {
@@ -163,10 +233,10 @@ export function barsFromDownbeats(beats: readonly number[], period: number, down
     while (at + 1 < beats.length && Math.abs(beats[at + 1] - d) <= Math.abs(beats[at] - d)) at++;
     if (Math.abs(beats[at] - d) <= period * 0.35 && marks[marks.length - 1] !== at) marks.push(at);
   }
-  const size = commonBar(marks, 2);
-  if (size === null || size > 12) return null;
-  const starts = barsFromMarks(marks, size, beats.length - 1).filter((b) => b >= 0 && b < beats.length);
-  return { starts, size };
+  const found = songBar(marks, 2, 1);
+  if (!found || found.size > 12) return null;
+  const starts = barsFromMarks(found.marks, found.size, beats.length - 1).filter((b) => b >= 0 && b < beats.length);
+  return { starts, size: found.size };
 }
 
 /**

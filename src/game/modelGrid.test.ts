@@ -106,3 +106,95 @@ test('a stretch the model hears off the beat does not move the pulse', () => {
   const clean = cleanBeats(raw, [], 50)!;
   assert.ok(onBeat(clean.beats, 0.5, 0.4, 49.9));
 });
+
+/** Beat times for a run of [bpm, beats] stretches. */
+const stretches = (...parts: Array<[number, number]>) => {
+  const out: number[] = [];
+  let t = 0.5;
+  for (const [bpm, count] of parts) {
+    for (let i = 0; i < count; i++, t += 60 / bpm) out.push(t);
+  }
+  return { beats: out, end: t };
+};
+const frames = (times: number[]) => times.map((t) => Math.round(t * 50) / 50);
+const covered = (truth: number[], beats: number[]) =>
+  truth.filter((t) => beats.some((b) => Math.abs(b - t) < 0.035)).length / truth.length;
+const everyFourth = (beats: number[]) => beats.filter((_, i) => i % 4 === 0);
+
+test('a real tempo change is followed, faster or slower', () => {
+  for (const [a, b] of [[90, 140], [140, 95], [75, 128], [120, 96]]) {
+    const song = stretches([a, 80], [b, 80]);
+    const clean = cleanBeats(frames(song.beats), frames(everyFourth(song.beats)), song.end);
+    assert.ok(clean, `${a} to ${b} BPM was refused`);
+    assert.ok(covered(song.beats, clean.beats) > 0.98, `${a} to ${b} BPM lost the pulse`);
+    assert.equal(barsFromDownbeats(clean.beats, clean.period, frames(everyFourth(song.beats)))?.size, 4);
+  }
+});
+
+test('a triplet-level misreading is not taken for a new tempo', () => {
+  const song = stretches([100, 60], [150, 24], [100, 60]);
+  const clean = cleanBeats(frames(song.beats), [], song.end);
+  assert.ok(clean);
+  const gaps = clean.beats.slice(1).map((t, i) => t - clean.beats[i]);
+  assert.ok(gaps.filter((g) => g < 0.5).length < 4);
+});
+
+test('mostly half-time readings still give the full pulse', () => {
+  const song = stretches([150, 400]);
+  for (const half of [0.3, 0.6, 0.7]) {
+    const raw = song.beats.filter((_, i) => i >= 400 * half || i % 2 === 0);
+    const clean = cleanBeats(frames(raw), frames(everyFourth(song.beats)), song.end);
+    assert.ok(clean, `half time for ${half} of the song was refused`);
+    assert.ok(covered(song.beats, clean.beats) > 0.98);
+  }
+});
+
+test('downbeats marked every half bar do not halve the bars', () => {
+  const beats = grid(0, 200, 0.5);
+  for (const halved of [(i: number) => i < 120, (i: number) => i >= 40 && i < 130]) {
+    const downbeats = beats.filter((_, i) => (halved(i) ? i % 2 === 0 : i % 4 === 0));
+    const bars = barsFromDownbeats(beats, 0.5, downbeats)!;
+    assert.equal(bars.size, 4);
+    assert.ok(bars.starts.every((s) => s % 4 === 0));
+    assert.ok(drumBarStarts(grid(0, 800, 0.125), downbeats, 0.5, 0).every((s) => s % 16 === 0));
+  }
+  // A song that really is in two keeps its two-beat bars.
+  assert.equal(barsFromDownbeats(beats, 0.5, beats.filter((_, i) => i % 2 === 0))?.size, 2);
+});
+
+test('an odd bar in a very fast song moves the halved pulse with the downbeats', () => {
+  const song = stretches([200, 299]);
+  // 20 bars of four, one of three, then four again.
+  const downbeats = [...grid(0, 21, 4), ...grid(83, 54, 4)].map((i) => song.beats[i]);
+  const clean = cleanBeats(frames(song.beats), frames(downbeats), song.end)!;
+  assert.ok(covered(downbeats, clean.beats) > 0.98, 'every bar line stays on a beat');
+});
+
+/* Strummed 8ths through a tempo change, as audio. */
+test('a song that changes tempo is charted on the model grid at both lane counts', () => {
+  const song = stretches([90, 40], [140, 56]);
+  const pcm = new Float32Array(Math.ceil((song.end + 0.5) * SR));
+  for (const t of song.beats) {
+    const at = Math.round(t * SR);
+    for (let i = 0; i < 0.18 * SR; i++) pcm[at + i] += 0.4 * Math.exp(-i / (0.04 * SR)) * Math.sin((2 * Math.PI * 220 * i) / SR);
+  }
+  const charts = ([4, 5] as const).map((laneCount) =>
+    chartSongFromAudio({
+      pcm: { guitar: pcm }, events: {}, bpm: 90, beats: frames(song.beats),
+      downbeats: frames(everyFourth(song.beats)), duration: pcm.length / SR, laneCount,
+    }));
+  for (const out of charts) {
+    assert.equal(out.grid, 'model');
+    assert.ok(covered(song.beats, out.beats) > 0.95);
+    assert.ok(covered(song.beats, out.stems.guitar!.map((n) => n.spotTime)) > 0.9, 'a note on every strum');
+  }
+  // The tempo map does not depend on the lane count.
+  assert.deepEqual(charts[0].beats, charts[1].beats);
+  assert.deepEqual(charts[0].downbeats, charts[1].downbeats);
+});
+
+test('a short double-time stretch does not double the tempo of a slow song', () => {
+  const song = stretches([80, 60], [160, 24], [80, 60]);
+  const clean = cleanBeats(frames(song.beats), [], song.end)!;
+  assert.ok(Math.abs(clean.period - 0.75) < 0.01);
+});
