@@ -88,6 +88,7 @@ Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
 
 - keep a transcribed note in a quiet passage (half the usual loudness gate);
 - keep a new pitch played over a level that never drops (otherwise read as ringing);
+  bass adds the rules in the next section;
 - hold a long written note that is heard ringing, even when a rest follows
   (at least 1.2 beats);
 - stop repeated bars from adding a note this bar shows no sign of;
@@ -95,6 +96,24 @@ Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
   (a common transcription ghost).
 
 Without a transcription these parts chart from the audio, as before.
+
+## Bass rules (`charter/bass.ts`, the `mono` profile)
+Bass only; guitar, piano, other and drums are charted as before.
+
+- **One note at a time:** overlapping transcribed notes are cleaned first (loudest wins,
+  the lower pitch on a tie), and the nearest onset names the pitch.
+- **Hammer-ons and slides:** a transcribed move to a new pitch on an audible stem is a
+  note, even with no audio peak. An octave over a ringing note is treated as an overtone.
+- **Fills and chord changes survive repeats:** a transcribed note a bar really plays is
+  never voted away, and keeps its own pitch (only an octave slip is corrected).
+- **Speed limits** (`BASS_LIMITS`, Standard): notes 110 ms apart, 7 in any second, 5.75 per
+  second over 4 s, runs of at most 5 under 170 ms apart, and at most 2 of one note in a
+  run. Downbeats and beats go last. A repeated bar loses the same notes every time.
+  Straight 8ths are never thinned up to 170 BPM. Above about 136 BPM, 16ths are too close
+  and are left out. Harder tiers can add notes back within their own limits.
+- **Hand positions:** within a bar, the same note is the same lane and a higher note is
+  further right. The same set of notes gets the same lanes all song. A bar with more notes
+  than lanes is split.
 
 ## Drum classes (`game/drumClasses.ts`)
 adt-str writes its own class numbers, not General MIDI (50 = tambourine, 46 = crash).
@@ -155,6 +174,8 @@ Tuning constants are at the top of `src/audio/engine/mixer.ts`.
   transcription. Not yet tuned against real separated stems or real Harmonica
   output, so judge them by ear on your own songs.
 - Guitar and drum charts are unchanged by the bass / piano / other rules above.
+- The bass rules were checked on synthesized bass lines with known notes (speed limits,
+  lane consistency, legato, ghost notes), not yet on real separated stems.
 
 ## Stem separation issue (not fixed here)
 In the supplied "I Love Rock N Roll" bundle `bass.mp3` is silent and `drums.mp3`

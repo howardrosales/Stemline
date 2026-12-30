@@ -3,6 +3,7 @@ import { analyse, Features, FPS, quickLoudness, SILENCE_RMS, SR, trackBeats } fr
 import { Grid, SourceEvent, Strike, maxIn, median, percentile } from './common';
 import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
+import { cleanBassEvents } from './bass';
 import { alignBeats, placeOnAttacks } from './timing';
 import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './modelGrid';
 import { enforceTwoThumbs } from '../twoThumbs';
@@ -178,12 +179,14 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   if (!playing.length) return { stems, beats: [], downbeats: [], bpm: input.bpm, bounds };
 
   const grid = sharedGrid(playing, input);
+  const events: SongChartInput['events'] = { ...input.events };
+  if (events.bass) events.bass = cleanBassEvents(events.bass);
   const detected = playing
     .filter(([stem]) => stem !== 'drums')
     .map(([stem, f]) => ({
       stem: stem as PitchedStem,
       f,
-      slots: detectSlots(f, input.events[stem] ?? [], grid, PROFILES[stem as PitchedStem]),
+      slots: detectSlots(f, events[stem] ?? [], grid, PROFILES[stem as PitchedStem]),
     }));
   // Bar position comes from the harmony of the leading instrument (guitar first).
   const lead = detected.find((d) => d.stem === 'guitar' && d.slots.some((s) => s.on)) ?? detected[0];
@@ -197,13 +200,13 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const placed = new Map<StemId, { from: Strike[]; to: Strike[] }>();
   const place = (stem: StemId, strikes: Strike[]) => {
     const soft = stem !== 'drums' && Boolean(PROFILES[stem as PitchedStem].requireEvent);
-    const to = placeOnAttacks(strikes, input.pcm[stem]!, input.events[stem] ?? [], grid, soft);
+    const to = placeOnAttacks(strikes, input.pcm[stem]!, events[stem] ?? [], grid, soft);
     placed.set(stem, { from: strikes, to });
     stems[stem] = toNotes(stem, to, input.duration, input.laneCount);
   };
   for (const d of detected) {
     place(d.stem, finishPitched(
-      d.slots, d.f, input.pcm[d.stem]!, input.events[d.stem] ?? [], grid, PROFILES[d.stem], phase, input.laneCount, patterns,
+      d.slots, d.f, input.pcm[d.stem]!, events[d.stem] ?? [], grid, PROFILES[d.stem], phase, input.laneCount, patterns,
     ));
   }
   const drums = playing.find(([stem]) => stem === 'drums');

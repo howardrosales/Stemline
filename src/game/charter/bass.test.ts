@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { BASS_LIMITS, bassLanes, cleanBassEvents, limitBassSpeed } from './bass';
+import type { Slot } from './pitched';
+
+/** Bars of 16th slots at `bpm`; `roots(bar, k)` gives the pitch there, or null. */
+function slots(bpm: number, bars: number, roots: (bar: number, k: number) => number | null): Slot[] {
+  return Array.from({ length: bars * 16 }, (_, i) => {
+    const root = roots(Math.floor(i / 16), i % 16);
+    return {
+      i, t: 1 + (i * 15) / bpm, strength: 1, level: 1, on: root !== null,
+      chord: false, root: root ?? -1, heard: true, backed: true,
+    };
+  });
+}
+
+function assertPlayable(list: Slot[]) {
+  const t = list.filter((s) => s.on).map((s) => s.t);
+  t.forEach((start, i) => {
+    if (i) assert.ok(start - t[i - 1] >= BASS_LIMITS.minGap);
+    assert.ok(t.filter((x) => x >= start && x < start + 1 - 1e-4).length <= BASS_LIMITS.burst);
+    assert.ok(t.filter((x) => x >= start && x < start + 4 - 1e-4).length <= BASS_LIMITS.sustained * 4);
+  });
+}
+
+test('one bass note at a time: the loudest wins, the fundamental on a tie', () => {
+  const out = cleanBassEvents([
+    { onset: 1.0, pitch: 40, velocity: 40 },
+    { onset: 1.01, pitch: 28, velocity: 90 },
+    { onset: 2.0, pitch: 45 },
+    { onset: 2.02, pitch: 33 },
+    { onset: 2.3, pitch: 35 },
+  ]);
+  assert.deepEqual(out.map((e) => e.pitch), [28, 33, 35]);
+});
+
+test('a fast 16th stream is thinned to two-thumb limits, the same in every bar', () => {
+  for (const bpm of [100, 120, 135, 160]) {
+    const list = slots(bpm, 12, (_, k) => (k % 8 < 4 ? 28 : 35));
+    limitBassSpeed(list, 0);
+    assertPlayable(list);
+    const bar = (b: number) => list.slice(b * 16, b * 16 + 16).map((s) => Number(s.on)).join('');
+    for (let b = 2; b < 11; b++) assert.equal(bar(b), bar(1), `${bpm} BPM, bar ${b}`);
+    for (let k = 0; k < 16; k += 4) assert.ok(list[16 + k].on, 'every beat stays');
+  }
+});
+
+test('a line that is already comfortable is left alone', () => {
+  const list = slots(170, 8, (_, k) => (k % 2 ? null : 28));
+  limitBassSpeed(list, 0);
+  assert.equal(list.filter((s) => s.on).length, 64);
+});
+
+test('same notes share a lane, higher is further right, repeats are identical', () => {
+  const riff = [28, 40, 31, 33];
+  const hits = slots(110, 8, (b, k) => (k % 4 ? null : riff[k / 4] + (b % 4 === 3 ? 5 : 0))).filter((s) => s.on);
+  for (const lanes of [4, 5]) {
+    const out = bassLanes(hits, lanes, 0, () => 1).map((l) => l[0]);
+    assert.ok(out.every((l) => l >= 0 && l < lanes));
+    for (let b = 0; b < 8; b++) {
+      const [low, octave, mid, high] = out.slice(b * 4, b * 4 + 4);
+      assert.ok(low < mid && mid < high && high < octave);
+    }
+    assert.deepEqual(out.slice(16, 28), out.slice(0, 12));
+  }
+});
+
+test('a bar with more notes than lanes is split, and stays on the highway', () => {
+  const hits = slots(100, 2, (_, k) => (k % 2 ? null : 28 + k / 2));
+  for (const lanes of [4, 5]) {
+    const out = bassLanes(hits.filter((s) => s.on), lanes, 0, () => 1);
+    assert.equal(out.length, 16);
+    out.forEach(([l]) => assert.ok(Number.isInteger(l) && l >= 0 && l < lanes));
+  }
+});

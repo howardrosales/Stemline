@@ -14,8 +14,11 @@
  * act as a second witness: it confirms quiet notes, new pitches under a ringing
  * one and written sustains, and repeated bars may not gain an unheard note.
  * Guitar does not use any of those paths.
+ *
+ * The bass profile is also `mono`, and adds the rules in `bass.ts`.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
+import { bassLanes, limitBassSpeed } from './bass';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano' | 'other';
@@ -42,6 +45,12 @@ export interface Profile {
   foldOctaves?: boolean;
   /** Place a dominant pitch mid-highway rather than at the low edge. */
   centredLanes?: boolean;
+  /**
+   * One note at a time (bass): a bar keeps its own transcribed notes and
+   * pitches, soft 16ths count when transcribed, two-thumb speed limits apply,
+   * and lanes are laid out as hand positions.
+   */
+  mono?: boolean;
   /** Smallest distance between notes, in 16ths. */
   minSlotGap: number;
   /** Hold rules: minimum ring, minimum gap to the next note (beats), ring floor (of attack level). */
@@ -65,7 +74,7 @@ export const PROFILES: Record<PitchedStem, Profile> = {
     threshold: 0.1, minAttack: 1.2, attackMix: 0.35, sixteenthPenalty: 0.8, sixteenthFloor: 0.6,
     ringStrength: 2.2, gate: 0.35, consensus: 0.35,
     chords: 'none', voice: 'low', eventAssist: true, minSlotGap: 1,
-    holdMinBeats: 1, holdGapBeats: 1.4, ringFloor: 0.4, centredLanes: true,
+    holdMinBeats: 1, holdGapBeats: 1.4, ringFloor: 0.4, centredLanes: true, mono: true,
   },
   // Hammered and decaying: melody on top, real chords as two-lane bars.
   piano: {
@@ -96,6 +105,8 @@ export interface Slot {
   root: number;
   /** This very bar has some sign of a note here (transcribed, or a clear peak). */
   heard: boolean;
+  /** The transcription has a note starting here. */
+  backed?: boolean;
 }
 
 /** What is sounding at time t according to the transcription. */
@@ -103,6 +114,11 @@ function harmony(events: SourceEvent[], t: number, profile: Profile): { root: nu
   let near = events.filter((e) => Math.abs(e.onset - t) <= 0.07);
   if (!near.length) near = events.filter((e) => e.onset <= t + 0.02 && (e.offset ?? e.onset) >= t + 0.04);
   if (!near.length) return { root: -1, chord: false };
+  // A single-line part: the note that starts closest, not the lowest one nearby.
+  if (profile.mono) {
+    const closest = near.reduce((a, b) => (Math.abs(b.onset - t) < Math.abs(a.onset - t) ? b : a));
+    return { root: closest.pitch ?? -1, chord: false };
+  }
   const pitches = [...new Set(near.map((e) => e.pitch ?? -1))].filter((p) => p >= 0).sort((a, b) => a - b);
   if (!pitches.length) return { root: -1, chord: false };
   const low = pitches[0];
@@ -179,10 +195,24 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     let on = audible && isPeak && peak.v > profile.minAttack + (i % 2 ? profile.sixteenthFloor : 0) && strength > need;
     // Soft attacks on beats and 8ths; swelling parts need no peak at all.
     if (!on && backed && audible && i % 2 === 0) on = Boolean(profile.requireEvent) || peak.v > profile.minAttack * 0.45;
+    // Hammer-ons and slides barely make a peak. A transcribed note counts there
+    // when it moves to a new pitch, or (on a 16th) shows at least a small one.
+    if (!on && profile.mono && audible) {
+      const half = Math.min(0.05, grid.period / 8);
+      const k = sorted.findIndex((e) => Math.abs(e.onset - t) <= half);
+      if (k >= 0) {
+        const prev = sorted[k - 1];
+        const step = prev ? (sorted[k].pitch ?? 0) - (prev.pitch ?? 0) : 0;
+        // An octave or twelfth appearing over a note still sounding is an overtone.
+        const overtone = [12, 19, 24].includes(step) && (prev.offset ?? prev.onset) > t + 0.05;
+        const moved = step !== 0 && !overtone;
+        on = moved || (i % 2 === 1 && peak.v > profile.minAttack * 0.45);
+      }
+    }
     if (on && profile.requireEvent && sorted.length) on = sorted.some((e) => Math.abs(e.onset - t) <= 0.07);
     const h = on ? harmony(sorted, t, profile) : { root: -1, chord: false };
     const heard = backed || (isPeak && peak.v > profile.minAttack * 0.8);
-    return { i, t, strength, level, on, chord: h.chord, root: h.root, heard };
+    return { i, t, strength, level, on, chord: h.chord, root: h.root, heard, backed };
   });
 
   muteRinging(slots, novelty, f, profile);
@@ -264,11 +294,15 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
         const audible = profile.eventAssist
           ? m.on || (m.level > 0.25 && m.heard && !profile.requireEvent)
           : m.level > 0.25;
-        m.on = keep ? audible : false;
+        // A fill or pickup this bar really plays is never voted away.
+        m.on = keep ? audible : Boolean(profile.mono && m.on && m.backed);
         if (m.on) {
           // Keys need a clear majority: a tie must not turn single notes into chords.
           m.chord = profile.chords === 'poly' ? chordVotes * 2 > onCount : chordVotes * 2 >= onCount;
-          if (top && top[1] * 2 >= onCount) m.root = top[0];
+          // A transcribed bass note keeps its own pitch (that is the chord
+          // change); only an octave slip is corrected to the majority.
+          const own = profile.mono && m.backed && m.root >= 0;
+          if (top && top[1] * 2 >= onCount && (!own || m.root % 12 === top[0] % 12)) m.root = top[0];
         }
       }
     }
@@ -312,12 +346,11 @@ function chordShapes(hits: Slot[], laneCount: number): Map<number, number[]> {
   return map;
 }
 
-/** Single-note lines follow the melodic contour: same pitch = same lane, up = right. */
-function assignLanes(hits: Slot[], laneCount: number, centred = false): number[][] {
-  const shapes = chordShapes(hits, laneCount);
+/** The lane a pitch belongs on, by where it sits in the part's whole range. */
+function homeLane(hits: Slot[], laneCount: number, centred: boolean): (p: number) => number {
   const sorted = hits.filter((s) => !s.chord && s.root >= 0).map((s) => s.root).sort((a, b) => a - b);
   const top = laneCount - 1;
-  const home = (p: number): number => {
+  return (p: number): number => {
     if (!sorted.length) return 1;
     let r = 0;
     while (r < sorted.length && sorted[r] < p) r++;
@@ -330,6 +363,13 @@ function assignLanes(hits: Slot[], laneCount: number, centred = false): number[]
     }
     return Math.min(top, Math.floor((r / sorted.length) * laneCount));
   };
+}
+
+/** Single-note lines follow the melodic contour: same pitch = same lane, up = right. */
+function assignLanes(hits: Slot[], laneCount: number, centred = false): number[][] {
+  const shapes = chordShapes(hits, laneCount);
+  const top = laneCount - 1;
+  const home = homeLane(hits, laneCount, centred);
 
   const out: number[][] = [];
   let lane = 1;
@@ -394,7 +434,7 @@ export function finishPitched(
   }
 
   const sorted = [...events].sort((a, b) => a.onset - b.onset);
-  const hits = slots.filter((s) => s.on);
+  let hits = slots.filter((s) => s.on);
   for (const s of hits) {
     if (s.root < 0) s.root = harmony(sorted, s.t, profile).root;
     // No transcription at all for this stem: listen for the pitch instead.
@@ -403,7 +443,13 @@ export function finishPitched(
   if (profile.chords === 'power') decidePowerChords(hits);
   else if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
   else hits.forEach((h, k) => (h.chord = h.chord && (k === 0 || h.i - hits[k - 1].i > 1)));
-  const lanes = assignLanes(hits, laneCount, profile.centredLanes);
+  if (profile.mono) {
+    limitBassSpeed(slots, phase, patterns);
+    hits = hits.filter((s) => s.on);
+  }
+  const lanes = profile.mono
+    ? bassLanes(hits, laneCount, phase, homeLane(hits, laneCount, true), patterns)
+    : assignLanes(hits, laneCount, profile.centredLanes);
   const { period } = grid;
 
   return hits.map((s, k) => {
