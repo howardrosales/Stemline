@@ -22,6 +22,7 @@
 import { getEffectiveLane } from './engine';
 import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
 import { drumLanes, eventKind } from './charter/drums';
+import { DRUM_LIMITS, drumThumbs } from './charter/drumPlayability';
 import type { SourceEvent } from './charter/common';
 import { STROKE_SEC } from './charter/guitar';
 import { melodyNote } from './charter/piano';
@@ -205,6 +206,12 @@ interface Held {
 }
 
 const effective = (lane: number, native: LaneCount) => getEffectiveLane(lane, 4, native);
+/**
+ * The pad a note is struck on in the 4-lane view. Drums keep a fixed pad per
+ * piece (only the crash joins the tom), so hi-hat never counts as the snare.
+ */
+const shownLane = (stem: StemId, lane: number, native: LaneCount) =>
+  stem === 'drums' ? Math.min(lane, 3) : effective(lane, native);
 /** Which thumb a lane belongs to on the 4-lane view. */
 const thumb = (lane: number, native: LaneCount) => (effective(lane, native) < 2 ? 0 : 1);
 
@@ -318,12 +325,20 @@ function pickLane(
   const near = [prev, next].filter((o): o is Onset => Boolean(o));
 
   const cost = (lane: number): number => {
-    const eff = effective(lane, native);
-    if (blocked.has(eff)) return Infinity;
+    const eff = shownLane(stem, lane, native);
+    if (blocked.has(effective(lane, native))) return Infinity;
     let total = 0;
     for (const o of near) {
       const gap = Math.abs(o.t - c.t);
-      const same = o.notes.some((n) => effective(n.lane, native) === eff);
+      // A drum added by a harder tier obeys the same one-thumb spacing as Standard.
+      if (
+        stem === 'drums' &&
+        gap < DRUM_LIMITS.sameThumbGap - 1e-6 &&
+        drumThumbs(o.notes.map((n) => n.lane)) & drumThumbs([lane])
+      ) {
+        return Infinity;
+      }
+      const same = o.notes.some((n) => shownLane(stem, n.lane, native) === eff);
       if (same && gap < FAST_SEC + 0.03) return Infinity;
       if (same && gap < 0.3) total += 2;
       if (gap < FAST_SEC + 0.04 && o.notes.every((n) => thumb(n.lane, native) === thumb(lane, native))) {
@@ -590,8 +605,8 @@ function arrangeStem(
         // Only a second drum that was really hit, preferably for the other thumb.
         const others = (c?.classes ?? [])
           .map((cls) => drumLane(cls, native))
-          .filter((l): l is number => l !== null && effective(l, native) !== effective(own, native));
-        lane = others.find((l) => thumb(l, native) !== thumb(own, native)) ?? others[0] ?? null;
+          .filter((l): l is number => l !== null && shownLane(stem, l, native) !== shownLane(stem, own, native));
+        lane = others.find((l) => drumThumbs([l]) !== drumThumbs([own])) ?? others[0] ?? null;
       }
       if (lane === null) continue;
       const added = makeNote(o.notes[0].spotTime, lane);

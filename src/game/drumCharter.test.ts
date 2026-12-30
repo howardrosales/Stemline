@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { thinDrumStrikes, DRUM_LIMITS } from './charter/drumPlayability';
+import { thinDrumStrikes, easeRolls, drumThumbs, DRUM_LIMITS } from './charter/drumPlayability';
 import { applyTranscription } from './charter/drumTranscription';
 import type { DrumHit, DrumKind } from './charter/drums';
 import { drumBarStarts } from './charter/drumBars';
@@ -44,13 +44,13 @@ test('a bar the model missed keeps the audio reading, and silence stays empty', 
 
 test('a chart inside the limits is left alone', () => {
   const strikes = Array.from({ length: 32 }, (_, i) => ({ t: i * 0.25, lanes: [i % 2], weight: 1 }));
-  assert.deepEqual(thinDrumStrikes(strikes, 5), strikes);
+  assert.deepEqual(thinDrumStrikes(strikes), strikes);
 });
 
 test('fast passages are thinned to two-thumb speed, keeping the strong strikes', () => {
   // 16th double kick at 170 bpm, accented on every beat.
   const strikes = Array.from({ length: 128 }, (_, i) => ({ t: (i * 60) / 170 / 4, lanes: [0], weight: i % 4 === 0 ? 3 : 0 }));
-  const kept = thinDrumStrikes(strikes, 5);
+  const kept = thinDrumStrikes(strikes);
   for (let i = 1; i < kept.length; i++) assert.ok(kept[i].t - kept[i - 1].t >= DRUM_LIMITS.sameThumbGap);
   for (const s of kept) {
     assert.ok(kept.filter((k) => k.t >= s.t && k.t < s.t + 1).length <= DRUM_LIMITS.burst);
@@ -93,12 +93,12 @@ test('drum bars follow the model downbeats, even where the grid phase disagrees'
   assert.ok(drumBarStarts(SIXTEENTHS, [], 0.5, 1).includes(4));
 });
 
-test('the middle pad of five is played by whichever thumb is free', () => {
+test('the middle pad of five belongs to the right thumb, as on four lanes', () => {
   // Snare (left), then a hat in the middle lane one 16th later at 125 bpm.
   const strikes = [{ t: 0, lanes: [1], weight: 2 }, { t: 0.12, lanes: [2], weight: 1 }];
-  assert.equal(thinDrumStrikes(strikes, 5).length, 2);
+  assert.equal(thinDrumStrikes(strikes).length, 2);
   // The same pad twice is still one thumb.
-  assert.equal(thinDrumStrikes([{ ...strikes[1], t: 0 }, strikes[1]], 5).length, 1);
+  assert.equal(thinDrumStrikes([{ ...strikes[1], t: 0 }, strikes[1]]).length, 1);
 });
 
 test('tom and crash together stay off the hi-hat pad on four lanes', () => {
@@ -106,4 +106,30 @@ test('tom and crash together stay off the hi-hat pad on four lanes', () => {
     id: `d${lane}`, stem: 'drums' as const, spotTime: 1, lane, type: 'tap' as const, length: 0,
   }));
   assert.deepEqual(relaneNotes(notes, 5, 4, 'drums', [0]).map((n) => n.lane), [3, 3]);
+});
+
+test('the right thumb is never asked for hi-hat then tom faster than it can move', () => {
+  const strikes = [{ t: 0, lanes: [1], weight: 3 }, { t: 0.12, lanes: [2], weight: 1 }, { t: 0.24, lanes: [3], weight: 2 }];
+  assert.deepEqual(thinDrumStrikes(strikes).map((s) => s.lanes[0]), [1, 3]);
+});
+
+test('one thumb gets no long run and no more than its share of a second', () => {
+  // 150 ms apart: allowed one by one, far too much for one thumb as a stream.
+  const kept = thinDrumStrikes(Array.from({ length: 64 }, (_, i) => ({ t: i * 0.15, lanes: [i % 2], weight: i % 2 })));
+  let run = 1;
+  for (let i = 1; i < kept.length; i++) {
+    run = kept[i].t - kept[i - 1].t < DRUM_LIMITS.fastSec ? run + 1 : 1;
+    assert.ok(run <= DRUM_LIMITS.thumbRun, `run of ${run}`);
+  }
+  for (const s of kept) {
+    const second = kept.filter((k) => k.t >= s.t && k.t < s.t + 1 && drumThumbs(k.lanes) & 1);
+    assert.ok(second.length <= DRUM_LIMITS.thumbBurst);
+  }
+});
+
+test('a long roll on one pad becomes steady 8ths, a short burst is left alone', () => {
+  const roll = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ t: i * 0.15, lanes: [1], weight: 1, sixteenth: i % 2 === 1 }));
+  assert.deepEqual(easeRolls(roll(16)), roll(16).filter((s) => !s.sixteenth));
+  assert.equal(easeRolls(roll(5)).length, 5);
 });

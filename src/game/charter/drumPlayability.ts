@@ -6,8 +6,6 @@
  * the last to go, so a reduced fill still sounds like the fill. Charts that are
  * already inside the limits come through untouched.
  */
-import { getEffectiveLane } from '../engine/lanes';
-import type { LaneCount } from '../types';
 
 export const DRUM_LIMITS = {
   /** Closest two strikes may come (s). */
@@ -22,6 +20,10 @@ export const DRUM_LIMITS = {
   fastSec: 0.17,
   /** Longest such run. */
   maxRun: 5,
+  /** Longest run one thumb plays by itself (a roll or double kick on one pad). */
+  thumbRun: 3,
+  /** Most strikes one thumb makes in any 1 s. */
+  thumbBurst: 5,
 } as const;
 
 export interface DrumStrike {
@@ -31,32 +33,70 @@ export interface DrumStrike {
   weight: number;
 }
 
-export function thinDrumStrikes<T extends DrumStrike>(strikes: readonly T[], laneCount: LaneCount): T[] {
-  const { minGap, sameThumbGap, burst, sustained, fastSec, maxRun } = DRUM_LIMITS;
-  /** 0 = left thumb, 1 = right, -1 = both, null = whichever is free (middle of five). */
-  const thumbs = (s: T) => {
-    if (s.lanes.length > 1) return -1;
-    if (laneCount === 5 && s.lanes[0] === 2) return null;
-    return getEffectiveLane(s.lanes[0], 4, laneCount) < 2 ? 0 : 1;
-  };
-  const oneThumb = (a: T, b: T): boolean => {
-    const x = thumbs(a);
-    const y = thumbs(b);
-    if (x === -1 || y === -1) return true;
-    // The same pad twice in a row is one thumb, wherever the pad is.
-    return a.lanes[0] === b.lanes[0] || (x !== null && x === y);
-  };
+export const LEFT_THUMB = 1;
+export const RIGHT_THUMB = 2;
+
+/**
+ * The thumbs a strike needs. A chord takes both. Kick and snare are the left
+ * thumb; hi-hat, tom and crash the right. That holds for 4 and 5 lanes alike:
+ * the middle pad of five (hi-hat) counts as the right thumb, so a chart made
+ * for five lanes is still playable when it is shown on four.
+ */
+export function drumThumbs(lanes: readonly number[]): number {
+  if (lanes.length > 1) return LEFT_THUMB | RIGHT_THUMB;
+  return lanes[0] < 2 ? LEFT_THUMB : RIGHT_THUMB;
+}
+
+/**
+ * A long roll on one pad becomes steady 8ths, as a hand-made chart writes it.
+ * Thinned strike by strike it would turn into an uneven gallop. A roll is more
+ * strikes in a row on one pad than a thumb makes in a second, each coming
+ * sooner than that thumb can keep up. Short bursts are left for the thinning.
+ */
+export function easeRolls<T extends DrumStrike & { sixteenth: boolean }>(strikes: readonly T[]): T[] {
+  const { thumbBurst } = DRUM_LIMITS;
+  const sorted = [...strikes].sort((a, b) => a.t - b.t);
+  const dropped = new Set<T>();
+  for (let from = 0, to = 1; to <= sorted.length; to++) {
+    const prev = sorted[to - 1];
+    const next = sorted[to];
+    const rolls =
+      next &&
+      prev.lanes.length === 1 &&
+      next.lanes.length === 1 &&
+      next.lanes[0] === prev.lanes[0] &&
+      next.t - prev.t < 1 / thumbBurst - 1e-6;
+    if (rolls) continue;
+    if (to - from > thumbBurst) {
+      for (const s of sorted.slice(from, to)) if (s.sixteenth) dropped.add(s);
+    }
+    from = to;
+  }
+  return strikes.filter((s) => !dropped.has(s));
+}
+
+export function thinDrumStrikes<T extends DrumStrike>(strikes: readonly T[]): T[] {
+  const { minGap, sameThumbGap, burst, sustained, fastSec, maxRun, thumbRun, thumbBurst } = DRUM_LIMITS;
+  const sharesThumb = (a: T, b: T) => (drumThumbs(a.lanes) & drumThumbs(b.lanes)) !== 0;
   /** Accepted strikes, in time order. */
   const kept: T[] = [];
 
-  const tooMany = (at: number, width: number, limit: number): boolean => {
-    // Every window of `width` seconds that starts on a strike and holds the new one.
-    for (let a = at; a >= 0 && kept[at].t - kept[a].t < width; a--) {
+  /** Does any `width` second window holding `kept[at]` count more than `limit` of `list`? */
+  const tooMany = (list: readonly T[], at: number, width: number, limit: number): boolean => {
+    for (let a = at; a >= 0 && list[at].t - list[a].t < width; a--) {
       let b = at;
-      while (b + 1 < kept.length && kept[b + 1].t - kept[a].t < width) b++;
+      while (b + 1 < list.length && list[b + 1].t - list[a].t < width) b++;
       if (b - a + 1 > limit) return true;
     }
     return false;
+  };
+
+  /** Strikes in a row through `at`, each closer than `fastSec` to the last and passing `joins`. */
+  const runLength = (at: number, joins: (s: T) => boolean): number => {
+    let run = 1;
+    for (let i = at; i > 0 && kept[i].t - kept[i - 1].t < fastSec && joins(kept[i - 1]); i--) run++;
+    for (let i = at; i + 1 < kept.length && kept[i + 1].t - kept[i].t < fastSec && joins(kept[i + 1]); i++) run++;
+    return run;
   };
 
   const fits = (at: number): boolean => {
@@ -64,13 +104,18 @@ export function thinDrumStrikes<T extends DrumStrike>(strikes: readonly T[], lan
     for (const n of [kept[at - 1], kept[at + 1]]) {
       if (!n) continue;
       const gap = Math.abs(n.t - s.t);
-      if (gap < (oneThumb(n, s) ? sameThumbGap : minGap) - 1e-6) return false;
+      if (gap < (sharesThumb(n, s) ? sameThumbGap : minGap) - 1e-6) return false;
     }
-    let run = 1;
-    for (let i = at; i > 0 && kept[i].t - kept[i - 1].t < fastSec; i--) run++;
-    for (let i = at; i + 1 < kept.length && kept[i + 1].t - kept[i].t < fastSec; i++) run++;
-    if (run > maxRun) return false;
-    return !tooMany(at, 1, burst) && !tooMany(at, 4, Math.floor(sustained * 4));
+    if (runLength(at, () => true) > maxRun) return false;
+    if (tooMany(kept, at, 1, burst) || tooMany(kept, at, 4, Math.floor(sustained * 4))) return false;
+    for (const thumb of [LEFT_THUMB, RIGHT_THUMB]) {
+      const uses = (n: T) => (drumThumbs(n.lanes) & thumb) !== 0;
+      if (!uses(s)) continue;
+      if (runLength(at, uses) > thumbRun) return false;
+      const own = kept.filter(uses);
+      if (tooMany(own, own.indexOf(s), 1, thumbBurst)) return false;
+    }
+    return true;
   };
 
   for (const s of [...strikes].sort((a, b) => b.weight - a.weight || a.t - b.t)) {

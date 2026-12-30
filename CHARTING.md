@@ -258,6 +258,10 @@ decides the exact time.
   usable downbeats the song's shared bar phase is used.
 - **Ghost notes** (kick, snare or tom under 45% of the loud hits of that piece *nearby*, two
   bars before or after) are left out. A quiet verse is judged by its own level.
+- **Hi-hat** plays only where no kick, snare, tom or crash does: on 8ths up to 160 BPM,
+  quarters above.
+- **Fills stay as played:** groove unification never adds a kick or snare onto a tom the
+  model heard, or a snare onto a crash.
 - **Shuffles:** when most off-beat hi-hats sit two thirds through the beat, the swung note
   takes the straight 8th's place. Strokes well off the 16th grid are timed from their onset.
 - A bar the model missed (no events, or it explains under 40% of the attacks) is read from
@@ -266,13 +270,21 @@ decides the exact time.
 
 **Without a transcription** the three-band audio detector is used.
 
-**Speed limits** (`DRUM_LIMITS`, both cases): strikes 110 ms apart (140 ms when one thumb
-must play both), 7 in any second, 5.5 per second over 4 s, runs of at most 5 strikes under
-170 ms apart. The middle lane of five belongs to whichever thumb is free. Too-fast passages
-lose their weakest strikes: the bar line, beats, crashes and backbeat go last. A repeated
+**Two thumbs** (`drumThumbs`): kick and snare are the left thumb; hi-hat, tom and crash
+the right; a two-pad hit takes both. The same split applies to 4 and 5 lanes (the middle
+pad of five counts as right), so a chart still plays when shown at the other lane count.
+
+**Long rolls** (`easeRolls`): more than 5 strikes on one pad, each under 200 ms after the
+last, become steady 8ths.
+
+**Speed limits** (`DRUM_LIMITS`, both cases): strikes 110 ms apart (140 ms for the same
+thumb), 7 in any second, 5.5 per second over 4 s, runs of at most 5 strikes under 170 ms
+apart. One thumb: at most 3 in such a run and 5 in any second. Too-fast passages lose
+their weakest strikes: the bar line, beats, crashes and backbeat go last. A repeated
 groove loses the same notes every time; only in fills does loudness decide.
 
-**Harder tiers** add a drum accent only where the transcription has a second piece.
+**Harder tiers** add a drum accent only where the transcription has a second piece, and
+no added drum note may ask one thumb for two strikes under 140 ms apart.
 
 These are tuned on synthesized drums with known notes, not on real separated stems.
 

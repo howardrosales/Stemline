@@ -11,9 +11,8 @@
 import { Features, FPS, HOP, SILENCE_RMS, SR, fft, loudReference } from './dsp';
 import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, percentile } from './common';
 import { barOfLine, drumBarStarts } from './drumBars';
-import { thinDrumStrikes } from './drumPlayability';
+import { easeRolls, thinDrumStrikes } from './drumPlayability';
 import { applyTranscription } from './drumTranscription';
-import type { LaneCount } from '../types';
 
 /** Lane layout. With 4 lanes toms and crashes share the right lane. */
 export function drumLanes(laneCount: number) {
@@ -77,6 +76,11 @@ type Hit = DrumHit;
 
 /** A stroke further than this from its line was played between the 16ths (s). */
 const OFF_GRID_SEC = 0.035;
+/**
+ * Fastest tempo at which the hi-hat keeps its 8ths; above it, quarters. At 160
+ * a plain rock beat is 5.3 alternating notes a second, just inside the limits.
+ */
+const HAT_EIGHTHS_MAX_BPM = 160;
 /** Share of a groove's repeats that must lose a note before all of them do. */
 const UNEVEN_SHARE = 0.3;
 
@@ -180,8 +184,8 @@ export function chartDrums(
 
   const lanes = drumLanes(laneCount);
   const priority: Kind[] = ['crash', 'snare', 'kick', 'tom', 'hat'];
-  const fast = grid.period < 0.45;
-  const out: Array<Strike & { weight: number; at: number; slot?: string }> = [];
+  const fast = grid.period < 60 / HAT_EIGHTHS_MAX_BPM - 1e-3;
+  const out: Array<Strike & { weight: number; at: number; sixteenth: boolean; slot?: string }> = [];
   for (const h of hits) {
     if (!h.on) continue;
     const bar = barOfLine(starts, h.i);
@@ -203,10 +207,13 @@ export function chartDrums(
     out.push({
       t: at, at: h.t + off, lanes: chosen, len: 0, chord: false,
       weight: weigh(h, pos, groove !== undefined),
+      // Between the 8ths: the notes a roll gives up.
+      sixteenth: pos % 2 !== 0,
       slot: groove === undefined ? undefined : `${groove}:${pos}:${chosen.join()}`,
     });
   }
-  return evenRepeats(out, thinDrumStrikes(out, laneCount as LaneCount)).map(({ at, lanes, len, chord }) => ({ t: at, lanes, len, chord }));
+  const eased = easeRolls(out);
+  return evenRepeats(eased, thinDrumStrikes(eased)).map(({ at, lanes, len, chord }) => ({ t: at, lanes, len, chord }));
 }
 
 /**
@@ -297,7 +304,12 @@ function unifyGroove(hits: Hit[], starts: readonly number[]): Map<number, number
           const h = bars[g][k];
           // In a transcribed bar, restoring a missed hit needs an attack in the
           // audio or a near-certain pattern, and never revives a ghost note.
-          const restorable = !h.trusted || h.said.has(kind) || (!h.ghosts.has(kind) && (h.attack || share >= 0.75));
+          // A tom the model heard is a fill, not a groove note it missed, and a
+          // crash stands in for the backbeat: neither gets a drum added on top.
+          const replaced =
+            (h.said.has('tom') && kind !== 'hat') || (h.said.has('crash') && kind === 'snare');
+          const restorable =
+            !h.trusted || h.said.has(kind) || (!replaced && !h.ghosts.has(kind) && (h.attack || share >= 0.75));
           if (share > 0.5 && h.level > 0.06 && restorable) {
             h.kinds.add(kind);
             h.on = true;
