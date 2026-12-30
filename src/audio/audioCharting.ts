@@ -5,6 +5,7 @@
 import { beforeHeavyStep, createLock, createSlicer, whenNotPlaying } from '../background/pacing';
 import { runInWorker, WorkerCrashed, WorkerUnavailable } from '../background/workerJob';
 import type { SongChartInput, SongChartResult } from '../game/charter';
+import type { AnalysisJson } from '../game/charting';
 import type { SourceEvent } from '../game/charter/common';
 import { applyBounds } from '../game/songBounds';
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
@@ -133,12 +134,16 @@ export async function measureSongBounds(
   });
 }
 
+export type ModelTiming = Pick<AnalysisJson, 'bpm' | 'beats' | 'downbeats'>;
+
 export async function applyAudioCharts(
   song: HighwaySong,
   audio: Partial<Record<StemId, AudioSourceData>>,
   events: Partial<Record<StemId, SourceEvent[]>>,
   laneCount: LaneCount,
-  backingAudio?: AudioSourceData
+  backingAudio?: AudioSourceData,
+  /** The beat model's own output. A charted song's beats are not it. */
+  timing?: ModelTiming
 ): Promise<HighwaySong> {
   if (typeof OfflineAudioContext === 'undefined') return song;
   return exclusive(async () => {
@@ -151,8 +156,9 @@ export async function applyAudioCharts(
         {
           pcm,
           events,
-          bpm: song.bpm,
-          downbeats: song.downbeats,
+          bpm: timing?.bpm ?? song.bpm,
+          beats: timing?.beats,
+          downbeats: timing?.downbeats ?? song.downbeats,
           duration: song.duration,
           laneCount,
           backing,
@@ -160,6 +166,7 @@ export async function applyAudioCharts(
         },
         reload
       );
+      if (result.grid) console.info(`[charter] "${song.title}": beat grid from the ${result.grid === 'model' ? 'beat model' : 'audio'}, ${result.bpm} BPM`);
       const stems = { ...song.stems };
       for (const stem of SPATIAL_STEM_ORDER) {
         const notes = result.stems[stem];

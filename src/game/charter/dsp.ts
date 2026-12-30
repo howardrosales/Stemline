@@ -166,7 +166,7 @@ export function analyse(pcm: Float32Array, band: Band = FULL_BAND, sparse = true
  * Unlike raw model beats this cannot flip between half/double time or leave holes
  * when the guitar rests.
  */
-export function trackBeats(flux: Float32Array, bpmHint: number): { beats: number[]; period: number } {
+export function trackBeats(flux: Float32Array, bpmHint: number, unknown = false): { beats: number[]; period: number } {
   const n = flux.length;
   let hint = bpmHint > 30 && bpmHint < 300 ? bpmHint : 120;
   while (hint > 170) hint /= 2;
@@ -181,9 +181,13 @@ export function trackBeats(flux: Float32Array, bpmHint: number): { beats: number
   };
   let period = (60 * FPS) / hint;
   let best = -Infinity;
-  for (let bpm = hint * 0.85; bpm <= hint * 1.15; bpm += 0.1) {
+  // With no beat model the hint is only a default: search the whole range,
+  // leaning gently towards everyday tempos.
+  const [from, to] = unknown ? [70, 170] : [hint * 0.85, hint * 1.15];
+  for (let bpm = from; bpm <= to; bpm += 0.1) {
     const p = (60 * FPS) / bpm;
-    const score = ac(p) + ac(2 * p) + ac(4 * p) + 0.5 * ac(p / 2);
+    let score = ac(p) + ac(2 * p) + ac(4 * p) + 0.5 * ac(p / 2);
+    if (unknown) score *= Math.exp(-0.5 * (Math.log2(bpm / hint) / 0.9) ** 2);
     if (score > best) {
       best = score;
       period = p;

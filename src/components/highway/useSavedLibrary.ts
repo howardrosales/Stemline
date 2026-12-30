@@ -81,7 +81,8 @@ export function useSavedLibrary({
               bundle.audioBuffers,
               bundle.analysis ? normalizeDrumClasses(bundle.analysis).events : {},
               session.state.laneCount,
-              bundle.backingAudio
+              bundle.backingAudio,
+              bundle.analysis
             )
           : await measureSongBounds(bundle.song, bundle.audioBuffers, bundle.backingAudio);
         if (cancelled()) return;
@@ -113,15 +114,14 @@ export function useSavedLibrary({
         const song = await applyAudioCharts(
           {
             ...bundle.song,
-            bpm: analysis.bpm,
-            downbeats: analysis.downbeats,
             sections: analysis.sections ?? bundle.song.sections,
             chartRevision: undefined,
           },
           bundle.audioBuffers,
           analysis.events,
           bundle.song.nativeLaneCount ?? session.state.laneCount,
-          bundle.backingAudio
+          bundle.backingAudio,
+          analysis
         );
         // Charting failed: the old chart and its bests stay.
         if (song.chartRevision !== CHART_REVISION) return;

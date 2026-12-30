@@ -9,14 +9,35 @@ fallback when a stem has no audio or cannot be decoded.
 | File | Role |
 |---|---|
 | `src/game/charter/index.ts` | Shared beat grid, silent-stem detection, engine dispatch |
+| `src/game/charter/modelGrid.ts` | Beat This output to beat grid and bar lines |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano, other (one pipeline, one profile each) |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
-| `src/game/charter/drumBars.ts` | Drum bar lines from the model's downbeats |
+| `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
 | `src/game/charter/drumPlayability.ts` | Two-thumb speed limits for Standard drums |
 | `src/game/charter/dsp.ts`, `common.ts` | FFT, onset features, beat tracking, helpers |
 | `src/game/charter/worker.ts` | Runs charting off the main thread |
 | `src/audio/audioCharting.ts` | Decode stems, run the worker, fall back safely |
+
+## Beat grid and bar lines (`charter/modelGrid.ts`)
+The tempo map comes first, as in a hand-made chart. Beat This's `beats` are tidied:
+fitted over neighbours (they arrive on a 20 ms frame grid), double and half-time
+stretches put back on the main pulse, missed beats filled, tempo folded into 70-170 BPM,
+and the pulse run out to both ends of the song.
+
+The audio tracker (`dsp.ts`) is used instead when the model has fewer than 16 beats,
+covers under half the song, has under 75% of the grid from real detections, or its
+16th lines explain clearly fewer of the attacks than the tracker's (`FIT_MARGIN`).
+If Beat This failed (no beats, 120 BPM) the tracker searches all of 70-170.
+
+**Bar lines** follow the model's `downbeats` when at least 60% of the gaps agree on a
+bar length (3/4 and other metres included); otherwise the harmony vote picks a 4/4
+phase. An odd bar is kept when the next downbeat confirms it. These bars are what
+"repeated bars look identical" compares, and they are the chart's saved `downbeats`
+(practice sections, lane re-layout, "On the one").
+
+Not covered: triplet grids (6/8 and 12/8 parts are still placed on 16ths, then moved
+onto the attack).
 
 ## Analysis-only fallback (`charter/analysis/`)
 Each stem runs through these in order (`stem.ts`):
@@ -73,8 +94,8 @@ goes to one line only. The stem must be audibly playing there, and the audio sti
 decides the exact time.
 
 - **Bar lines** come from the beat model's downbeats (`charter/drumBars.ts`), so "on the
-  beat" is right even where the audio beat tracker sits a 16th off. Without usable
-  downbeats the song's shared bar phase is used.
+  beat" is right even where the grid is the audio tracker's and sits a 16th off. Without
+  usable downbeats the song's shared bar phase is used.
 - **Ghost notes** (kick, snare or tom under 45% of the loud hits of that piece *nearby*, two
   bars before or after) are left out. A quiet verse is judged by its own level.
 - **Shuffles:** when most off-beat hi-hats sit two thirds through the beat, the swung note

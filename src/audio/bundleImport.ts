@@ -80,7 +80,7 @@ async function chartImportedSong(
 ): Promise<HighwaySong> {
   const { song, charted } = await prepareSongInBackground({ analysis, carried, identity, laneCount });
   if (charted) return measureSongBounds(song, stemAudio, backingAudio);
-  return applyAudioCharts(song, stemAudio, analysis.events, laneCount, backingAudio);
+  return applyAudioCharts(song, stemAudio, analysis.events, laneCount, backingAudio, analysis);
 }
 
 /**

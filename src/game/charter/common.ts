@@ -71,8 +71,18 @@ export interface BarSlot {
   on: boolean;
 }
 
-/** Split a 16th-note slot list into 4/4 bars starting on beat `phase`. */
-export function toBars<T>(slots: T[], phase: number): T[][] {
+/** Bars of equal length in grid lines. */
+export interface PatternBars {
+  starts: number[];
+  length: number;
+}
+
+/**
+ * Split a 16th-note slot list into bars: the given ones, or 4/4 bars starting on
+ * beat `phase`.
+ */
+export function toBars<T>(slots: T[], phase: number, given?: PatternBars): T[][] {
+  if (given) return given.starts.map((start) => slots.slice(start, start + given.length));
   const bars: T[][] = [];
   for (let start = phase * 4; start + 16 <= slots.length; start += 16) {
     bars.push(slots.slice(start, start + 16));

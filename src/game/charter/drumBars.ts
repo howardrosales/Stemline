@@ -47,22 +47,44 @@ export function drumBarStarts(
   const offset = (Math.atan2(y, x) / (2 * Math.PI)) * step;
   const marks = [...new Set(nearest(sorted.map((d) => d - offset)))];
 
+  const size = commonBar(marks, MIN_BAR);
+  const bar = size ?? 16;
+  return barsFromMarks(size ? marks : [phase * 4], bar, lines.length);
+}
+
+/**
+ * The bar length most downbeat gaps agree on, or null when the downbeats cannot
+ * be believed. Gaps under `min` are doubled-up detections, not bars.
+ */
+export function commonBar(marks: readonly number[], min: number): number | null {
   const gaps = marks.slice(1).map((m, i) => m - marks[i]);
   const counts = new Map<number, number>();
-  for (const g of gaps) if (g >= MIN_BAR) counts.set(g, (counts.get(g) ?? 0) + 1);
-  const [size, seen] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [16, 0];
-  const usable = gaps.length >= 3 && seen >= gaps.length * MIN_AGREEMENT;
+  for (const g of gaps) if (g >= min) counts.set(g, (counts.get(g) ?? 0) + 1);
+  const [size, seen] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  return gaps.length >= 3 && seen >= gaps.length * MIN_AGREEMENT ? size : null;
+}
 
-  const bar = usable ? size : 16;
-  const anchors = usable ? marks : [phase * 4];
+/**
+ * Ascending bar starts built from downbeat positions, in any unit (grid lines or
+ * beats): the first is at or before 0, the last is past `end`. Bars the model
+ * skipped are filled in and a stray downbeat is ignored, but a short or odd bar
+ * is believed when the next downbeat lands a whole bar after it. Without that,
+ * one 2/4 bar left every later bar line half a bar out.
+ */
+export function barsFromMarks(marks: readonly number[], bar: number, end: number): number[] {
+  const anchors = marks.length ? marks : [0];
   let first = anchors[0];
   while (first > 0) first -= bar;
 
+  const all = [...anchors, end + bar];
   const starts = [first];
-  for (const mark of [...anchors, lines.length + bar]) {
-    // Fill bars the model skipped; ignore a downbeat that cuts a bar short.
+  for (let k = 0; k < all.length; k++) {
+    const mark = all[k];
+    // Fill bars the model skipped.
     while (mark - starts[starts.length - 1] >= bar * 1.5) starts.push(starts[starts.length - 1] + bar);
-    if (mark - starts[starts.length - 1] >= bar * 0.75) starts.push(mark);
+    const gap = mark - starts[starts.length - 1];
+    const confirmed = k + 1 < marks.length && all[k + 1] - mark === bar;
+    if (gap >= bar * 0.75 || (gap > 0 && confirmed)) starts.push(mark);
   }
   return starts;
 }

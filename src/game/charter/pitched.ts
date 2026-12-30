@@ -16,7 +16,7 @@
  * Guitar does not use any of those paths.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
-import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
+import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano' | 'other';
 
@@ -219,16 +219,17 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
 }
 
 /** Repeated bars must look identical on the highway: apply each cluster's majority. */
-function unifyRepeats(slots: Slot[], phase: number, profile: Profile): void {
+function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: PatternBars): void {
   const { consensus } = profile;
-  const bars = toBars(slots, phase);
+  const bars = toBars(slots, phase, given);
+  const length = given?.length ?? 16;
   const vec = bars.map((bar) => bar.map((s) => (s.on ? 1 : 0)));
   const sim = (a: number, b: number): number => {
     let inter = 0;
     let uni = 0;
     let same = 0;
     let both = 0;
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < length; k++) {
       if (vec[a][k] || vec[b][k]) uni++;
       if (vec[a][k] && vec[b][k]) {
         inter++;
@@ -247,7 +248,7 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile): void {
   const groups = clusterBars(bars.length, (i) => vec[i].filter(Boolean).length >= 3, sim);
   for (const group of groups) {
     if (group.length < 2) continue;
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < length; k++) {
       const members = group.map((g) => bars[g][k]);
       const onCount = members.filter((m) => m.on).length;
       const keep = onCount / members.length > consensus || (onCount * 2 === members.length && k % 2 === 0);
@@ -381,8 +382,9 @@ export function finishPitched(
   profile: Profile,
   phase: number,
   laneCount: number,
+  patterns?: PatternBars,
 ): Strike[] {
-  unifyRepeats(slots, phase, profile);
+  unifyRepeats(slots, phase, profile, patterns);
 
   let last = -99;
   for (const s of slots) {
