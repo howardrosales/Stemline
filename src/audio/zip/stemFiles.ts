@@ -1,0 +1,28 @@
+/** Picks the stem and vocal audio out of a song's files. */
+import { SPATIAL_STEM_ORDER, StemId } from '../../game/types';
+import { getBaseName } from './paths';
+import type { ZipEntry } from './types';
+
+const SUPPORTED_AUDIO_EXTS = ['.mp3', '.flac', '.m4a', '.ogg', '.wav'] as const;
+
+function findStemEntry(entries: ZipEntry[], stemName: string): ZipEntry | undefined {
+  for (const ext of SUPPORTED_AUDIO_EXTS) {
+    const match = entries.find((e) => getBaseName(e.name) === `${stemName}${ext}`);
+    if (match) return match;
+  }
+  return undefined;
+}
+
+/** Reads every stem present, one at a time, then the vocals as backing audio. */
+export async function readStemAudio<T>(
+  entries: ZipEntry[],
+  read: (entry: ZipEntry) => Promise<T>
+): Promise<{ stems: Partial<Record<StemId, T>>; backing: T | undefined }> {
+  const stems: Partial<Record<StemId, T>> = {};
+  for (const stem of SPATIAL_STEM_ORDER) {
+    const entry = findStemEntry(entries, stem);
+    if (entry) stems[stem] = await read(entry);
+  }
+  const vocals = findStemEntry(entries, 'vocals');
+  return { stems, backing: vocals ? await read(vocals) : undefined };
+}

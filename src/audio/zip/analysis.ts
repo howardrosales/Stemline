@@ -1,0 +1,48 @@
+/** Checks and tidies a parsed analysis.json. */
+import type { AnalysisJson } from '../../game/charting';
+import { normalizeDrumClasses } from '../../game/drumClasses';
+import { decodeUtf8 } from './binary';
+import { extractEntryBytes } from './entries';
+import type { AudioSourceData, ZipEntry } from './types';
+
+export function validateAnalysisJson(raw: unknown): AnalysisJson {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('analysis.json must be a JSON object.');
+  }
+  const obj = raw as Partial<AnalysisJson>;
+  if (typeof obj.duration !== 'number' || !Number.isFinite(obj.duration) || obj.duration <= 0) {
+    throw new Error('analysis.json is missing a valid duration.');
+  }
+  if (!obj.events || typeof obj.events !== 'object') {
+    throw new Error('analysis.json is missing the events object.');
+  }
+  const validStemEnergy =
+    obj.stemEnergy && typeof obj.stemEnergy === 'object'
+      ? (obj.stemEnergy as AnalysisJson['stemEnergy'])
+      : undefined;
+  const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : undefined;
+
+  return normalizeDrumClasses({
+    version: obj.version ?? 2,
+    ...(title ? { title } : {}),
+    duration: obj.duration,
+    bpm: typeof obj.bpm === 'number' && Number.isFinite(obj.bpm) ? obj.bpm : 120,
+    beats: Array.isArray(obj.beats) ? obj.beats : [],
+    downbeats: Array.isArray(obj.downbeats) ? obj.downbeats : [],
+    sections: Array.isArray(obj.sections) ? obj.sections : [],
+    stemEnergy: validStemEnergy,
+    events: obj.events,
+    stemsReady: Boolean(obj.stemsReady),
+    modelsRun: Array.isArray(obj.modelsRun) ? obj.modelsRun : [],
+    ...(obj.drumMap === 'gm' ? { drumMap: 'gm' as const } : {}),
+    ...(obj.chart ? { chart: obj.chart } : {}),
+  });
+}
+
+export async function readAnalysisEntry(
+  source: AudioSourceData,
+  entry: ZipEntry
+): Promise<AnalysisJson> {
+  const bytes = new Uint8Array(await extractEntryBytes(source, entry));
+  return validateAnalysisJson(JSON.parse(decodeUtf8(bytes)));
+}
