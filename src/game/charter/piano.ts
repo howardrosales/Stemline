@@ -1,6 +1,8 @@
 /**
  * What a hand charter does for piano, using what the transcription (Transkun)
- * knows: which keys were struck together, how hard, and which note is on top.
+ * knows: which keys were struck, which together, how hard, and which is on top.
+ *   - the notes are the keys that were struck: the audio only says the stem is
+ *     really playing there, so a soft or pedalled attack is not lost;
  *   - a chord is made of keys struck together, never of keys still ringing;
  *   - the two hands merely coinciding is a two-thumb hit only on the strong
  *     beats (or when it is hit hard), so chords stay an event;
@@ -8,7 +10,7 @@
  *   - chords use one thumb each side; single notes are hand positions, shared
  *     with bass and guitar (`bass.ts`), as are the two-thumb speed limits.
  */
-import { BASS_LIMITS, bassLanes } from './bass';
+import { BASS_LIMITS, bassDynamics, bassLanes } from './bass';
 import type { SpeedLimits } from './bass';
 import type { PatternBars, SourceEvent } from './common';
 import { STROKE_SEC, strokeAt } from './guitar';
@@ -27,10 +29,24 @@ export function melodyNote(pitches: readonly number[]): number {
   return sorted[sorted.length - 1] ?? -1;
 }
 
-/**
- * The keys struck at `t`. `chord`: a triad, or two notes far enough apart to be
- * two hands. `dyad`: that chord is only two different notes.
- */
+/** Keys this close to the loudest one of a grid line are struck with it (s). */
+const ROLL_SEC = 0.05;
+/** Furthest a key may sit from the grid line it is charted on (s). */
+const REACH_SEC = 0.07;
+/** Largest constant offset between the keys and the grid that is taken out (s). */
+const MAX_LAG_SEC = 0.05;
+
+/** Different notes, octaves counted once. */
+const noteCount = (pitches: readonly number[]) => new Set(pitches.map((p) => p % 12)).size;
+
+/** `chord`: a triad, or two notes far enough apart to be two hands. `dyad`: only two notes. */
+function shapeOfKeys(pitches: readonly number[]): { chord: boolean; dyad: boolean } {
+  const notes = noteCount(pitches);
+  const chord = notes >= 3 || (notes === 2 && Math.max(...pitches) - Math.min(...pitches) >= 7);
+  return { chord, dyad: chord && notes === 2 };
+}
+
+/** The keys struck at `t`, or else the ringing one that names the pitch. */
 export function pianoHarmony(
   sorted: SourceEvent[],
   t: number,
@@ -40,10 +56,8 @@ export function pianoHarmony(
   const near = stroke.length ? stroke : sorted.filter((e) => e.onset <= t + 0.02 && (e.offset ?? e.onset) >= t + 0.04);
   const pitches = near.flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
   if (!pitches.length) return { root: -1, chord: false, dyad: false };
-  const classes = new Set(pitches.map((p) => p % 12)).size;
-  const span = Math.max(...pitches) - Math.min(...pitches);
-  const chord = stroke.length > 0 && (classes >= 3 || (classes === 2 && span >= 7));
-  return { root: melodyNote(pitches), chord, dyad: chord && classes === 2 };
+  const shape = stroke.length ? shapeOfKeys(pitches) : { chord: false, dyad: false };
+  return { root: melodyNote(pitches), ...shape };
 }
 
 /**
@@ -65,12 +79,77 @@ export function pianoStrokes(sorted: readonly SourceEvent[]): SourceEvent[] {
   return out;
 }
 
+/**
+ * Puts the transcribed keys on the grid. Each key belongs to its nearest 16th
+ * line only, so one stroke can never make two notes. A line with a key on it is
+ * a note when the stem is audible there; a line without one is not (a peak no
+ * key explains is bleed or pedal noise). A ghost stroke also needs the audio to
+ * have found it, and never lands on an off-16th. `sorted` is in onset order.
+ */
+export function pianoStrikes(
+  slots: Slot[],
+  sorted: readonly SourceEvent[],
+  period: number,
+  gate: number,
+): void {
+  const reach = Math.min(REACH_SEC, period / 8);
+  const lines: SourceEvent[][] = slots.map(() => []);
+  /** How far after its nearest grid line each key was struck (negative: before). */
+  const late: number[] = [];
+  let i = 0;
+  for (const e of sorted) {
+    while (i + 1 < slots.length && Math.abs(slots[i + 1].t - e.onset) <= Math.abs(slots[i].t - e.onset)) i++;
+    late.push(slots.length ? e.onset - slots[i].t : Infinity);
+  }
+  // The grid is lined up on audio peaks, which trail a soft attack: match the
+  // keys with that constant offset taken out, or a whole part can miss its lines.
+  const near = late.filter((d) => Math.abs(d) <= reach * 1.5).sort((a, b) => a - b);
+  const lag = Math.max(-MAX_LAG_SEC, Math.min(MAX_LAG_SEC, near[near.length >> 1] ?? 0));
+  i = 0;
+  for (const e of sorted) {
+    const t = e.onset - lag;
+    while (i + 1 < slots.length && Math.abs(slots[i + 1].t - t) <= Math.abs(slots[i].t - t)) i++;
+    if (slots.length && Math.abs(slots[i].t - t) <= reach) lines[i].push(e);
+  }
+
+  const marks = [...bassDynamics(pianoStrokes(sorted))];
+  slots.forEach((s, k) => {
+    const keys = lines[k];
+    let loudest = keys[0];
+    for (const e of keys) if ((e.velocity ?? 0) > (loudest.velocity ?? 0)) loudest = e;
+    const pitches = keys.flatMap((e) =>
+      e.pitch !== undefined && Math.abs(e.onset - loudest.onset) <= ROLL_SEC ? [e.pitch] : [],
+    );
+    // The stroke's mark: a stroke starts at most STROKE_SEC before any of its keys.
+    const mark =
+      loudest && marks.find(([m]) => loudest.onset - m.onset >= 0 && loudest.onset - m.onset <= STROKE_SEC)?.[1];
+    const audible = s.t >= 0 && s.level > gate * 0.5;
+    const ghost = mark === 'ghost' && (!s.on || k % 2 === 1);
+    s.on = pitches.length > 0 && audible && !ghost;
+    // Off too when it is not a note, so a repeated bar cannot vote one in.
+    s.heard = s.backed = s.on;
+    s.accent = s.on && mark === 'accent';
+    s.root = s.on ? melodyNote(pitches) : -1;
+    s.keys = s.on ? noteCount(pitches) : 0;
+    const shape = s.on ? shapeOfKeys(pitches) : { chord: false, dyad: false };
+    s.chord = shape.chord;
+    s.dyad = shape.dyad;
+  });
+}
+
 /** Where slot `i` sits in its bar, and how long that bar is (16ths). */
 function inBar(i: number, phase: number, patterns?: PatternBars): { at: number; length: number } {
   const length = patterns?.length ?? 16;
   let origin = patterns?.starts[0] ?? phase * 4;
   for (const start of patterns?.starts ?? []) if (start <= i) origin = start;
   return { at: (((i - origin) % length) + length) % length, length };
+}
+
+/** Typical length of a 16th between the hits, so the same spacing always reads the same. */
+function sixteenthSec(hits: readonly Slot[]): number {
+  const steps = hits.slice(1).map((h, k) => (h.t - hits[k].t) / (h.i - hits[k].i));
+  steps.sort((a, b) => a - b);
+  return steps[steps.length >> 1] ?? 0;
 }
 
 /**
@@ -80,16 +159,21 @@ function inBar(i: number, phase: number, patterns?: PatternBars): { at: number; 
  *   - no chord pumping: an off-beat chord right beside another one is a single.
  */
 export function decidePianoChords(hits: Slot[], phase: number, patterns?: PatternBars): void {
-  hits.forEach((h, k) => {
-    if (!h.chord) return;
+  const step = sixteenthSec(hits);
+  const where = hits.map((h) => inBar(h.i, phase, patterns));
+  const allowed = hits.map((h, k) => {
+    if (!h.chord) return false;
     const prev = hits[k - 1];
-    const next = hits[k + 1];
-    const opensRun = next?.i === h.i + 1 && hits[k + 2]?.i === h.i + 2;
-    const { at, length } = inBar(h.i, phase, patterns);
+    const opensRun = hits[k + 1]?.i === h.i + 1 && hits[k + 2]?.i === h.i + 2;
+    const { at, length } = where[k];
     const strong = at === 0 || (length >= 16 && at === length / 2) || (at % 4 === 0 && Boolean(h.accent));
-    const pumping =
-      at % 4 !== 0 && [prev, next].some((n) => n?.chord && Math.abs(n.t - h.t) < CHORD_PUMP_SEC);
-    h.chord = (!prev || h.i - prev.i > 1) && !opensRun && (!h.dyad || strong) && !pumping;
+    return (!prev || h.i - prev.i > 1) && !opensRun && (!h.dyad || strong);
+  });
+  // Judged on `allowed`, so a chord already ruled out cannot cost its neighbour.
+  hits.forEach((h, k) => {
+    const beside = (j: number) =>
+      allowed[j] && Math.abs(hits[j].i - h.i) * step <= CHORD_PUMP_SEC + 0.01;
+    h.chord = allowed[k] && (where[k].at % 4 === 0 || !(beside(k - 1) || beside(k + 1)));
   });
 }
 

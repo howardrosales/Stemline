@@ -17,14 +17,15 @@
  * one and written sustains, and repeated bars may not gain an unheard note.
  *
  * The bass profile is also `mono`, and adds the rules in `bass.ts`. The piano
- * profile is `keys`, and adds the rules in `piano.ts`.
+ * profile is `keys`, and adds the rules in `piano.ts`: its transcription decides
+ * which notes exist.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
 import { GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed } from './bass';
 import type { SpeedLimits } from './bass';
 import { Voicing, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
-import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrokes } from './piano';
+import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes } from './piano';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano' | 'other';
 
@@ -112,6 +113,8 @@ export interface Slot {
   chord: boolean;
   /** Piano: the chord is only two different notes. */
   dyad?: boolean;
+  /** Piano: how many different notes this bar struck here. */
+  keys?: number;
   /** midi pitch, -1 unknown */
   root: number;
   /** This very bar has some sign of a note here (transcribed, or a clear peak). */
@@ -247,9 +250,9 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
 
   if (profile.mono) applyBassDynamics(slots, sorted);
   if (profile.fretted) markAccents(slots, sorted);
-  // Velocity: quiet accompaniment leaves the off-16ths, accents outlast their neighbours.
-  if (profile.keys) applyBassDynamics(slots, pianoStrokes(sorted));
-  muteRinging(slots, novelty, f, profile);
+  // Piano: the struck keys are the notes, so none of them is a "ringing" misread.
+  if (profile.keys && sorted.length) pianoStrikes(slots, sorted, grid.period, profile.gate);
+  else muteRinging(slots, novelty, f, profile);
   return slots;
 }
 
@@ -351,6 +354,7 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
         ? chordsHeard * 2 >= heardAs.length ? 'chord' : 'single'
         : undefined;
       for (const m of members) {
+        const struck = { chord: m.chord, dyad: Boolean(m.dyad) };
         // Never invent notes where this particular bar is silent.
         // Soft-attack parts may not gain a note the transcription does not have.
         // Transcription-assisted parts keep their own quiet notes, and gain one
@@ -366,6 +370,14 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
           // Keys need a clear majority: a tie must not turn single notes into chords.
           m.chord = profile.chords === 'poly' ? chordVotes * 2 > onCount : chordVotes * 2 >= onCount;
           m.dyad = dyadVotes * 2 > chordVotes;
+          if (profile.keys && m.backed) {
+            // Keys: what this bar struck stands. Repeats may only repair a
+            // dropped key, never turn one note into a chord or a chord into one.
+            const repaired = !struck.chord && chordVotes * 2 > onCount && (m.keys ?? 0) >= 2;
+            const full = dyadVotes * 2 <= chordVotes && chordVotes * 2 > onCount;
+            m.chord = struck.chord || repaired;
+            m.dyad = repaired ? m.dyad : struck.dyad && !full;
+          }
           // A transcribed bass or guitar note keeps its own pitch (that is the
           // chord change or turnaround); only a transcriber slip is corrected.
           const own = ownNote && m.root >= 0;

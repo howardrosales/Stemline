@@ -103,12 +103,20 @@ The rules a hand charter follows for keys, for two thumbs on 4 or 5 lanes. They 
 Transkun's notes (`events.piano`: onset, key release, pitch, velocity). The pip
 checkpoint does not extend offsets by the sustain pedal.
 
-- **Chords are struck together** (onsets within 35 ms): a triad, or two notes a fifth or
-  more apart. Keys that are only still ringing never make one.
+- **The struck keys are the notes** (`pianoStrikes`). Each transcribed onset belongs to its
+  nearest 16th line (within 70 ms or half a 16th, after removing a constant grid offset of up
+  to 50 ms). A line with a key is a note when the stem is audible there, however soft or
+  pedalled the attack. A peak with no key (drum bleed, pedal noise) is not a note. A ghost
+  stroke also needs an audio peak and never lands on an off-16th. The ringing filter used by
+  other parts is not applied. With no transcription, piano charts from the audio alone.
+- **Chords are struck together** (keys on one grid line within 50 ms of the loudest, so a
+  rolled chord counts): a triad, or two notes a fifth or more apart. Keys that are only still
+  ringing never make one.
 - **Chords are an event.** Where the hands merely coincide (two different notes), it is a
   two-thumb hit only on the bar line, the half bar, or an accented beat; otherwise the
   top note alone. No chord sits inside or opens a 16th run, and an off-beat chord within
-  0.3 s of another chord becomes a single.
+  0.3 s of another chord becomes a single (measured in whole 16ths, so every bar thins the
+  same way).
 - **Melody on top:** the highest key names the lane; an octave doubling or ghost on top
   is ignored.
 - **Dynamics:** as bass (quiet notes leave the off-16ths, accents outlast neighbours),
@@ -119,7 +127,9 @@ checkpoint does not extend offsets by the sustain pedal.
 - **Lanes:** single notes are hand positions (see bass). Chords put one thumb on each
   side of the highway, also when a 5-lane chart is viewed on 4 lanes, and sit further
   right the higher they are. The same bar always gets the same lanes.
-- **Fills survive repeats:** a transcribed note a bar really plays is never voted away.
+- **What a bar struck survives repeats:** its notes are never voted away, one key is never
+  turned into a chord, and a struck chord stays one. The vote only repairs a chord that lost
+  a key in one repeat (two different notes left).
 - **Harder tiers** keep hand positions: an added note takes the lane its pitch already
   has in that bar, or is left out.
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.

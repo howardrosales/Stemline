@@ -171,3 +171,72 @@ test('harder piano tiers keep each pitch on its Standard lane', () => {
     assert.equal(n.lane, laneOf.get(pitch), `pitch ${pitch} at ${n.spotTime}`);
   }
 });
+
+/** A 100 BPM song whose audio is supplied separately from its keys. */
+function chartStem(events: SourceEvent[], pcm: Float32Array, laneCount: LaneCount = 5) {
+  const beat = 0.6;
+  const duration = pcm.length / SR;
+  const result = chartSongFromAudio({
+    pcm: { piano: pcm },
+    events: { piano: events },
+    bpm: 100,
+    beats: Array.from({ length: BARS * 4 + 2 }, (_, i) => START + i * beat),
+    downbeats: Array.from({ length: BARS }, (_, i) => START + i * 4 * beat),
+    duration,
+    laneCount,
+  });
+  return result.stems.piano!;
+}
+
+test('a soft, pedalled attack the transcription heard is still a note', () => {
+  // Sustained level with no attacks at all: only the keys say what was played.
+  const duration = START + BARS * 2.4 + 1;
+  const pcm = new Float32Array(Math.ceil(duration * SR));
+  for (let k = Math.round(START * SR); k < pcm.length; k++) {
+    pcm[k] = 0.2 * Math.sin((2 * Math.PI * 262 * k) / SR);
+  }
+  const events: SourceEvent[] = Array.from({ length: BARS * 8 }, (_, i) => ({
+    onset: START + i * 0.3, offset: START + i * 0.3 + 0.25, pitch: 60 + [0, 4, 7, 4][i % 4], velocity: 70,
+  }));
+  assert.equal(touches(chartStem(events, pcm)).length, events.length);
+});
+
+test('a peak no key explains (bleed) is not a note', () => {
+  const beat = 0.6;
+  const duration = START + BARS * 4 * beat + 1;
+  const pcm = new Float32Array(Math.ceil(duration * SR));
+  const click = (t: number) => {
+    for (let k = 0; k < 0.08 * SR; k++) {
+      pcm[Math.round(t * SR) + k] += 0.3 * Math.exp(-k / SR / 0.03) * Math.sin((2 * Math.PI * 500 * k) / SR);
+    }
+  };
+  // Clicks on every 8th; keys only on the beats.
+  for (let i = 0; i < BARS * 8; i++) click(START + (i * beat) / 2);
+  const events: SourceEvent[] = Array.from({ length: BARS * 4 }, (_, i) => ({
+    onset: START + i * beat, offset: START + i * beat + 0.4, pitch: 64, velocity: 80,
+  }));
+  assert.equal(touches(chartStem(events, pcm)).length, events.length);
+});
+
+test('a struck chord stays a chord when only half the repeats have it', () => {
+  const triad = (b: number) => [60, 64, 67].map((p) => ({ b, len: 0.9, p }));
+  const part = (i: number) => [0, 1, 2, 3].flatMap((b) => (i % 2 && b === 1 ? [{ b, len: 0.9, p: 67 }] : triad(b)));
+  const list = touches(play(100, part, 5).notes);
+  assert.equal(list.length, BARS * 4);
+  for (const x of list) {
+    const n = Math.round((x.t - START) / 0.6);
+    const single = Math.floor(n / 4) % 2 === 1 && n % 4 === 1;
+    assert.equal(x.lanes.length, single ? 1 : 2, `beat ${n}`);
+  }
+});
+
+test('off-beat chords thin the same way every bar, at exactly the pumping distance', () => {
+  // At 100 BPM an 8th is 0.3 s, right on the limit.
+  const comp = () => [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [60, 64, 67].map((p) => ({ b: k / 2, len: 0.45, p })));
+  const { notes, beat } = play(100, comp, 5);
+  assert.equal(new Set(bars(notes, beat)).size, 1, bars(notes, beat).join(' | '));
+  for (const x of touches(notes)) {
+    const eighth = Math.round((x.t - START) / (beat / 2));
+    assert.equal(x.lanes.length, eighth % 2 ? 1 : 2, `8th ${eighth}`);
+  }
+});
