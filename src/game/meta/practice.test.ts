@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { commitDrillCleared, commitRun, deleteRecord, loadRecords, recordFor } from '../../audio/runRecords';
+import { commitDrillCleared, commitRun, deleteRecord, loadRecords } from '../../storage/records';
+import { recordFor } from './records';
 import { DEMO_SONGS } from '../demoSongs';
 import { advancePlayback, createInitialState, handleLanePress, getEffectiveLane, switchStem } from '../engine';
 import { buildReport } from '../scoring/report';

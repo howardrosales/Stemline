@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { BestMissesResult } from '../../audio/trackLibraryStorage';
+import type { BestMissesResult } from '../../storage/records';
 import type { GamePhase } from '../../game/types';
 import type { DrillView } from '../PracticeHud';
 import type { RunResult } from '../ResultsScreen';

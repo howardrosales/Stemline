@@ -1,6 +1,7 @@
 import { RefObject, useEffect } from 'react';
 import { heardSongTime } from '../../audio/outputLatency';
-import { loadRecords, recordFor } from '../../audio/runRecords';
+import { recordFor } from '../../game/meta/records';
+import { loadRecords } from '../../storage/records';
 import { StemAudioEngine } from '../../audio/stemSynth';
 import {
   COUNTDOWN_SECONDS,

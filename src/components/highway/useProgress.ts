@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { RecordsMap, loadRecords } from '../../audio/runRecords';
-import { loadBestMissesMap } from '../../audio/trackLibraryStorage';
-import { Career, loadCareer, localDay, saveCareer, withSetlist } from '../../game/meta/career';
+import { Career, localDay, withSetlist } from '../../game/meta/career';
+import type { RecordsMap } from '../../game/meta/records';
 import type { GamePhase } from '../../game/types';
+import { loadCareer, saveCareer } from '../../storage/career';
+import { loadBestMissesMap, loadRecords } from '../../storage/records';
 import type { EngineRefs } from './useEngineRefs';
 import type { LibraryStore } from './useLibraryStore';
 import { ratingOf, setlistSongs } from './helpers';
@@ -43,10 +44,16 @@ export function useProgress(refs: EngineRefs, library: LibraryStore, phase: Game
   }, [records, rendererRef, wakeRenderRef]);
 
   const reloadRecords = useCallback(() => setRecords(loadRecords()), []);
+  /** Records and fewest misses, after either was changed in storage. */
+  const reloadBests = useCallback(() => {
+    reloadRecords();
+    setBestMissesMap(loadBestMissesMap());
+  }, [reloadRecords]);
 
   return {
     records,
     reloadRecords,
+    reloadBests,
     bestMissesMap,
     setBestMissesMap,
     career,

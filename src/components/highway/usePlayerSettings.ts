@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ScrollPrefs, chooseSpeed, saveScrollPrefs, scrollSpeedFor } from '../../audio/scrollPrefs';
+import { ScrollPrefs, chooseSpeed, forgetSongSpeed, scrollSpeedFor } from '../../game/meta/scrollSpeed';
 import type { PlayableSongBundle } from '../../model/bundle';
-import { TierPrefs, saveTierPrefs } from '../../audio/tierPrefs';
-import { saveUserPrefs } from '../../audio/trackLibraryStorage';
+import { TierPrefs, forgetSongTier } from '../../game/meta/tierPrefs';
+import { saveScrollPrefs, saveTierPrefs, saveUserPrefs } from '../../storage/preferences';
 import {
   setLaneCount as applyLaneCount,
   setScrollSpeed as applyScrollSpeed,
@@ -64,6 +64,14 @@ export function usePlayerSettings(refs: EngineRefs) {
     },
     [commitScrollPrefs, stateRef]
   );
+
+  /** Drops a deleted song from the copies held here; storage is already clear of it. */
+  const dropSongChoices = useCallback((songId: string) => {
+    tierPrefsRef.current = forgetSongTier(tierPrefsRef.current, songId);
+    setTierPrefsState(tierPrefsRef.current);
+    scrollPrefsRef.current = forgetSongSpeed(scrollPrefsRef.current, songId);
+    setScrollPrefsState(scrollPrefsRef.current);
+  }, []);
 
   const [laneCount, setLaneCountState] = useState<LaneCount>(initialPrefs.laneCount);
   const changeLaneCount = useCallback(
@@ -157,6 +165,7 @@ export function usePlayerSettings(refs: EngineRefs) {
     scrollSpeed,
     setScrollSpeed,
     commitScrollPrefs,
+    dropSongChoices,
     changeScrollSpeed,
     laneCount,
     changeLaneCount,

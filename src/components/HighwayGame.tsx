@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { defaultScrollSpeed } from '../audio/scrollPrefs';
+import { defaultScrollSpeed } from '../game/meta/scrollSpeed';
 import { setGameplayActive } from '../background/pacing';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { BackendFilesModal } from './BackendFilesModal';
@@ -321,7 +321,7 @@ export function HighwayGame() {
       {phase === 'ended' && runResult && !settingsOpen && finale && (
         <Finale
           title={currentSong.title}
-          fullCombo={runResult.report.totalMissed === 0 && runResult.report.totalHits >= 20}
+          fullCombo={runResult.meta?.run.lamp === 'fc' || runResult.meta?.run.lamp === 'ap'}
           accent={STEM_THEMES[activeStem].accent}
           onDone={() => setFinale(false)}
         />

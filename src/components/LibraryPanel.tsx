@@ -12,9 +12,8 @@ import {
   removeSong,
   reportSong,
   restoreSong,
-  setLibraryCode,
-  setOwnerKey,
 } from '../library/api';
+import { setLibraryCode, setOwnerKey } from '../storage/preferences';
 import { ShareSongSheet } from './ShareSongSheet';
 import type { RealStemSongBundle } from '../model/bundle';
 import type { ImportOutcome } from '../model/importOutcome';

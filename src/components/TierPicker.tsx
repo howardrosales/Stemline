@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import { Lock } from 'lucide-react';
-import { UNLOCK_ACCURACY } from '../audio/tierPrefs';
+import { UNLOCK_ACCURACY } from '../game/meta/tierPrefs';
 import { FULL_PARTICIPATION } from '../game/meta/grade';
 import { TIERS, TIER_BLURBS, TIER_COLORS, TIER_NAMES, Tier } from '../game/tiers';
 

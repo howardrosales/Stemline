@@ -1,5 +1,7 @@
 import { RefObject, useCallback, useRef } from 'react';
-import { loadRecords, recordFor } from '../../audio/runRecords';
+import { recordFor } from '../../game/meta/records';
+import { readSceneTake, saveSceneTake } from '../../storage/preferences';
+import { loadRecords } from '../../storage/records';
 import { STEM_THEMES } from '../../game/rendering/atmosphere';
 import {
   IDLE_ROAD,
@@ -12,7 +14,6 @@ import { RunScorer, ScoreCallout } from '../../game/scoring/scorer';
 import { SPATIAL_STEM_ORDER, STEM_LABELS, StemId } from '../../game/types';
 import { RunHudHandle, paintStemMeter } from '../RunHud';
 import type { EngineRefs } from './useEngineRefs';
-import { SCENE_TAKE_KEY, readSceneTake } from './helpers';
 
 /**
  * The scorer for the current run and everything drawn from it: the HUD numbers,
@@ -75,11 +76,7 @@ export function useRunScoring(
     sceneUsedRef.current = true;
     // After the scene is dealt, so each run's growth starts from its own seed.
     roadRef.current.reset(roadPlan(song), sceneTakeRef.current);
-    try {
-      window.localStorage.setItem(SCENE_TAKE_KEY, String(sceneTakeRef.current + 1));
-    } catch {
-      // Private mode: the scene still changes, it just is not remembered.
-    }
+    saveSceneTake(sceneTakeRef.current + 1);
     setFinale(false);
     rendererRef.current?.refreshRoadSong();
     refreshRunUi();

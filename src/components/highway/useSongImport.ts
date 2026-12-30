@@ -1,6 +1,6 @@
 import { ChangeEvent, useCallback, useMemo, useRef } from 'react';
 import { importStemlineBatch } from '../../audio/bundleImport';
-import { saveStoredTracks } from '../../audio/trackLibraryStorage';
+import { saveStoredTracks } from '../../storage/tracks';
 import { addActivity, removeActivity, updateActivity } from '../../background/activity';
 import { beforeHeavyStep, createLock } from '../../background/pacing';
 import type { ImportOutcome } from '../../model/importOutcome';
@@ -129,7 +129,7 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
 
           const parts = [`Saved ${added.length} ${added.length === 1 ? 'track' : 'tracks'}`];
           if (skipped) parts.push(`${skipped} skipped`);
-          if (failed.length > 0) parts.push(`${failed.length} skipped`);
+          if (failed.length > 0) parts.push(`${failed.length} failed`);
           const message = parts.join(' · ');
 
           // Select the newly uploaded track and preview it in the menu background,
@@ -144,7 +144,7 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
           const first = added[0];
           updateActivity(task, {
             title: added.length === 1 ? first.song.title : `${added.length} tracks`,
-            detail: storageFull ? 'Ready for this session, but browser storage is full.' : message,
+            detail: storageFull ? 'Ready for this session, but browser storage is full or blocked.' : message,
             state: storageFull ? 'error' : 'done',
             progress: null,
             action: idle

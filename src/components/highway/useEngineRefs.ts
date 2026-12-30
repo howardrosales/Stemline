@@ -1,10 +1,9 @@
 import { RefObject, useMemo, useRef, useState } from 'react';
-import { loadRecords } from '../../audio/runRecords';
-import { loadScrollPrefs, scrollSpeedFor } from '../../audio/scrollPrefs';
+import { scrollSpeedFor } from '../../game/meta/scrollSpeed';
 import type { StemAudioEngine } from '../../audio/stemSynth';
 import type { PlayableSongBundle } from '../../model/bundle';
-import { loadTierPrefs } from '../../audio/tierPrefs';
-import { loadUserPrefs } from '../../audio/trackLibraryStorage';
+import { loadScrollPrefs, loadTierPrefs, loadUserPrefs } from '../../storage/preferences';
+import { loadRecords } from '../../storage/records';
 import { DEMO_SONGS } from '../../game/demoSongs';
 import { createInitialState } from '../../game/engine';
 import type { HighwayRenderer } from '../../game/renderer';

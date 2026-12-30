@@ -1,7 +1,7 @@
 import { MouseEvent, useCallback } from 'react';
-import { scrollSpeedFor } from '../../audio/scrollPrefs';
+import { scrollSpeedFor } from '../../game/meta/scrollSpeed';
 import type { PlayableSongBundle } from '../../model/bundle';
-import { chooseTier } from '../../audio/tierPrefs';
+import { chooseTier } from '../../game/meta/tierPrefs';
 import { createInitialState } from '../../game/engine';
 import type { GamePhase } from '../../game/types';
 import type { Tier } from '../../game/tiers';

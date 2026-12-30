@@ -1,6 +1,6 @@
 import { RefObject, useCallback, useRef } from 'react';
-import { commitDrillCleared } from '../../audio/runRecords';
-import { ScrollPrefs, scrollSpeedFor } from '../../audio/scrollPrefs';
+import { ScrollPrefs, scrollSpeedFor } from '../../game/meta/scrollSpeed';
+import { commitDrillCleared } from '../../storage/records';
 import type { PlayableSongBundle } from '../../model/bundle';
 import { clearAllPressedLanes, createInitialState } from '../../game/engine';
 import {

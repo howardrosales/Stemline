@@ -3,7 +3,7 @@
  * causes a React re-render during play.
  */
 import { Ref, useImperativeHandle, useRef } from 'react';
-import { paceAt } from '../audio/runRecords';
+import { paceAt } from '../game/meta/records';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { RunScorer, streakStep } from '../game/scoring/scorer';
 import { StemId } from '../game/types';

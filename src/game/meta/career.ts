@@ -1,11 +1,9 @@
 /**
  * The reasons to come back: a day streak, three daily goals and a career level.
- * Stored on this device only (localStorage).
+ * Stored on this device only (see storage/career.ts).
  */
 import type { RunReport } from '../scoring/report';
 import { GRADE_ORDER, Grade } from './grade';
-
-const KEY = 'stemline-career-v1';
 
 /** A run has to be a real attempt to count for streaks and goals. */
 export const MIN_RUN_HITS = 16;
@@ -224,27 +222,4 @@ export function applyRun(
     streakDay,
     levelUp: level > levelFor(career.xp).level ? level : null,
   };
-}
-
-export function loadCareer(): Career {
-  try {
-    const raw = JSON.parse(window.localStorage.getItem(KEY) ?? 'null') as Partial<Career> | null;
-    if (!raw || typeof raw !== 'object') return emptyCareer();
-    const base = emptyCareer();
-    return {
-      ...base,
-      ...raw,
-      goals: Array.isArray(raw.goals) ? raw.goals : [],
-    };
-  } catch {
-    return emptyCareer();
-  }
-}
-
-export function saveCareer(career: Career): void {
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(career));
-  } catch {
-    // Storage unavailable: progress just does not persist.
-  }
 }

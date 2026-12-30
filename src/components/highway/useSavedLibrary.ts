@@ -1,22 +1,14 @@
 import { MouseEvent, useCallback, useEffect, useState } from 'react';
 import { applyAudioCharts, measureSongBounds } from '../../audio/audioCharting';
 import { CHARTER_VERSION, CHART_REVISION } from '../../game/charter/charterVersion';
-import { chartSignature, deleteRecord, migrateRecordChart } from '../../audio/runRecords';
-import { forgetSongSpeed } from '../../audio/scrollPrefs';
-import { StemAudioEngine } from '../../audio/stemSynth';
 import type { RealStemSongBundle } from '../../model/bundle';
-import { forgetSongTier } from '../../audio/tierPrefs';
-import {
-  deleteBestMisses,
-  deleteStoredTrack,
-  loadBestMissesMap,
-  loadStoredTracks,
-  updateStoredSong,
-} from '../../audio/trackLibraryStorage';
 import { DEMO_SONGS } from '../../game/demoSongs';
 import { normalizeDrumClasses } from '../../game/drumClasses';
 import { BOUNDS_VERSION } from '../../game/songBounds';
 import { makeTwoThumbPlayable } from '../../game/twoThumbs';
+import { forgetBests, forgetSong } from '../../storage/forget';
+import { migrateRecords } from '../../storage/records';
+import { loadStoredTracks, updateStoredSong } from '../../storage/tracks';
 import type { BundleDecode } from './useBundleDecode';
 import type { EngineRefs } from './useEngineRefs';
 import type { LibraryStore } from './useLibraryStore';
@@ -48,8 +40,8 @@ export function useSavedLibrary({
 }: SavedLibraryOptions) {
   const { initialPrefs, initialBundle, stateRef, bundleRef } = refs;
   const { importedRef, setImportedBundles, setLibraryReady, selectionTickRef } = library;
-  const { reloadRecords, setBestMissesMap } = progress;
-  const { tierPrefsRef, scrollPrefsRef, commitTierPrefs, commitScrollPrefs } = settings;
+  const { reloadBests } = progress;
+  const { dropSongChoices } = settings;
   const { setBundleError } = bundles;
   const { selectAndPreviewBundle } = selection;
 
@@ -62,26 +54,27 @@ export function useSavedLibrary({
     [importedRef, setImportedBundles]
   );
 
-  /** Old best scores belong to the old chart. */
-  const forgetBests = useCallback((id: string) => {
-    deleteBestMisses(id);
-    deleteRecord(id);
-  }, []);
-
   // Re-chart tracks saved before the audio-driven engines, one at a time in the background.
   const upgradeSavedCharts = useCallback(
     async (stored: RealStemSongBundle[], cancelled: () => boolean) => {
-      for (const bundle of stored) {
+      for (const queued of stored) {
         if (cancelled()) return;
-        const stale = bundle.song.charterVersion !== CHARTER_VERSION;
-        // Charted already, but from before lead-in noise and silent tails were measured.
-        const unmeasured = bundle.song.bounds?.v !== BOUNDS_VERSION;
-        if (!stale && !unmeasured) continue;
+        const { id } = queued.song;
+        // Read afresh: it may have been deleted or re-charted since it was loaded.
+        const current = () => importedRef.current.find((b) => b.song.id === id);
+        const outdated = (s: RealStemSongBundle['song']) =>
+          s.charterVersion !== CHARTER_VERSION ||
+          // Charted already, but from before lead-in noise and silent tails were measured.
+          s.bounds?.v !== BOUNDS_VERSION;
+        if (!outdated(queued.song)) continue;
         // Decoding and charting would cause frame drops mid-song, so wait for a break.
         while (stateRef.current.phase === 'playing' && !cancelled()) {
           await nextSecond();
         }
         if (cancelled()) return;
+        const bundle = current();
+        if (!bundle || !outdated(bundle.song)) continue;
+        const stale = bundle.song.charterVersion !== CHARTER_VERSION;
         const song = stale
           ? await applyAudioCharts(
               bundle.song,
@@ -92,20 +85,20 @@ export function useSavedLibrary({
             )
           : await measureSongBounds(bundle.song, bundle.audioBuffers, bundle.backingAudio);
         if (cancelled()) return;
-        if (song === bundle.song) continue;
-        replaceImported(song.id, (b) => ({ ...b, song }));
+        // Unchanged, or deleted or re-charted while this was working.
+        if (song === bundle.song || current() !== bundle) continue;
+        replaceImported(id, (b) => ({ ...b, song }));
         if (stale) {
-          forgetBests(song.id);
+          forgetBests(id);
         } else {
           // Only noise was removed: it is the same song, so the bests stay.
-          migrateRecordChart(song.id, chartSignature(bundle.song), chartSignature(song));
+          migrateRecords(bundle, { ...bundle, song });
         }
-        reloadRecords();
-        setBestMissesMap(loadBestMissesMap());
+        reloadBests();
         await updateStoredSong(song);
       }
     },
-    [forgetBests, reloadRecords, replaceImported, setBestMissesMap, stateRef]
+    [importedRef, reloadBests, replaceImported, stateRef]
   );
 
   const [rechartingId, setRechartingId] = useState<string | null>(null);
@@ -140,8 +133,7 @@ export function useSavedLibrary({
         const updated = { ...bundle, song };
         replaceImported(songId, () => updated);
         forgetBests(songId);
-        reloadRecords();
-        setBestMissesMap(loadBestMissesMap());
+        reloadBests();
         await updateStoredSong(song);
         if (stateRef.current.phase === 'title' && bundleRef.current.song.id === songId) {
           void selectAndPreviewBundle(updated, false);
@@ -150,16 +142,7 @@ export function useSavedLibrary({
         setRechartingId(null);
       }
     },
-    [
-      bundleRef,
-      forgetBests,
-      importedRef,
-      reloadRecords,
-      replaceImported,
-      selectAndPreviewBundle,
-      setBestMissesMap,
-      stateRef,
-    ]
+    [bundleRef, importedRef, reloadBests, replaceImported, selectAndPreviewBundle, stateRef]
   );
 
   const handleDeleteTrack = useCallback(
@@ -172,22 +155,10 @@ export function useSavedLibrary({
       importedRef.current = remainingImported;
       setImportedBundles(remainingImported);
 
-      try {
-        await deleteStoredTrack(targetId);
-      } catch {
-        // Non-fatal if browser storage refused deletion
-      }
-      StemAudioEngine.evictTrack(targetId);
-      forgetBests(targetId);
-      commitTierPrefs(forgetSongTier(tierPrefsRef.current, targetId));
-      commitScrollPrefs(forgetSongSpeed(scrollPrefsRef.current, targetId));
-      reloadRecords();
-      setBestMissesMap((prev) => {
-        if (!Object.prototype.hasOwnProperty.call(prev, targetId)) return prev;
-        const next = { ...prev };
-        delete next[targetId];
-        return next;
-      });
+      const deleted = forgetSong(targetId);
+      dropSongChoices(targetId);
+      reloadBests();
+      await deleted;
 
       if (bundleRef.current.song.id === targetId) {
         const fallback = remainingImported[0] ?? DEMO_SONGS[0];
@@ -196,18 +167,13 @@ export function useSavedLibrary({
     },
     [
       bundleRef,
-      commitScrollPrefs,
-      commitTierPrefs,
-      forgetBests,
+      dropSongChoices,
       importedRef,
-      reloadRecords,
-      scrollPrefsRef,
+      reloadBests,
       selectAndPreviewBundle,
       selectionTickRef,
-      setBestMissesMap,
       setBundleError,
       setImportedBundles,
-      tierPrefsRef,
     ]
   );
 

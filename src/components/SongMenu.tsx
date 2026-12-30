@@ -10,10 +10,10 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { RecordsMap, recordFor, recordKey } from '../audio/runRecords';
+import { RecordsMap, recordFor, recordKey } from '../game/meta/records';
 import { DrillSpot, savedSpots } from '../game/meta/practice';
 import { WeakSpots } from './WeakSpots';
-import { TierPrefs, playTier, unlockedTier } from '../audio/tierPrefs';
+import { TierPrefs, playTier, unlockedTier } from '../game/meta/tierPrefs';
 import { HighwaySong } from '../game/types';
 import { bundleArrangements } from '../game/tierEvents';
 import { TIER_COLORS, TIER_NAMES, Tier } from '../game/tiers';

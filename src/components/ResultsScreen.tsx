@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { ChevronDown, RotateCcw, Share2, Target } from 'lucide-react';
 import type { SongRecord } from '../model/records';
-import { BestMissesResult } from '../audio/trackLibraryStorage';
+import { BestMissesResult } from '../storage/records';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { CareerGain } from '../game/meta/career';
 import { LAMP_LABELS, RunGrade } from '../game/meta/grade';

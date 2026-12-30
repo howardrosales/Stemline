@@ -155,12 +155,12 @@ stem's notes at 90% accuracy). A re-charted or deleted song starts fresh.
 Earned feats and a summary of the last run are kept too (from this version on).
 
 ## Files
-`game/scoring/` (scorer, report) · `audio/runRecords.ts` ·
+`game/scoring/` (scorer, report) · `game/meta/records.ts`, `storage/records.ts` ·
 `game/rendering/atmosphere.ts` (venues), `road*.ts` (the road) · `components/RunHud.tsx`,
 `ResultsScreen.tsx`, `SongRecordLine.tsx`, `SongStatsModal.tsx` ·
-`game/scoring/achievements.ts` · `audio/scrollPrefs.ts`
+`game/scoring/achievements.ts` · `game/meta/scrollSpeed.ts`
 
-Tests: `npx tsx --test src/game/*.test.ts src/game/meta/*.test.ts src/library/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts`
+Tests: `npx tsx --test src/game/*.test.ts src/game/meta/*.test.ts src/library/*.test.ts src/audio/*.test.ts src/game/rendering/*.test.ts src/game/scoring/*.test.ts src/storage/*.test.ts`
 
 ## Grades and rating (`game/meta/grade.ts`)
 Grade from accuracy: C 62%, B 76%, A 86%, S 94%, SS 98%. A run that judged less

@@ -1,5 +1,5 @@
 /** One-line record shown under a track in the song menu. */
-import { RecordsMap, recordFor } from '../audio/runRecords';
+import { RecordsMap, recordFor } from '../game/meta/records';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { HighwaySong, SPATIAL_STEM_ORDER, STEM_LABELS } from '../game/types';
 import { GradeBadge } from './GradeBadge';
@@ -50,7 +50,8 @@ export function SongRecordLine({
       )}
       {bestMissed !== undefined && (
         <span className="text-[#38B2AC]">
-          {bestMissed === 0 ? 'Full combo' : `Best ${bestMissed} missed`}
+          {/* Misses only: a Full combo also needs no bad strums, and the badge shows that. */}
+          {bestMissed === 0 ? 'No misses' : `Best ${bestMissed} missed`}
         </span>
       )}
       {rec && (

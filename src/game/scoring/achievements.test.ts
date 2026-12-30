@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commitRun, loadRecords, recordFor } from '../../audio/runRecords';
+import { commitRun, loadRecords } from '../../storage/records';
+import { recordFor } from '../meta/records';
 import { DEMO_SONGS } from '../demoSongs';
 import { FEAT_RULES, featStatus, songLimits, stemGoals, suggestedGoals } from './achievements';
 import { buildReport } from './report';

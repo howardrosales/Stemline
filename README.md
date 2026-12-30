@@ -123,7 +123,8 @@ npm test
 - `src/game/rendering/` — `OffscreenCanvas` worker, painter (`paint/`), geometry, palette, stem venues (`atmosphere.ts`), and the road (`roadProgress.ts`, `roadGrowth.ts`, `roadStyle.ts`, `roadside.ts`, `roadWild.ts`, `roadSprites.ts`, `roadEvents.ts`)
 - `src/game/scoring/` — scoring engine and end-of-run reports
 - `src/game/meta/` — grades and rating, daily setlist and streak, practice drill rules
-- `src/audio/` — Web Audio stem playback (`engine/`), bundle loading (`zip/`), IndexedDB library storage, and local records
+- `src/audio/` — Web Audio stem playback (`engine/`) and bundle loading (`zip/`)
+- `src/storage/` — everything saved in the browser (tracks, records, preferences, career). Nothing else touches `localStorage` or IndexedDB; anything new saved per song is removed in `storage/forget.ts`
 - `src/library/` — browser client for the shared library and bundle repacking
 - `server.ts` & `server/library/` — web server and shared library API
 - `kaggle/` — companion stem separation / beat tracking pipeline files

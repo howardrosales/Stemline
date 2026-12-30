@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { X } from 'lucide-react';
-import { ScrollPrefs, forgetSongSpeed } from '../../audio/scrollPrefs';
+import { ScrollPrefs, forgetSongSpeed } from '../../game/meta/scrollSpeed';
 import type { EngineState, GamePhase, LaneCount } from '../../game/types';
 
 interface SettingsModalProps {

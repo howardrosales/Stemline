@@ -1,4 +1,5 @@
 /** Browser side of the shared song library. */
+import { getLibraryCode, getOwnerKey } from '../storage/preferences';
 
 export interface LibrarySong {
   id: string;
@@ -32,34 +33,10 @@ export class LibraryError extends Error {
   }
 }
 
-const CODE_KEY = 'stemline-library-code';
-const OWNER_KEY = 'stemline-owner-key';
-
-function read(storage: () => Storage, key: string): string {
-  try {
-    return storage().getItem(key) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function write(storage: () => Storage, key: string, value: string): void {
-  try {
-    if (value) storage().setItem(key, value);
-    else storage().removeItem(key);
-  } catch {
-    // Private mode: the value just has to be typed again next time.
-  }
-}
-
-export const setLibraryCode = (code: string) => write(() => localStorage, CODE_KEY, code.trim());
-/** The owner key only lasts for this tab. */
-export const setOwnerKey = (key: string) => write(() => sessionStorage, OWNER_KEY, key.trim());
-
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  const code = read(() => localStorage, CODE_KEY);
-  const key = read(() => sessionStorage, OWNER_KEY);
+  const code = getLibraryCode();
+  const key = getOwnerKey();
   if (code) headers.set('x-library-code', encodeURIComponent(code));
   if (key) headers.set('x-admin-key', encodeURIComponent(key));
 

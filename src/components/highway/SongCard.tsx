@@ -1,9 +1,9 @@
-import type { RecordsMap } from '../../audio/runRecords';
-import { recordFor, recordKey } from '../../audio/runRecords';
+import type { RecordsMap } from '../../game/meta/records';
+import { recordFor, recordKey } from '../../game/meta/records';
 import { CHARTER_VERSION, CHART_REVISION } from '../../game/charter/charterVersion';
-import { ScrollPrefs, scrollSpeedFor } from '../../audio/scrollPrefs';
+import { ScrollPrefs, scrollSpeedFor } from '../../game/meta/scrollSpeed';
 import type { PlayableSongBundle } from '../../model/bundle';
-import { TierPrefs, unlockedTier } from '../../audio/tierPrefs';
+import { TierPrefs, unlockedTier } from '../../game/meta/tierPrefs';
 import type { DrillSpot } from '../../game/meta/practice';
 import { bundleArrangements } from '../../game/tierEvents';
 import type { Tier } from '../../game/tiers';
