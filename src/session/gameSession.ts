@@ -60,7 +60,7 @@ export type Transition = 'launch' | 'pause' | 'resume' | 'restart' | 'toMenu' | 
 export type SessionChange = Transition | 'drillPass' | 'update';
 
 export interface DrillView {
-  /** The one part being practised. */
+  /** The one part being practiced. */
   stem: StemId;
   label: string;
   rate: number;
@@ -154,7 +154,7 @@ export interface SessionHost {
 }
 
 export interface LaunchOptions {
-  /** Practise this spot instead of playing the song. */
+  /** Practice this spot instead of playing the song. */
   spot?: DrillSpot;
   /** Decodes real stems. Resolves false when the launch should be abandoned. */
   decode?: (audio: SessionAudio, bundle: RealStemSongBundle) => Promise<boolean>;

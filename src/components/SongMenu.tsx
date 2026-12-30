@@ -189,7 +189,7 @@ export function SongMenu(props: SongMenuProps) {
               >
                 <Target className="h-3 w-3 shrink-0 text-[#E5A93C]" aria-hidden="true" />
                 <span className="truncate">
-                  {open.length === 1 ? '1 weak spot' : `${open.length} weak spots`} to practise
+                  {open.length === 1 ? '1 weak spot' : `${open.length} weak spots`} to practice
                 </span>
               </div>
             )}
@@ -251,7 +251,7 @@ export function SongMenu(props: SongMenuProps) {
             {/* Short screens keep the height for the buttons; their labels say what they are. */}
             <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium leading-tight text-[#F4F2ED]/55 compact:hidden">
               <Target className="h-3 w-3 shrink-0 text-[#E5A93C]" aria-hidden="true" />
-              {spots.length === 1 ? 'Weak spot' : 'Weak spots'} · tap to practise
+              {spots.length === 1 ? 'Weak spot' : 'Weak spots'} · tap to practice
             </p>
             <WeakSpots spots={spots} disabled={bundleLoading} onDrill={(spot) => props.onDrill(bundle, spot)} />
           </div>
