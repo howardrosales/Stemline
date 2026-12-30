@@ -17,6 +17,9 @@ export function sectionMultiplier(context: ChartContext, time: number): number {
   );
 }
 
+/** Tambourine, cowbell, vibraslap, shakers, congas and the like have no drum lane. */
+const isHandPercussion = (cls: number) => cls === 54 || cls === 56 || cls === 58 || (cls >= 60 && cls <= 81);
+
 /** Drums never hold; pitched notes are sized from their release. */
 function sustainFor(
   isDrum: boolean,
@@ -47,6 +50,7 @@ export function buildCandidates(
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     if (!Number.isFinite(ev.onset) || ev.onset < 0 || ev.onset >= duration) continue;
+    if (isDrum && isHandPercussion((ev as RawDrumEvent).class)) continue;
 
     const { spot, distMs } = findNearestSpot(spots, ev.onset, 0.004);
     if (distMs > config.snapToleranceMs) continue;

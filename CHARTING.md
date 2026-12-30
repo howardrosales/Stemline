@@ -11,6 +11,8 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/index.ts` | Shared beat grid, silent-stem detection, engine dispatch |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano, other (one pipeline, one profile each) |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
+| `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
+| `src/game/charter/drumPlayability.ts` | Two-thumb speed limits for Standard drums |
 | `src/game/charter/dsp.ts`, `common.ts` | FFT, onset features, beat tracking, helpers |
 | `src/game/charter/worker.ts` | Runs charting off the main thread |
 | `src/audio/audioCharting.ts` | Decode stems, run the worker, fall back safely |
@@ -63,6 +65,25 @@ adt-str writes its own class numbers, not General MIDI (50 = tambourine, 46 = cr
 They are converted once, when `analysis.json` is read, and marked `drumMap: "gm"`.
 Ride charts like a hat; hand percussion has no lane; crashes are only guessed from
 audio when there is no transcription.
+
+## Drum charting (`charter/drums.ts`)
+**With a transcription** it decides which piece was hit on which 16th line. Each event
+goes to one line only. The stem must be audibly playing there, and the audio still
+decides the exact time.
+
+- **Ghost notes** (kick, snare or tom under 45% of that piece's usual loud velocity) are left out.
+- A bar the model missed (no events, or it explains under 40% of the attacks) is read from
+  the audio as before. If that is true of the whole song, the transcription only adds pieces.
+- Repeated grooves are still unified, but a transcribed fill or variation is never erased.
+
+**Without a transcription** the three-band audio detector is used.
+
+**Speed limits** (`DRUM_LIMITS`, both cases): strikes 110 ms apart (140 ms when one thumb
+must play both), 7 in any second, 5.5 per second over 4 s, runs of at most 5 strikes under
+170 ms apart. Too-fast passages lose their weakest strikes: 16th double kick becomes 8ths.
+The bar line, beats, crashes and backbeat go last.
+
+These are tuned on synthesized drums with known notes, not on real separated stems.
 
 ## Updating saved tracks
 `CHARTER_VERSION` re-charts every saved track and clears its bests. Smaller engine
