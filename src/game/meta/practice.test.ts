@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { commitDrillCleared, commitRun, deleteRecord, loadRecords } from '../../storage/records';
-import { recordFor } from './records';
+import { commitDrillCleared, deleteRecord, loadRecords, saveRecord } from '../../storage/records';
+import { mergeRun, recordFor, recordKey } from './records';
 import { DEMO_SONGS } from '../demoSongs';
 import { advancePlayback, createInitialState, handleLanePress, getEffectiveLane, switchStem } from '../engine';
-import { buildReport } from '../scoring/report';
+import { RunReport, buildReport } from '../scoring/report';
 import { JudgedTarget, RunScorer } from '../scoring/scorer';
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
 import {
@@ -28,6 +28,11 @@ const store = new Map<string, string>();
   },
 };
 beforeEach(() => store.clear());
+
+/** Records a finished run, as the game does. */
+const commitRun = (chart: HighwaySong, report: RunReport) =>
+  saveRecord(recordKey(chart), mergeRun(chart, recordFor(loadRecords(), chart), report));
+
 
 /** The demo songs are one section long: repeat one to get six. */
 const demo = DEMO_SONGS[0].song;

@@ -1,12 +1,10 @@
 import type { PlayableSongBundle, RealStemSongBundle } from '../../model/bundle';
-import { playerRating } from '../../game/meta/grade';
-import { RecordsMap, songRatings } from '../../game/meta/records';
 import { TierPrefs, playTier, unlockedTier } from '../../game/meta/tierPrefs';
 import type { DrillSpot } from '../../game/meta/practice';
 import { getStartLeadInSec, shouldStartWithCountdown } from '../../game/engine';
 import type { HighwayRenderer } from '../../game/renderer';
 import { bundleArrangements } from '../../game/tierEvents';
-import { EngineState, SPATIAL_STEM_ORDER } from '../../game/types';
+import type { EngineState } from '../../game/types';
 import type { DrillView } from '../PracticeHud';
 
 /** How long the song menu stays mounted to animate away (see index.css). */
@@ -25,21 +23,11 @@ export interface Drill extends DrillSpot {
   view: DrillView;
 }
 
-export const ratingOf = (records: RecordsMap) => playerRating(songRatings(records));
-
 export function formatClock(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
   return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
-export function setlistSongs(bundles: readonly PlayableSongBundle[]) {
-  return bundles.map((b) => ({
-    id: b.song.id,
-    title: b.song.title,
-    stemCount: SPATIAL_STEM_ORDER.filter((s) => b.song.stems[s].length > 0).length,
-  }));
 }
 
 /** The chart of `bundle` at the tier the player picked. */

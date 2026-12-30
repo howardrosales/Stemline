@@ -1,5 +1,6 @@
 /** End of song: closing the state and counting what was hit. */
-import { EngineState, StemId } from '../types';
+import { EngineFeedbackEvent, EngineState, StemId } from '../types';
+import { EngineResult } from './result';
 
 export interface StemMissSummary {
   stem: StemId;
@@ -16,30 +17,54 @@ export interface SongSummary {
 }
 
 /**
- * Transitions the engine cleanly into the 'ended' phase when playback reaches song duration.
- * Any still-active holds on the active stem are finalized as hits instead of abandoned misses.
+ * Closes the run at `finishAt` (the end of the file, or earlier when only silence
+ * is left) and settles the sustains still running on the active stem: one still
+ * under a finger counts as carried and pays in full, one that was let go and not
+ * picked up again is a drop. The events report both, for scoring.
+ *
+ * They name no lanes, so nothing bursts at the receptors once the song is over,
+ * and the mix is left alone: a drop here does not cut the part as the music fades.
  */
-export function finalizeSongEnd(state: EngineState): EngineState {
+export function finalizeSongEnd(
+  state: EngineState,
+  finishAt: number = state.song.duration
+): EngineResult {
   const activeId = state.activeStem;
   const runtime = state.stems[activeId];
+  const events: EngineFeedbackEvent[] = [];
   let stems = state.stems;
 
   if (runtime.activeHolds.length > 0) {
     const noteStatus = { ...runtime.noteStatus };
     for (const hold of runtime.activeHolds) {
-      if (noteStatus[hold.noteId] === 'holding') {
-        noteStatus[hold.noteId] = hold.lifted ? 'missed' : 'hit';
-      }
+      if (noteStatus[hold.noteId] !== 'holding') continue;
+      const status = hold.lifted ? 'missed' : 'hit';
+      noteStatus[hold.noteId] = status;
+      events.push({
+        type: hold.lifted ? 'hold_fail' : 'hold_complete',
+        stem: activeId,
+        lanes: [],
+        songTime: finishAt,
+        chord: Boolean(hold.chordId),
+        holdSec: hold.lengthSec,
+        sustains: [
+          { noteId: hold.noteId, heldSec: hold.lifted ? (hold.liftedSec ?? 0) : hold.lengthSec },
+        ],
+        changedNotes: [{ id: hold.noteId, status }],
+      });
     }
     stems = { ...state.stems, [activeId]: { ...runtime, noteStatus, activeHolds: [] } };
   }
 
   return {
-    ...state,
-    phase: 'ended',
-    songTime: state.song.duration,
-    pressedLanes: Array(state.laneCount).fill(false),
-    stems,
+    state: {
+      ...state,
+      phase: 'ended',
+      songTime: finishAt,
+      pressedLanes: Array(state.laneCount).fill(false),
+      stems,
+    },
+    events,
   };
 }
 

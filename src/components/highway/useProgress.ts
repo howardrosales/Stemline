@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Career, localDay, withSetlist } from '../../game/meta/career';
-import type { RecordsMap } from '../../game/meta/records';
+import { Career, localDay, setlistSongs, withSetlist } from '../../game/meta/career';
+import { RecordsMap, ratingOf } from '../../game/meta/records';
 import type { GamePhase } from '../../game/types';
 import { loadCareer, saveCareer } from '../../storage/career';
 import { loadBestMissesMap, loadRecords } from '../../storage/records';
 import type { EngineRefs } from './useEngineRefs';
 import type { LibraryStore } from './useLibraryStore';
-import { ratingOf, setlistSongs } from './helpers';
 
 /** Saved records, fewest misses and career, as React sees them. */
 export function useProgress(refs: EngineRefs, library: LibraryStore, phase: GamePhase) {

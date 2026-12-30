@@ -2,7 +2,9 @@
  * The reasons to come back: a day streak, three daily goals and a career level.
  * Stored on this device only (see storage/career.ts).
  */
+import type { PlayableSongBundle } from '../../model/bundle';
 import type { RunReport } from '../scoring/report';
+import { SPATIAL_STEM_ORDER } from '../types';
 import { GRADE_ORDER, Grade } from './grade';
 
 /** A run has to be a real attempt to count for streaks and goals. */
@@ -75,6 +77,15 @@ function hash(text: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+
+/** The library as the setlist sees it. */
+export function setlistSongs(bundles: readonly PlayableSongBundle[]): SetlistSong[] {
+  return bundles.map((b) => ({
+    id: b.song.id,
+    title: b.song.title,
+    stemCount: SPATIAL_STEM_ORDER.filter((s) => b.song.stems[s].length > 0).length,
+  }));
 }
 
 /**

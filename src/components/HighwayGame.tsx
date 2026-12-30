@@ -12,7 +12,7 @@ import { CountdownOverlay, PausedOverlay } from './highway/GameOverlays';
 import { GameHud } from './highway/GameHud';
 import { SettingsModal } from './highway/SettingsModal';
 import { SongCard } from './highway/SongCard';
-import { ratingOf } from './highway/helpers';
+import { ratingOf } from '../game/meta/records';
 import { useBundleDecode } from './highway/useBundleDecode';
 import { useDrill } from './highway/useDrill';
 import { useEngineRefs } from './highway/useEngineRefs';

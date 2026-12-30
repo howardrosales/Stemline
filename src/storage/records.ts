@@ -3,15 +3,14 @@
  * What a run changes is decided in game/meta/records.ts.
  */
 import {
+  BestMissesResult,
   RecordsMap,
   chartSignature,
-  mergeRun,
+  compareMisses,
   recordFor,
   recordKey,
 } from '../game/meta/records';
-import type { RunGrade } from '../game/meta/grade';
 import { DrillSpot, markDrilled } from '../game/meta/practice';
-import type { RunReport } from '../game/scoring/report';
 import { bundleArrangements } from '../game/tierEvents';
 import type { PlayableSongBundle } from '../model/bundle';
 import type { HighwaySong } from '../game/types';
@@ -51,18 +50,11 @@ function writeRecords(map: RecordsMap): void {
   }
 }
 
-/** Saves a completed run. `previous` is the record as it stood before this run. */
-export function commitRun(
-  song: HighwaySong,
-  report: RunReport,
-  run?: RunGrade
-): { previous: SongRecord | null; record: SongRecord } {
+/** Stores the record a run produced (see game/meta/runResult.ts) under its key. */
+export function saveRecord(key: string, record: SongRecord): void {
   const records = loadRecords();
-  const previous = recordFor(records, song);
-  const record = mergeRun(song, previous, report, run);
-  records[recordKey(song)] = record;
+  records[key] = record;
   writeRecords(records);
-  return { previous, record };
 }
 
 /**
@@ -120,12 +112,6 @@ export function deleteRecord(songId: string): void {
   writeRecords(records);
 }
 
-export interface BestMissesResult {
-  best: number;
-  previousBest: number | null;
-  isNewBest: boolean;
-}
-
 export function loadBestMissesMap(): Record<string, number> {
   if (typeof window === 'undefined') return {};
   try {
@@ -150,11 +136,10 @@ export function loadBestMissesMap(): Record<string, number> {
  * `key` is the song's record key, so each tier has its own.
  */
 export function saveBestMisses(key: string, missed: number): BestMissesResult {
-  const cleanMissed = Math.max(0, Math.floor(Number.isFinite(missed) ? missed : 0));
   const map = loadBestMissesMap();
   const prev = Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
-  const isNewBest = prev === null || cleanMissed < prev;
-  const best = isNewBest ? cleanMissed : prev;
+  const result = compareMisses(prev, missed);
+  const { best, isNewBest } = result;
 
   if (typeof window !== 'undefined' && isNewBest) {
     try {
@@ -165,7 +150,7 @@ export function saveBestMisses(key: string, missed: number): BestMissesResult {
     }
   }
 
-  return { best, previousBest: prev, isNewBest };
+  return result;
 }
 
 export function deleteBestMisses(songId: string): void {

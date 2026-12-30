@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import type { BestMissesResult } from '../../storage/records';
+import type { BestMissesResult } from '../../game/meta/records';
+import type { RunResult } from '../../game/meta/runResult';
 import type { GamePhase } from '../../game/types';
 import type { DrillView } from '../PracticeHud';
-import type { RunResult } from '../ResultsScreen';
 import type { MenuTab } from '../SongMenu';
 
 /**

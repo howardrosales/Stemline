@@ -397,7 +397,7 @@ test('finalizeSongEnd completes active holds and computeSongSummary reports miss
   state = switchStem(state, 'bass').state;
   state = handleLanePress(state, 1, 1.0).state;
 
-  const ended = finalizeSongEnd(state);
+  const ended = finalizeSongEnd(state).state;
   assert.equal(ended.phase, 'ended');
   assert.equal(ended.songTime, song.duration);
   assert.equal(ended.stems.bass.noteStatus.b1, 'hit');
@@ -505,4 +505,45 @@ test('a second finger on a chord bar takes the sustain over', () => {
   const lifted = handleLaneRelease(second, 0, 1.3);
   assert.equal(lifted.events.length, 0);
   assert.ok(lifted.state.stems.bass.activeHolds.every((h) => h.triggerLane === 2));
+});
+
+/** The fixture's bass sustain, struck and still running. */
+function holdingBass() {
+  const start: EngineState = { ...createInitialState(makeFixtureSong(), 4, 1.0), phase: 'playing' };
+  const state = switchStem(start, 'bass').state;
+  const note = state.song.stems.bass[0];
+  const lane = getEffectiveLane(note.lane, 4, state.song.nativeLaneCount);
+  return { state: handleLanePress(state, lane, note.spotTime).state, note, lane };
+}
+
+test('a hold carried past the end is reported as completed, in full', () => {
+  const { state, note } = holdingBass();
+  // The song is cut off half way through the sustain.
+  const finishAt = note.spotTime + note.length / 2;
+  const { state: ended, events } = finalizeSongEnd(state, finishAt);
+
+  assert.equal(ended.phase, 'ended');
+  assert.equal(ended.songTime, finishAt);
+  assert.equal(ended.stems.bass.noteStatus[note.id], 'hit');
+  assert.deepEqual(ended.stems.bass.activeHolds, []);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'hold_complete');
+  assert.equal(events[0].songTime, finishAt);
+  assert.deepEqual(events[0].sustains, [{ noteId: note.id, heldSec: note.length }]);
+  assert.deepEqual(events[0].changedNotes, [{ id: note.id, status: 'hit' }]);
+  assert.deepEqual(events[0].lanes, [], 'no bursts after the song is over');
+
+  assert.deepEqual(finalizeSongEnd(ended, finishAt).events, [], 'reported once only');
+});
+
+test('a sustain let go and not picked up again is a drop when the song ends', () => {
+  const { state, note } = holdingBass();
+  const lifted = clearAllPressedLanes({ ...state, songTime: note.spotTime + 0.25 });
+  const { state: ended, events } = finalizeSongEnd(lifted, note.spotTime + 0.3);
+
+  assert.equal(ended.stems.bass.noteStatus[note.id], 'missed');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'hold_fail');
+  assert.ok(Math.abs(events[0].sustains![0].heldSec - 0.25) < 1e-9, 'only what was held');
+  assert.equal(ended.stems.bass.ducked, false, 'the mix is not cut as the music fades');
 });

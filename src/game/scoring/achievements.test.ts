@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commitRun, loadRecords } from '../../storage/records';
-import { recordFor } from '../meta/records';
+import { loadRecords, saveRecord } from '../../storage/records';
+import { mergeRun, recordFor, recordKey } from '../meta/records';
 import { DEMO_SONGS } from '../demoSongs';
 import { FEAT_RULES, featStatus, songLimits, stemGoals, suggestedGoals } from './achievements';
-import { buildReport } from './report';
+import { RunReport, buildReport } from './report';
+import { HighwaySong } from '../types';
 import { RunScorer } from './scorer';
 
 const song = DEMO_SONGS[0].song;
@@ -36,6 +37,10 @@ function perfectRun() {
   scorer.finish(song.duration);
   return { stem, report: buildReport(scorer) };
 }
+
+/** Records a finished run, as the game does. */
+const commitRun = (chart: HighwaySong, report: RunReport) =>
+  saveRecord(recordKey(chart), mergeRun(chart, recordFor(loadRecords(), chart), report));
 
 test('an unplayed song already lists what there is to achieve', () => {
   const feats = featStatus(song, null);

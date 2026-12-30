@@ -2,6 +2,10 @@ import { RefObject, useEffect } from 'react';
 import { heardSongTime } from '../../audio/outputLatency';
 import { recordFor } from '../../game/meta/records';
 import { loadRecords } from '../../storage/records';
+import { loadProgress, saveRun } from '../../storage/runs';
+import { localDay } from '../../game/meta/career';
+import { workOutRun } from '../../game/meta/runResult';
+import { buildReport } from '../../game/scoring/report';
 import { StemAudioEngine } from '../../audio/stemSynth';
 import {
   COUNTDOWN_SECONDS,
@@ -25,7 +29,6 @@ import type { ScreenState } from './useScreenState';
 import type { StemUi } from './useStemUi';
 import type { Transport } from './useTransport';
 import { END_FADE_SEC, formatClock, planStart } from './helpers';
-import { finishRun } from './finishRun';
 
 interface GameLoopOptions {
   refs: EngineRefs;
@@ -166,48 +169,40 @@ export function useGameLoop({
       advanceTo(s, nextTime);
     };
 
-    /** The music is over: settle held notes, score and save the run, show the wrap-up. */
+    /** The music is over: close the engine, score and save the run, show the wrap-up. */
     const endSong = (s: EngineState, finishAt: number, wrapped: boolean) => {
       if (wrapped || finishAt >= s.song.duration) audio.pause();
       else audio.fadeOut(END_FADE_SEC);
       countdownRef.current = 0;
       activePointersRef.current.clear();
-      const ended = { ...finalizeSongEnd(s), songTime: finishAt };
+      const { state: ended, events } = finalizeSongEnd(s, finishAt);
       stateRef.current = ended;
       setCountdownDisplay(null);
       const scorer = scorerRef.current;
       if (scorer) {
-        // Sustains still held when the song ends count as carried.
-        applyFeedbackEffects(
-          s.stems[s.activeStem].activeHolds
-            .filter((hold) => !hold.lifted)
-            .map((hold) => ({
-              type: 'hold_complete' as const,
-              stem: s.activeStem,
-              lanes: [],
-              songTime: finishAt,
-              chord: false,
-              holdSec: hold.lengthSec,
-              sustains: [{ noteId: hold.noteId, heldSec: hold.lengthSec }],
-            }))
-        );
-        const outcome = finishRun({
+        applyFeedbackEffects(events);
+        scorer.finish(finishAt);
+        const outcome = workOutRun({
           song: ended.song,
-          scorer,
+          report: buildReport(scorer),
           duration: finishAt,
           bundle: bundleRef.current,
           library: allBundlesRef.current,
           tierPrefs: tierPrefsRef.current,
+          saved: loadProgress(),
+          today: localDay(),
+          now: Date.now(),
         });
+        saveRun(outcome);
         if (outcome.career) setCareer(outcome.career);
-        if (outcome.best) {
-          const { key, result } = outcome.best;
-          setSummaryBest(result);
-          if (result.isNewBest) {
-            setBestMissesMap((prev) => ({ ...prev, [key]: result.best }));
+        if (outcome.bestMisses) {
+          const { key, ...best } = outcome.bestMisses;
+          setSummaryBest(best);
+          if (best.isNewBest) {
+            setBestMissesMap((prev) => ({ ...prev, [key]: best.best }));
           }
         }
-        if (outcome.saved) reloadRecords();
+        if (outcome.record) reloadRecords();
         if (outcome.unlockedPrefs) commitTierPrefs(outcome.unlockedPrefs);
         setRunResult(outcome.result);
         setFinale(true);

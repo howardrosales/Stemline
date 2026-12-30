@@ -5,10 +5,10 @@
 import { useState } from 'react';
 import { ChevronDown, RotateCcw, Share2, Target } from 'lucide-react';
 import type { SongRecord } from '../model/records';
-import { BestMissesResult } from '../storage/records';
+import type { BestMissesResult } from '../game/meta/records';
+import type { RunResult } from '../game/meta/runResult';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
-import { CareerGain } from '../game/meta/career';
-import { LAMP_LABELS, RunGrade } from '../game/meta/grade';
+import { LAMP_LABELS } from '../game/meta/grade';
 import { WeakSpot } from '../game/meta/practice';
 import { GradeBadge } from './GradeBadge';
 import { TIER_BLURBS, TIER_COLORS, TIER_NAMES, Tier } from '../game/tiers';
@@ -31,30 +31,6 @@ import {
   percent,
   useCountUp,
 } from './summaryUi';
-
-export interface RunResult {
-  report: RunReport;
-  previous: SongRecord | null;
-  record: SongRecord | null;
-  duration: number;
-  meta?: {
-    run: RunGrade;
-    rating: number;
-    ratingGain: number;
-    /** The next mark within reach, in words. */
-    target: string | null;
-    gain: CareerGain;
-    weak: WeakSpot | null;
-    tier: {
-      /** The tier this run was played on. */
-      played: Tier;
-      /** Just unlocked by this run. */
-      opened: Tier | null;
-      /** The next tier, when this song has one and it is still closed. */
-      locked: Tier | null;
-    };
-  };
-}
 
 function offsetText(ms: number): string {
   const v = Math.round(ms);
@@ -400,8 +376,10 @@ export function ResultsScreen({
                     </span>
                   ) : previous ? (
                     `Your best: ${num(previous.bestScore)}`
-                  ) : (
+                  ) : report.totalHits > 0 ? (
                     'First score on the board'
+                  ) : (
+                    'Nothing hit, so nothing saved'
                   )}
                 </div>
               </div>

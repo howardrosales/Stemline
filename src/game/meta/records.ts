@@ -4,7 +4,7 @@ import { RECORD_COVERAGE, RunReport } from '../scoring/report';
 import { PACE_STEP_SEC } from '../scoring/scorer';
 import { songIdOf, songKey } from '../../storage/keys';
 import type { LastRun, SongRecord } from '../../model/records';
-import { RunGrade, bestGrade, bestLamp } from './grade';
+import { RunGrade, bestGrade, bestLamp, playerRating } from './grade';
 import { mergeWeakSpots } from './practice';
 
 export type RecordsMap = Record<string, SongRecord>;
@@ -28,15 +28,30 @@ export function songRatings(records: RecordsMap): number[] {
   return [...best.values()];
 }
 
+export const ratingOf = (records: RecordsMap) => playerRating(songRatings(records));
+
+export interface BestMissesResult {
+  best: number;
+  previousBest: number | null;
+  isNewBest: boolean;
+}
+
+/** How a completed run's missed count stands against the fewest so far. */
+export function compareMisses(previousBest: number | null, missed: number): BestMissesResult {
+  const clean = Math.max(0, Math.floor(Number.isFinite(missed) ? missed : 0));
+  const isNewBest = previousBest === null || clean < previousBest;
+  return { best: isNewBest ? clean : previousBest, previousBest, isNewBest };
+}
+
 /** The record for this exact chart, if there is one. */
 export function recordFor(records: RecordsMap, song: HighwaySong): SongRecord | null {
   const rec = records[recordKey(song)];
   return rec && rec.chart === chartSignature(song) ? rec : null;
 }
 
-function summarise(report: RunReport): LastRun {
+function summarise(report: RunReport, at: number): LastRun {
   return {
-    at: Date.now(),
+    at,
     score: report.score,
     accuracy: report.accuracy,
     bestStreak: report.bestStreak,
@@ -63,7 +78,8 @@ export function mergeRun(
   song: HighwaySong,
   previous: SongRecord | null,
   report: RunReport,
-  run?: RunGrade
+  run?: RunGrade,
+  at: number = Date.now()
 ): SongRecord {
   const isBest = !previous || report.score > previous.bestScore;
 
@@ -92,7 +108,7 @@ export function mergeRun(
     stemAccuracy,
     recent: [...(previous?.recent ?? []), report.score].slice(-8),
     feats: [...new Set([...(previous?.feats ?? []), ...report.feats.map((f) => f.name)])],
-    last: summarise(report),
+    last: summarise(report, at),
     grade: run ? bestGrade(previous?.grade, run.grade) : previous?.grade,
     lamp: run ? bestLamp(previous?.lamp, run.lamp) : previous?.lamp,
     rating: run ? Math.max(previous?.rating ?? 0, run.rating) : previous?.rating,

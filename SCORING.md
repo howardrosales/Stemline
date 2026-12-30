@@ -18,6 +18,8 @@ Chords pay up to 2x.
 - Points tick up while the note is held: 60 per second x the current multiplier.
 - Lifting within 120 ms of the tail end counts as carried and pays in full (never more
   than 40% of a short sustain). Holding past the end costs nothing.
+- A sustain still held when the song ends counts as carried and pays in full. One that was
+  let go and not picked up again by then is a drop.
 - Lifting earlier keeps what you earned. The part is cut until the next hit, but the
   streak, meter, lock and road are untouched, and it is not a miss in your accuracy.
   It does forfeit the *Clean take* and *Iron grip* feats.
