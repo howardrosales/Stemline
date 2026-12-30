@@ -1,8 +1,9 @@
 # Audio-driven charting (charter v2)
 
 Imported songs are now charted from the **stem audio**. The transcription in
-`analysis.json` supplies pitch and drum class. `game/charting.ts` is still used
-as the fallback when a stem has no audio or cannot be decoded.
+`analysis.json` supplies pitch and drum class. The analysis-only engine
+(`game/charter/analysis/`, imported through `game/charting.ts`) is still used as the
+fallback when a stem has no audio or cannot be decoded.
 
 ## Files
 | File | Role |
@@ -13,6 +14,24 @@ as the fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/dsp.ts`, `common.ts` | FFT, onset features, beat tracking, helpers |
 | `src/game/charter/worker.ts` | Runs charting off the main thread |
 | `src/audio/audioCharting.ts` | Decode stems, run the worker, fall back safely |
+
+## Analysis-only fallback (`charter/analysis/`)
+Each stem runs through these in order (`stem.ts`):
+
+| File | Step |
+|---|---|
+| `index.ts` | `buildChartFromAnalysis`: sanitize, build the shared context, chart each stem |
+| `grid.ts` | 4-spot snap grid and bar position |
+| `events.ts` | Dedupe, prune overtones, monophonic bass |
+| `candidates.ts` | Events to notes: snap, gate, map lane, size sustain |
+| `holds.ts` | One hold per spot, no overlapping holds |
+| `patterns.ts` | Riff phrases and repeated grooves |
+| `density.ts` | Stray 16ths, pacing, per-beat and per-bar caps |
+| `collisions.ts` | Lane collisions, keeping pitch order |
+| `touchBudget.ts` | Two thumbs across held notes (after `enforceMobileGroupLimit`) |
+
+`config.ts`, `types.ts`, `lanes.ts`, `sections.ts` and `priority.ts` hold the tuning
+values, shapes, lane mapping, density signals and the "which note wins" rule.
 
 Saved library tracks are re-charted automatically on first load (their best
 scores are cleared, since the notes change). The saved records do not contain the
