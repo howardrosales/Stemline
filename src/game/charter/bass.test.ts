@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  BASS_LIMITS, applyBassDynamics, bassDynamics, bassLanes, cleanBassEvents, dropBassOvertones, limitBassSpeed,
+  BASS_LIMITS, applyBassDynamics, bassDynamics, bassLanes, cleanBassEvents, dropBassOvertones, limitSpeed,
 } from './bass';
 import { arrangements } from '../tiers';
 import type { ChartNote, HighwaySong } from '../types';
@@ -41,7 +41,7 @@ test('one bass note at a time: the loudest wins, the fundamental on a tie', () =
 test('a fast 16th stream is thinned to two-thumb limits, the same in every bar', () => {
   for (const bpm of [100, 120, 135, 160]) {
     const list = slots(bpm, 12, (_, k) => (k % 8 < 4 ? 28 : 35));
-    limitBassSpeed(list, 0);
+    limitSpeed(list, 0);
     assertPlayable(list);
     const bar = (b: number) => list.slice(b * 16, b * 16 + 16).map((s) => Number(s.on)).join('');
     for (let b = 2; b < 11; b++) assert.equal(bar(b), bar(1), `${bpm} BPM, bar ${b}`);
@@ -51,7 +51,7 @@ test('a fast 16th stream is thinned to two-thumb limits, the same in every bar',
 
 test('a line that is already comfortable is left alone', () => {
   const list = slots(170, 8, (_, k) => (k % 2 ? null : 28));
-  limitBassSpeed(list, 0);
+  limitSpeed(list, 0);
   assert.equal(list.filter((s) => s.on).length, 64);
 });
 
@@ -103,7 +103,7 @@ test('thinning keeps an accented 16th, and still keeps every beat', () => {
   const thinned = (accent: boolean) => {
     const list = slots(100, 8, (_, k) => 28 + k);
     for (const s of list) s.accent = accent && s.i % 16 === 15;
-    limitBassSpeed(list, 0);
+    limitSpeed(list, 0);
     assertPlayable(list);
     for (let k = 16; k < 32; k += 4) assert.ok(list[k].on);
     return list[31].on;

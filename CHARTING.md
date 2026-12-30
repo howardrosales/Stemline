@@ -11,6 +11,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/index.ts` | Shared beat grid, silent-stem detection, engine dispatch |
 | `src/game/charter/modelGrid.ts` | Beat This output to beat grid and bar lines |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano, other (one pipeline, one profile each) |
+| `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
@@ -71,9 +72,9 @@ Each stem runs through these in order (`stem.ts`):
 `config.ts`, `types.ts`, `lanes.ts`, `sections.ts` and `priority.ts` hold the tuning
 values, shapes, lane mapping, density signals and the "which note wins" rule.
 
-Saved library tracks are re-charted automatically on first load (their best
-scores are cleared, since the notes change). The saved records do not contain the
-transcription, so delete and re-import a song for the best chart.
+Saved library tracks are re-charted automatically when `CHARTER_VERSION` changes
+(their best scores are cleared, since the notes change). For smaller revisions, use
+"Update chart" on the song card.
 Built-in demo songs keep their hand-written charts.
 
 ## Note timing (`charter/timing.ts`)
@@ -83,7 +84,8 @@ onset, then to the grid. Soft parts ("other") ask the transcription first. Beat 
 follow the notes on them.
 
 ## Bass, piano and other: the transcription as second witness
-Guitar is charted from the audio alone (the transcription only names pitches).
+Guitar finds its notes in the audio; how the transcription shapes them is under
+**Guitar rules**.
 Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
 
 - keep a transcribed note in a quiet passage (half the usual loudness gate);
@@ -125,6 +127,27 @@ Bass only; guitar, piano, other and drums are charted as before.
   fast run on one lane is longer than in Standard. Two-thumb accents still use a second lane.
 - **Not measured yet:** the velocity thresholds are tuned on synthesized bass, not on real
   Harmonica output.
+
+## Guitar rules (`charter/guitar.ts`, the `fretted` profile)
+The rules a hand charter follows, for two thumbs on 4 or 5 lanes. Standard guitar only;
+the other parts are not affected.
+
+- **Chord or single note** comes from what Harmonica heard in that one stroke (onsets
+  within 35 ms). A chord is two or more pitches that are not just octaves. Each root's
+  strokes are judged together, so a dropped or invented string does not flip a chord.
+  With no transcription, the old "low, spaced stroke = power chord" guess is used.
+- **No chords inside 16th runs.** The same repeated stroke is voiced the same way.
+- **Hammer-ons and pull-offs:** one note flowing out of one other note, 1-5 semitones
+  away, on a beat or 8th, is kept even with no audio peak.
+- **Speed limits** (`GUITAR_LIMITS`): as bass (110 ms apart, 7 in any second, 5.75 per
+  second over 4 s, runs of at most 5), but up to 3 fast notes on one pitch so a gallop
+  survives. The bar line, beats and accents (Harmonica velocity) go last. Straight 8ths
+  are never thinned up to 170 BPM; above about 136 BPM, 16ths are left out.
+- **Hand positions:** within a bar the same note is the same lane and a higher note is
+  further right; repeated bars get identical lanes. Chords keep fixed shapes.
+- **Let-ring:** a written note that is heard ringing is held even when a rest follows.
+- **Not measured yet:** checked on synthesized guitar with known notes and noisy
+  transcriptions, not on real separated stems or real Harmonica output.
 
 ## Drum classes (`game/drumClasses.ts`)
 adt-str writes its own class numbers, not General MIDI (50 = tambourine, 46 = crash).
@@ -178,13 +201,13 @@ changes bump `CHART_REVISION` instead: the song card offers "Update chart" per s
 Tuning constants are at the top of `src/audio/engine/mixer.ts`.
 
 ## What has been validated
-- Guitar: note-for-note identical to the improved guitar charter on
-  "I Love Rock N Roll" (382/382 strikes, same time and lanes, 5 lanes).
+- Guitar: the earlier "382/382 identical on I Love Rock N Roll" check no longer applies.
+  The guitar rules above intentionally change chords, lanes and density (revision 9).
 - Bass, piano, other, drums: measured on 14 Slakh2100 multitrack songs
   (sample-library renders with exact MIDI), with exact, degraded and no
   transcription. Not yet tuned against real separated stems or real Harmonica
   output, so judge them by ear on your own songs.
-- Guitar and drum charts are unchanged by the bass / piano / other rules above.
+- Drum charts are unchanged by the bass / piano / other rules above.
 - The bass rules were checked on synthesized bass lines with known notes (speed limits,
   lane consistency, legato, ghost notes), not yet on real separated stems.
 

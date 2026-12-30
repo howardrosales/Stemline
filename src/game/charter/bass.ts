@@ -27,6 +27,14 @@ export const BASS_LIMITS = {
   maxRepeat: 2,
 } as const;
 
+export type SpeedLimits = { [K in keyof typeof BASS_LIMITS]: number };
+
+/**
+ * Standard guitar: the same two thumbs. Only the run on one note is longer, so
+ * a gallop (two 16ths and the 8th they land on) stays a gallop.
+ */
+export const GUITAR_LIMITS: SpeedLimits = { ...BASS_LIMITS, maxRepeat: 3 };
+
 const SAME_ONSET_SEC = 0.045;
 
 /**
@@ -132,8 +140,8 @@ interface Timed {
 }
 
 /** Can `add` join the sorted, already playable `kept`? */
-function playable(kept: readonly Timed[], add: Timed): boolean {
-  const { minGap, burst, sustained, fastGap, maxRun, maxRepeat } = BASS_LIMITS;
+function playable(kept: readonly Timed[], add: Timed, limits: SpeedLimits): boolean {
+  const { minGap, burst, sustained, fastGap, maxRun, maxRepeat } = limits;
   let at = 0;
   while (at < kept.length && kept[at].t < add.t) at++;
   const prev = kept[at - 1];
@@ -178,11 +186,16 @@ function weight(inBar: number, changed: boolean, accent?: boolean): number {
 }
 
 /**
- * Switches off the notes two thumbs cannot fairly play. Each distinct bar is
+ * Switches off the notes two thumbs cannot fairly play (bass, and guitar). Each distinct bar is
  * thinned once, as if it looped, so a repeated riff always loses the same
  * notes; a last pass covers the joins between different bars.
  */
-export function limitBassSpeed(slots: Slot[], phase: number, patterns?: PatternBars): void {
+export function limitSpeed(
+  slots: Slot[],
+  phase: number,
+  patterns?: PatternBars,
+  limits: SpeedLimits = BASS_LIMITS,
+): void {
   const length = patterns?.length ?? 16;
   const starts = patterns?.starts ?? [];
   if (!patterns) for (let s = phase * 4; s + length <= slots.length; s += length) starts.push(s);
@@ -215,7 +228,7 @@ export function limitBassSpeed(slots: Slot[], phase: number, patterns?: PatternB
         let fits = true;
         for (let r = -reps; fits && r <= reps; r++) {
           const note = { t: bar[k].t - bar[0].t + r * span, root: bar[k].root };
-          fits = playable(trial, note);
+          fits = playable(trial, note, limits);
           if (fits) insert(trial, note);
         }
         if (!fits) continue;
@@ -233,7 +246,7 @@ export function limitBassSpeed(slots: Slot[], phase: number, patterns?: PatternB
     .filter(({ s }) => s.on)
     .sort((a, b) => b.w - a.w || a.s.t - b.s.t);
   for (const { s } of rest) {
-    if (playable(kept, s)) insert(kept, { t: s.t, root: s.root });
+    if (playable(kept, s, limits)) insert(kept, { t: s.t, root: s.root });
     else s.on = false;
   }
 }
@@ -259,7 +272,12 @@ const MAX_SHARED = 2;
  * lanes: the closest pitches share, preferring a pair rarely played back to
  * back. Null when that would not do, and the bar is split instead.
  */
-function shareLanes(hits: readonly Slot[], pitches: readonly number[], laneCount: number): number[][] | null {
+function shareLanes(
+  hits: readonly Slot[],
+  pitches: readonly number[],
+  laneCount: number,
+  limits: SpeedLimits,
+): number[][] | null {
   const groups = [...new Set(pitches)].sort((a, b) => a - b).map((p) => [p]);
   if (groups.length - laneCount > MAX_SHARED) return null;
   while (groups.length > laneCount) {
@@ -275,10 +293,10 @@ function shareLanes(hits: readonly Slot[], pitches: readonly number[], laneCount
       for (let k = 1; k < pitches.length; k++) {
         const together = merged.includes(pitches[k]) && merged.includes(pitches[k - 1]);
         if (together && pitches[k] !== pitches[k - 1]) turns++;
-        run = together && hits[k].t - hits[k - 1].t < BASS_LIMITS.fastGap ? run + 1 : 1;
+        run = together && hits[k].t - hits[k - 1].t < limits.fastGap ? run + 1 : 1;
         longest = Math.max(longest, run);
       }
-      if (longest > BASS_LIMITS.maxRepeat) continue;
+      if (longest > limits.maxRepeat) continue;
       if (turns * 10 + span < bestCost) {
         best = g;
         bestCost = turns * 10 + span;
@@ -303,6 +321,7 @@ export function bassLanes(
   phase: number,
   home: (pitch: number) => number,
   patterns?: PatternBars,
+  limits: SpeedLimits = BASS_LIMITS,
 ): number[][] {
   const length = patterns?.length ?? 16;
   const origin = patterns?.starts[0] ?? phase * 4;
@@ -361,7 +380,7 @@ export function bassLanes(
   };
 
   const lay = (from: number, to: number): void => {
-    const groups = shareLanes(hits.slice(from, to), pitches.slice(from, to), laneCount);
+    const groups = shareLanes(hits.slice(from, to), pitches.slice(from, to), laneCount, limits);
     if (!groups) {
       // Split at the bar position nearest the middle, keeping beats together.
       const mid = (hits[from].i + hits[to - 1].i) / 2;
