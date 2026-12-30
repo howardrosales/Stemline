@@ -1,7 +1,11 @@
-import type { PlayableSongBundle } from '../../audio/stemSynth';
+import type { PlayableSongBundle, RealStemSongBundle } from '../../audio/stemSynth';
+import { TierPrefs, playTier, unlockedTier } from '../../audio/tierPrefs';
 import { RecordsMap, songRatings } from '../../audio/runRecords';
 import { playerRating } from '../../game/meta/grade';
 import type { DrillSpot } from '../../game/meta/practice';
+import { getStartLeadInSec, shouldStartWithCountdown } from '../../game/engine';
+import type { HighwayRenderer } from '../../game/renderer';
+import { bundleArrangements } from '../../game/tierEvents';
 import { EngineState, SPATIAL_STEM_ORDER } from '../../game/types';
 import type { DrillView } from '../PracticeHud';
 
@@ -50,4 +54,41 @@ export function setlistSongs(bundles: readonly PlayableSongBundle[]) {
     title: b.song.title,
     stemCount: SPATIAL_STEM_ORDER.filter((s) => b.song.stems[s].length > 0).length,
   }));
+}
+
+/** The chart of `bundle` at the tier the player picked. */
+export function arrangedSong(prefs: TierPrefs, bundle: PlayableSongBundle) {
+  const id = bundle.song.id;
+  // Most songs are on Standard: nothing to work out.
+  if (Math.min(prefs.chosen[id] ?? 1, unlockedTier(prefs, id)) <= 1) return bundle.song;
+  const { songs, available } = bundleArrangements(bundle);
+  return songs[playTier(prefs, id, available)] ?? bundle.song;
+}
+
+/** True when the bundle has real audio that must be decoded before it can play. */
+export function hasAudioToDecode(bundle: PlayableSongBundle): bundle is RealStemSongBundle {
+  return (
+    'audioBuffers' in bundle &&
+    (Object.keys(bundle.audioBuffers).length > 0 || Boolean(bundle.backingAudio))
+  );
+}
+
+/**
+ * How a run from the top begins: with a 3-2-1 when notes would otherwise arrive
+ * too soon to read, and the song time it starts at.
+ */
+export function planStart(
+  state: EngineState,
+  speed: number,
+  geometry: ReturnType<HighwayRenderer['getGeometry']> | undefined
+) {
+  const useCountdown = shouldStartWithCountdown(
+    state.song,
+    state.activeStem,
+    speed,
+    geometry?.perspectiveRatio,
+    geometry?.lookaheadScale
+  );
+  const startTime = useCountdown ? 0 - getStartLeadInSec(state.song) : 0;
+  return { useCountdown, startTime };
 }
