@@ -1,0 +1,207 @@
+/** Note pass 1: perspective ribbons for sustained notes. */
+import { getEffectiveLane, projectTimeToDepth } from '../../engine';
+import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
+import {
+  HOLD_RIBBON_MISSED,
+  LANE_PALETTE,
+  MISSED_PALETTE,
+  darkRgba,
+  whiteRgba,
+} from '../palette';
+import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
+import { lowerBound } from '../sceneBuilder';
+import { AnyCanvasCtx, laneCenterX, trapezoidQuadPath } from './canvas';
+import type { NoteFrame } from './noteFrame';
+import type { ActiveHolds } from './sustains';
+
+/** The quad from a sustain's tail to its head, widened by `pad` on each side. */
+function ribbonPath(
+  ctx: AnyCanvasCtx,
+  tailX: number,
+  tailHalfW: number,
+  tailY: number,
+  headX: number,
+  headHalfW: number,
+  headY: number,
+  pad = 0
+): void {
+  trapezoidQuadPath(
+    ctx,
+    tailX - tailHalfW - pad,
+    tailX + tailHalfW + pad,
+    tailY,
+    headX - headHalfW - pad,
+    headX + headHalfW + pad,
+    headY
+  );
+}
+
+function fillWithAlpha(
+  ctx: AnyCanvasCtx,
+  style: string | CanvasGradient,
+  alpha: number
+): void {
+  ctx.fillStyle = style;
+  ctx.globalAlpha = alpha;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+export class HoldRibbons {
+  // Horizon-fade gradients, rebuilt only on resize.
+  private darkGrad: CanvasGradient | null = null;
+  private coreGrad: CanvasGradient | null = null;
+  private missedGrad: CanvasGradient | null = null;
+  private laneGrads: CanvasGradient[] = [];
+
+  buildGradients(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+    const fadeEndY = g.topY + g.depthSpan * 0.28;
+    const fadeIn = (from: string, to: string): CanvasGradient => {
+      const grad = ctx.createLinearGradient(0, g.topY, 0, fadeEndY);
+      grad.addColorStop(0, from);
+      grad.addColorStop(1, to);
+      return grad;
+    };
+
+    this.darkGrad = fadeIn('rgba(7, 9, 12, 0)', 'rgba(7, 9, 12, 0.72)');
+    this.coreGrad = fadeIn('rgba(244, 242, 237, 0)', 'rgba(244, 242, 237, 1)');
+    this.missedGrad = fadeIn('rgba(82, 88, 102, 0)', 'rgba(82, 88, 102, 1)');
+    this.laneGrads = LANE_PALETTE.map((pal) => {
+      const [r, gr, b] = pal.rgb;
+      return fadeIn(`rgba(${r},${gr},${b},0)`, `rgba(${r},${gr},${b},1)`);
+    });
+  }
+
+  /**
+   * Draws every sustain in view and records the held ones in `holds`.
+   * O(log H + K) via max-tail prefix binary search.
+   */
+  draw(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: NoteFrame, holds: ActiveHolds): void {
+    const { stem, songTime, lookahead, laneCount, maxSearchTime } = frame;
+    if (stem.holdCount === 0) return;
+    const q = g.perspectiveRatio;
+
+    let h = lowerBound(stem.holdMaxTailPrefix, songTime - 1.2, stem.holdCount);
+    for (; h < stem.holdCount; h++) {
+      if (stem.holdSpotTimes[h] > maxSearchTime) break;
+      const tailTime = stem.holdTailTimes[h];
+      if (tailTime < songTime - 1.2) continue;
+
+      const ni = stem.holdNoteIndices[h];
+      const status = frame.isTitle ? 0 : frame.statuses[ni];
+      if (status === NOTE_HIT) continue;
+
+      const spotTime = stem.spotTimes[ni];
+      const effLane = getEffectiveLane(stem.rawLanes[ni], laneCount, frame.nativeLaneCount);
+      // A held tail drains into the receptor, however early it was struck.
+      const headTime = status === NOTE_HOLDING ? songTime : spotTime;
+      if (status === NOTE_HOLDING) {
+        holds.mask |= 1 << effLane;
+        holds.start[effLane] = spotTime;
+        holds.end[effLane] = tailTime;
+        holds.tail[effLane] = projectTimeToDepth(tailTime, songTime, lookahead, q);
+      }
+
+      const headDepth = projectTimeToDepth(headTime, songTime, lookahead, q);
+      const tailDepth = projectTimeToDepth(tailTime, songTime, lookahead, q);
+      if (headDepth < -0.02 || tailDepth > g.exitCullDepth) continue;
+
+      this.drawRibbon(
+        ctx,
+        g,
+        frame,
+        effLane,
+        status,
+        frame.dropped[ni] === 1,
+        headDepth,
+        tailDepth
+      );
+    }
+  }
+
+  private drawRibbon(
+    ctx: AnyCanvasCtx,
+    g: HighwayGeometry,
+    frame: NoteFrame,
+    lane: number,
+    status: number,
+    dropped: boolean,
+    headDepth: number,
+    tailDepth: number
+  ): void {
+    // What was already played is gone: it never reappears below the line.
+    const headLimit = dropped ? 1 : g.exitCullDepth;
+    const clampedHead = headDepth > headLimit ? headLimit : headDepth;
+    const clampedTail = tailDepth < 0 ? 0 : tailDepth;
+    if (clampedHead <= clampedTail) return;
+
+    const { laneCount, stageAlpha, dimFactor } = frame;
+    const u = g.unitScale;
+    const headHalfSpanW = halfWidthAtDepth(g, clampedHead);
+    const tailHalfSpanW = halfWidthAtDepth(g, clampedTail);
+    const headX = laneCenterX(g, headHalfSpanW, lane, laneCount);
+    const tailX = laneCenterX(g, tailHalfSpanW, lane, laneCount);
+    const headY = depthToY(g, clampedHead);
+    const tailY = depthToY(g, clampedTail);
+
+    const headHalfW = ((headHalfSpanW * 2) / laneCount) * 0.15;
+    const tailHalfW = ((tailHalfSpanW * 2) / laneCount) * 0.14;
+
+    const isHolding = status === NOTE_HOLDING;
+    const isMissed = status === NOTE_MISSED;
+    const alpha = stageAlpha * (isHolding ? 0.94 : isMissed ? 0.45 : 0.80 * dimFactor);
+    const crossesHorizon = clampedTail < 0.28;
+
+    // Dark outer casing
+    ribbonPath(ctx, tailX, tailHalfW, tailY, headX, headHalfW, headY, 1.5 * u);
+    if (crossesHorizon && this.darkGrad) {
+      fillWithAlpha(ctx, this.darkGrad, alpha);
+    } else {
+      ctx.fillStyle = darkRgba(alpha * 0.72);
+      ctx.fill();
+    }
+
+    // Saturated perspective ribbon
+    ribbonPath(ctx, tailX, tailHalfW, tailY, headX, headHalfW, headY);
+    const laneGrad = crossesHorizon ? (isMissed ? this.missedGrad : this.laneGrads[lane]) : null;
+    fillWithAlpha(
+      ctx,
+      laneGrad ?? (isMissed ? HOLD_RIBBON_MISSED : LANE_PALETTE[lane].base),
+      alpha
+    );
+
+    // Inner bright core ribbon
+    ribbonPath(ctx, tailX, tailHalfW * 0.40, tailY, headX, headHalfW * 0.40, headY);
+    const coreAlpha = isHolding
+      ? 0.78 * stageAlpha
+      : isMissed
+        ? 0.08 * stageAlpha
+        : 0.38 * dimFactor * stageAlpha;
+    if (crossesHorizon && this.coreGrad) {
+      fillWithAlpha(ctx, this.coreGrad, coreAlpha);
+    } else {
+      ctx.fillStyle = whiteRgba(coreAlpha);
+      ctx.fill();
+    }
+
+    // Crisp 3D tail cap
+    if (tailDepth >= 0.01 && tailDepth <= g.exitCullDepth) {
+      const tailScale = tailHalfSpanW * g.invJudgeHalfW;
+      const capFade = tailDepth < 0.28 ? tailDepth / 0.28 : 1;
+      const capH = Math.max(1.2, 4.5 * tailScale * u);
+      trapezoidQuadPath(
+        ctx,
+        tailX - tailHalfW * 1.15,
+        tailX + tailHalfW * 1.15,
+        tailY - capH,
+        tailX - tailHalfW * 1.25,
+        tailX + tailHalfW * 1.25,
+        tailY + capH * 0.35
+      );
+      ctx.globalAlpha = stageAlpha * capFade;
+      ctx.fillStyle = isMissed ? MISSED_PALETTE.tailCap : LANE_PALETTE[lane].tailCap;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+}
