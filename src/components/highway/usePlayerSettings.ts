@@ -3,10 +3,6 @@ import { ScrollPrefs, chooseSpeed, forgetSongSpeed, scrollSpeedFor } from '../..
 import type { PlayableSongBundle } from '../../model/bundle';
 import { TierPrefs, forgetSongTier } from '../../game/meta/tierPrefs';
 import { saveScrollPrefs, saveTierPrefs, saveUserPrefs } from '../../storage/preferences';
-import {
-  setLaneCount as applyLaneCount,
-  setScrollSpeed as applyScrollSpeed,
-} from '../../game/engine';
 import { flowAt, flowFor } from '../../game/flow';
 import type { EngineState, LaneCount } from '../../game/types';
 import type { EngineRefs } from './useEngineRefs';
@@ -22,7 +18,7 @@ const motionDefault = (saved: boolean | undefined) =>
 /** Everything the player can set, applied to the running engine and saved. */
 export function usePlayerSettings(refs: EngineRefs) {
   const { initialPrefs, initialScrollPrefs, initialTierPrefs } = refs;
-  const { stateRef, rendererRef, drillRef, activePointersRef, wakeRenderRef } = refs;
+  const { session, rendererRef, wakeRenderRef } = refs;
 
   // --- Difficulty tiers -----------------------------------------------------
   const tierPrefsRef = useRef<TierPrefs>(initialTierPrefs);
@@ -40,7 +36,7 @@ export function usePlayerSettings(refs: EngineRefs) {
   // --- Scroll speed and lanes -----------------------------------------------
   const scrollPrefsRef = useRef<ScrollPrefs>(initialScrollPrefs);
   const [scrollPrefs, setScrollPrefsState] = useState<ScrollPrefs>(initialScrollPrefs);
-  const [scrollSpeed, setScrollSpeed] = useState<number>(stateRef.current.scrollSpeed);
+  const [scrollSpeed, setScrollSpeed] = useState<number>(session.state.scrollSpeed);
 
   /** Saves the scroll speed choices and applies the result to the selected song. */
   const commitScrollPrefs = useCallback(
@@ -48,21 +44,16 @@ export function usePlayerSettings(refs: EngineRefs) {
       scrollPrefsRef.current = next;
       setScrollPrefsState(next);
       saveScrollPrefs(next);
-      stateRef.current = applyScrollSpeed(
-        stateRef.current,
-        scrollSpeedFor(next, stateRef.current.song)
-      );
-      setScrollSpeed(stateRef.current.scrollSpeed);
-      wakeRenderRef.current();
+      session.setScrollSpeed(scrollSpeedFor(next, session.state.song));
     },
-    [stateRef, wakeRenderRef]
+    [session]
   );
 
   const changeScrollSpeed = useCallback(
     (speed: number) => {
-      commitScrollPrefs(chooseSpeed(scrollPrefsRef.current, stateRef.current.song, speed));
+      commitScrollPrefs(chooseSpeed(scrollPrefsRef.current, session.state.song, speed));
     },
-    [commitScrollPrefs, stateRef]
+    [commitScrollPrefs, session]
   );
 
   /** Drops a deleted song from the copies held here; storage is already clear of it. */
@@ -76,14 +67,12 @@ export function usePlayerSettings(refs: EngineRefs) {
   const [laneCount, setLaneCountState] = useState<LaneCount>(initialPrefs.laneCount);
   const changeLaneCount = useCallback(
     (count: LaneCount) => {
-      activePointersRef.current.clear();
-      stateRef.current = applyLaneCount(stateRef.current, count);
+      session.setLaneCount(count);
       setLaneCountState(count);
       saveUserPrefs({ laneCount: count });
       document.body.dataset.lanes = String(count);
-      wakeRenderRef.current();
     },
-    [activePointersRef, stateRef, wakeRenderRef]
+    [session]
   );
 
   // --- Timing ---------------------------------------------------------------
@@ -93,13 +82,10 @@ export function usePlayerSettings(refs: EngineRefs) {
     (ms: number) => {
       inputOffsetRef.current = ms;
       setInputOffsetMs(ms);
-      stateRef.current = {
-        ...stateRef.current,
-        inputOffsetSec: (ms / 1000) * (drillRef.current?.view.rate ?? 1),
-      };
+      session.setInputOffset(ms);
       saveUserPrefs({ inputOffsetMs: ms });
     },
-    [drillRef, stateRef]
+    [session]
   );
 
   // Players who already dialled in an offset keep their feel; everyone else gets

@@ -22,8 +22,8 @@ const countDuplicates = (n: number) => `${n} ${n === 1 ? 'duplicate' : 'duplicat
 
 /** Adds the player's own bundles to the library. */
 export function useSongImport({ refs, screen, library, bundles, selection }: SongImportOptions) {
-  const { stateRef } = refs;
-  const { settingsOpenRef, statsOpenRef, playerOpenRef, setMenuTab } = screen;
+  const { session } = refs;
+  const { statsOpenRef, playerOpenRef, setMenuTab } = screen;
   const { importedRef, setImportedBundles, selectionTickRef } = library;
   const { setBundleError } = bundles;
   const { selectAndPreviewBundle } = selection;
@@ -86,7 +86,7 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
             duplicates,
           } = await importStemlineBatch(
             files,
-            stateRef.current.laneCount,
+            session.state.laneCount,
             ({ phase: step, current, total, currentTitle }) => {
               if (step === 'done') return;
               const verb = step === 'reading' ? 'Reading' : 'Charting';
@@ -136,8 +136,8 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
           // unless the player has moved on to something else meanwhile.
           const idle =
             selectionTickRef.current === tick &&
-            stateRef.current.phase === 'title' &&
-            !settingsOpenRef.current &&
+            session.state.phase === 'title' &&
+            !session.view.settingsOpen &&
             !statsOpenRef.current &&
             !playerOpenRef.current &&
             !document.hidden;
@@ -179,9 +179,8 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
       selectionTickRef,
       setImportedBundles,
       setMenuTab,
-      settingsOpenRef,
       statsOpenRef,
-      stateRef,
+      session,
     ]
   );
 

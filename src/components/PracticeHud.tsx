@@ -1,19 +1,9 @@
 /** Controls for a practice drill, shown where the live score normally sits. */
 import { Minus, Play, Plus, X } from 'lucide-react';
-import { DRILL_PASS, DRILL_RATES, PassResult } from '../game/meta/practice';
+import { DRILL_PASS, DRILL_RATES } from '../game/meta/practice';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
-import { STEM_LABELS, StemId } from '../game/types';
-
-export interface DrillView {
-  /** The one part being practised. */
-  stem: StemId;
-  label: string;
-  rate: number;
-  pass: number;
-  last: PassResult | null;
-  /** Cleared at full speed: the loop waits for a choice. */
-  done: boolean;
-}
+import { STEM_LABELS } from '../game/types';
+import type { DrillView } from '../session/gameSession';
 
 const button =
   'flex h-10 min-w-10 items-center justify-center rounded-md bg-[#14181F]/90 text-[#F4F2ED]/85 hover:bg-[#1E242E] disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-[#E5A93C]';

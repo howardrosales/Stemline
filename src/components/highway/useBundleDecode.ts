@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import type { StemAudioEngine } from '../../audio/stemSynth';
+import type { SessionAudio } from '../../session/gameSession';
 import type { PlayableSongBundle, RealStemSongBundle } from '../../model/bundle';
 import { saveUserPrefs } from '../../storage/preferences';
 import type { EngineRefs } from './useEngineRefs';
@@ -53,7 +53,7 @@ export function useBundleDecode({ bundleRef }: EngineRefs) {
    * or another choice has since taken over, and the caller should stop.
    */
   const decode = useCallback(
-    async (audio: StemAudioEngine, bundle: RealStemSongBundle, isStale: () => boolean) => {
+    async (audio: SessionAudio, bundle: RealStemSongBundle, isStale: () => boolean) => {
       setDecoding({ id: bundle.song.id, title: bundle.song.title });
       try {
         await audio.decodeRealStems(bundle);

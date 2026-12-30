@@ -1,18 +1,17 @@
-import { RefObject, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { scrollSpeedFor } from '../../game/meta/scrollSpeed';
-import type { StemAudioEngine } from '../../audio/stemSynth';
 import type { PlayableSongBundle } from '../../model/bundle';
 import { loadScrollPrefs, loadTierPrefs, loadUserPrefs } from '../../storage/preferences';
 import { loadRecords } from '../../storage/records';
 import { DEMO_SONGS } from '../../game/demoSongs';
 import { createInitialState } from '../../game/engine';
 import type { HighwayRenderer } from '../../game/renderer';
-import type { EngineState } from '../../game/types';
-import { Drill, arrangedSong } from './helpers';
+import { GameSession } from '../../session/gameSession';
+import { arrangedSong } from './helpers';
 
 /**
- * What the player had saved at launch, and the mutable objects the 60fps loop
- * works on. The refs keep their identity for the life of the game, so callbacks
+ * What the player had saved at launch, and the session and objects the
+ * 60fps loop works on. The refs keep their identity for the life of the game, so callbacks
  * that depend on them never change.
  */
 export function useEngineRefs() {
@@ -28,36 +27,30 @@ export function useEngineRefs() {
   const initialTierPrefs = useMemo(() => loadTierPrefs(loadRecords()), []);
 
   // Built once: laying out a chart is too much work to repeat on every render.
-  const [stateRef] = useState<RefObject<EngineState>>(() => ({
-    current: createInitialState(
-      arrangedSong(initialTierPrefs, initialBundle),
-      initialPrefs.laneCount,
-      scrollSpeedFor(initialScrollPrefs, initialBundle.song)
-    ),
-  }));
+  const [session] = useState(
+    () =>
+      new GameSession(
+        createInitialState(
+          arrangedSong(initialTierPrefs, initialBundle),
+          initialPrefs.laneCount,
+          scrollSpeedFor(initialScrollPrefs, initialBundle.song)
+        )
+      )
+  );
 
   return {
     initialPrefs,
     initialBundle,
     initialScrollPrefs,
     initialTierPrefs,
-    stateRef,
+    /** The current run: engine state, countdown, held pointers and audio. */
+    session,
     /** The song selected on the menu, or being played. */
     bundleRef: useRef<PlayableSongBundle>(initialBundle),
     mountRef: useRef<HTMLDivElement | null>(null),
     rendererRef: useRef<HighwayRenderer | null>(null),
-    audioRef: useRef<StemAudioEngine | null>(null),
-    /** pointerId -> lane */
-    activePointersRef: useRef<Map<number, number>>(new Map()),
+    /** Set by the game loop: redraws after a change made while it is idle. */
     wakeRenderRef: useRef<() => void>(() => {}),
-    /**
-     * Seconds left on a 3-2-1 (start or resume). While above 0 the chart and audio
-     * are held and only the venue animates.
-     */
-    countdownRef: useRef<number>(0),
-    /** True while the song position waits for the sound to reach the speaker. */
-    clockHeldRef: useRef<boolean>(false),
-    drillRef: useRef<Drill | null>(null),
   };
 }
 

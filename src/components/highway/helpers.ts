@@ -1,27 +1,9 @@
-import type { PlayableSongBundle, RealStemSongBundle } from '../../model/bundle';
+import type { PlayableSongBundle } from '../../model/bundle';
 import { TierPrefs, playTier, unlockedTier } from '../../game/meta/tierPrefs';
-import type { DrillSpot } from '../../game/meta/practice';
-import { getStartLeadInSec, shouldStartWithCountdown } from '../../game/engine';
-import type { HighwayRenderer } from '../../game/renderer';
 import { bundleArrangements } from '../../game/tierEvents';
-import type { EngineState } from '../../game/types';
-import type { DrillView } from '../PracticeHud';
 
 /** How long the song menu stays mounted to animate away (see index.css). */
 export const MENU_EXIT_MS = 420;
-/** How long the last of the audio takes to fade when only silence would follow. */
-export const END_FADE_SEC = 1.8;
-/** The running practice drill. `view` is the part React draws. */
-export interface Drill extends DrillSpot {
-  full: PlayableSongBundle;
-  /** The whole chart at the tier played, and the slice of it that loops. */
-  chart: EngineState['song'];
-  song: EngineState['song'];
-  hits: number;
-  misses: number;
-  strays: number;
-  view: DrillView;
-}
 
 export function formatClock(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
@@ -37,32 +19,4 @@ export function arrangedSong(prefs: TierPrefs, bundle: PlayableSongBundle) {
   if (Math.min(prefs.chosen[id] ?? 1, unlockedTier(prefs, id)) <= 1) return bundle.song;
   const { songs, available } = bundleArrangements(bundle);
   return songs[playTier(prefs, id, available)] ?? bundle.song;
-}
-
-/** True when the bundle has real audio that must be decoded before it can play. */
-export function hasAudioToDecode(bundle: PlayableSongBundle): bundle is RealStemSongBundle {
-  return (
-    'audioBuffers' in bundle &&
-    (Object.keys(bundle.audioBuffers).length > 0 || Boolean(bundle.backingAudio))
-  );
-}
-
-/**
- * How a run from the top begins: with a 3-2-1 when notes would otherwise arrive
- * too soon to read, and the song time it starts at.
- */
-export function planStart(
-  state: EngineState,
-  speed: number,
-  geometry: ReturnType<HighwayRenderer['getGeometry']> | undefined
-) {
-  const useCountdown = shouldStartWithCountdown(
-    state.song,
-    state.activeStem,
-    speed,
-    geometry?.perspectiveRatio,
-    geometry?.lookaheadScale
-  );
-  const startTime = useCountdown ? 0 - getStartLeadInSec(state.song) : 0;
-  return { useCountdown, startTime };
 }

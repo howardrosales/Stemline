@@ -14,7 +14,6 @@ import { SettingsModal } from './highway/SettingsModal';
 import { SongCard } from './highway/SongCard';
 import { ratingOf } from '../game/meta/records';
 import { useBundleDecode } from './highway/useBundleDecode';
-import { useDrill } from './highway/useDrill';
 import { useEngineRefs } from './highway/useEngineRefs';
 import { useFeedback } from './highway/useFeedback';
 import { useGameLoop } from './highway/useGameLoop';
@@ -27,6 +26,7 @@ import { useProgress } from './highway/useProgress';
 import { useRunScoring } from './highway/useRunScoring';
 import { useSavedLibrary } from './highway/useSavedLibrary';
 import { useScreenState } from './highway/useScreenState';
+import { useSessionHost } from './highway/useSessionHost';
 import { useSongImport } from './highway/useSongImport';
 import { useSongSelection } from './highway/useSongSelection';
 import { useStemUi } from './highway/useStemUi';
@@ -36,54 +36,26 @@ import { useTransport } from './highway/useTransport';
  * The game screen. State and behaviour live in the hooks under ./highway; this
  * wires them together and decides what is on screen.
  *
- * Hook order matters: each takes what the ones above it return, and their effects
- * run in this order.
+ * The run itself (engine, countdown, held pointers, audio) is owned by the
+ * session in ../session, which these hooks connect to the UI.
+ *
+ * Effects run in hook order: useSessionHost must come before the hooks whose
+ * effects start a transition (useSavedLibrary, useGameLoop).
  */
 export function HighwayGame() {
   const refs = useEngineRefs();
-  const screen = useScreenState();
+  const { session, bundleRef, mountRef } = refs;
+  const screen = useScreenState(session);
   const library = useLibraryStore();
   const progress = useProgress(refs, library, screen.phase);
   const settings = usePlayerSettings(refs);
   const stemUi = useStemUi(refs);
-  const scoring = useRunScoring(refs, settings.inputOffsetRef, screen.setFinale);
-  const feedback = useFeedback(refs, scoring, settings.latencySyncRef, stemUi.syncStemUi);
+  const scoring = useRunScoring(refs);
+  const feedback = useFeedback(refs, scoring);
+  useSessionHost({ refs, library, progress, settings, scoring, feedback, stemUi });
   const bundles = useBundleDecode(refs);
-  const drill = useDrill({
-    refs,
-    screen,
-    scrollPrefsRef: settings.scrollPrefsRef,
-    inputOffsetRef: settings.inputOffsetRef,
-    scorerRef: scoring.scorerRef,
-    refreshRunUi: scoring.refreshRunUi,
-    syncStemUi: stemUi.syncStemUi,
-    syncBodyState: stemUi.syncBodyState,
-    reloadRecords: progress.reloadRecords,
-  });
-  const selection = useSongSelection({
-    refs,
-    screen,
-    library,
-    settings,
-    bundles,
-    scoring,
-    drill,
-    syncStemUi: stemUi.syncStemUi,
-    syncBodyState: stemUi.syncBodyState,
-  });
-  const transport = useTransport({
-    refs,
-    screen,
-    library,
-    settings,
-    bundles,
-    scoring,
-    drill,
-    selection,
-    applyFeedbackEffects: feedback.applyFeedbackEffects,
-    syncStemUi: stemUi.syncStemUi,
-    syncBodyState: stemUi.syncBodyState,
-  });
+  const selection = useSongSelection({ refs, library, settings, bundles });
+  const transport = useTransport({ refs, library, bundles });
   const songImport = useSongImport({ refs, screen, library, bundles, selection });
   const savedLibrary = useSavedLibrary({
     refs,
@@ -102,35 +74,27 @@ export function HighwayGame() {
   const timeDisplayRef = useRef<HTMLSpanElement | null>(null);
   useGameLoop({
     refs,
-    screen,
-    library,
-    progress,
     settings,
     scoring,
-    feedback,
     stemUi,
-    drill,
-    transport,
+    cancelPreviewDecode: bundles.cancelPreviewDecode,
     timeDisplayRef,
   });
 
   const inMenu = phase === 'title';
   const menuLingering = useMenuTransition(inMenu, refs.rendererRef, settings.venueMotionRef);
 
-  const { stateRef, bundleRef, audioRef, drillRef, mountRef } = refs;
   const {
     menuTab,
     setMenuTab,
     muted,
-    countdownDisplay,
-    drillView,
+    countdown: countdownDisplay,
+    drill: drillView,
     runResult,
     summaryBest,
     previewPaused,
     finale,
-    setFinale,
     settingsOpen,
-    setSettingsOpen,
     showBackendFiles,
     setShowBackendFiles,
     playerOpen,
@@ -173,42 +137,30 @@ export function HighwayGame() {
     closeSettings,
     handleSwitchStem,
     handleToggleMute,
+    changeDrillSpeed,
   } = transport;
   const { fileInputRef, handleTriggerImport, processImportedFiles, handleFileChange } = songImport;
   const { rechartingId, handleRechart, handleDeleteTrack } = savedLibrary;
-  const { changeDrillSpeed, restartDrill } = drill;
 
   useKeyboardControls({
-    stateRef,
+    session,
     bundleRef,
-    audioRef,
-    drillRef,
-    countdownRef: refs.countdownRef,
-    finaleRef: screen.finaleRef,
-    settingsOpenRef: screen.settingsOpenRef,
     showBackendFilesRef: screen.showBackendFilesRef,
     playerOpenRef: screen.playerOpenRef,
     statsOpenRef: screen.statsOpenRef,
     setShowBackendFiles,
     setPlayerOpen,
     setStatsSongId,
-    setFinale,
-    applyFeedbackEffects: feedback.applyFeedbackEffects,
     closeSettings,
     goToMenu,
     handleSwitchStem,
     handleToggleMute,
-    liveSongTime: feedback.liveSongTime,
     playBundle,
     restartGame,
     togglePauseResume,
   });
 
-  const { handlePointerDown, handlePointerUpOrCancel } = usePointerLanes(
-    refs,
-    feedback,
-    screen.settingsOpenRef
-  );
+  const { handlePointerDown, handlePointerUpOrCancel } = usePointerLanes(refs);
 
   const openCareer = () => {
     refreshSetlist();
@@ -263,7 +215,7 @@ export function HighwayGame() {
           bundleError={bundleError}
           records={records}
           bestMissesMap={bestMissesMap}
-          onUnlockAudio={() => audioRef.current?.unlockFromGesture()}
+          onUnlockAudio={() => session.unlockAudio()}
           onToggleMute={handleToggleMute}
           onOpenSettings={openSettings}
           onImportClick={handleTriggerImport}
@@ -285,7 +237,7 @@ export function HighwayGame() {
       {phase !== 'title' && (
         <GameHud
           title={currentSong.title}
-          tier={stateRef.current.song.tier}
+          tier={session.state.song.tier}
           scrollSpeed={scrollSpeed}
           phase={phase}
           muted={muted}
@@ -298,7 +250,7 @@ export function HighwayGame() {
           hudRef={hudRef}
           scorerRef={scorerRef}
           bestPaceRef={bestPaceRef}
-          stateRef={stateRef}
+          session={session}
           onExit={goToMenu}
           onRestart={restartGame}
           onTogglePause={togglePauseResume}
@@ -323,7 +275,7 @@ export function HighwayGame() {
           title={currentSong.title}
           fullCombo={runResult.meta?.run.lamp === 'fc' || runResult.meta?.run.lamp === 'ap'}
           accent={STEM_THEMES[activeStem].accent}
-          onDone={() => setFinale(false)}
+          onDone={() => session.endFinale()}
         />
       )}
       {phase === 'ended' && runResult && !settingsOpen && !finale && (
@@ -346,8 +298,8 @@ export function HighwayGame() {
       {drillView?.done && !settingsOpen && (
         <DrillCleared
           label={drillView.label}
-          onPlaySong={() => void playBundle(drillRef.current?.full ?? bundleRef.current)}
-          onAgain={restartDrill}
+          onPlaySong={() => void playBundle(session.drill?.full ?? bundleRef.current)}
+          onAgain={restartGame}
           onExit={goToMenu}
         />
       )}
@@ -396,7 +348,7 @@ export function HighwayGame() {
           laneCount={laneCount}
           inputOffsetMs={inputOffsetMs}
           latencySync={latencySync}
-          latencyMs={latencySync ? audioRef.current?.getOutputLatencyMs() : undefined}
+          latencyMs={latencySync ? session.outputLatencyMs() : undefined}
           venueMotion={venueMotion}
           sectionFlow={sectionFlow}
           commitScrollPrefs={commitScrollPrefs}
@@ -407,7 +359,7 @@ export function HighwayGame() {
           onToggleVenueMotion={toggleVenueMotion}
           onToggleSectionFlow={toggleSectionFlow}
           onOpenScripts={() => {
-            setSettingsOpen(false);
+            session.dismissSettings();
             setShowBackendFiles(true);
           }}
           onSongMenu={goToMenu}

@@ -1,4 +1,4 @@
-import { RefObject, useCallback, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { recordFor } from '../../game/meta/records';
 import { readSceneTake, saveSceneTake } from '../../storage/preferences';
 import { loadRecords } from '../../storage/records';
@@ -19,11 +19,7 @@ import type { EngineRefs } from './useEngineRefs';
  * The scorer for the current run and everything drawn from it: the HUD numbers,
  * stem meters, callouts, the road the player builds and the sky above it.
  */
-export function useRunScoring(
-  { stateRef, rendererRef }: EngineRefs,
-  inputOffsetRef: RefObject<number>,
-  setFinale: (finale: boolean) => void
-) {
+export function useRunScoring({ session, rendererRef }: EngineRefs) {
   const scorerRef = useRef<RunScorer | null>(null);
   const bestPaceRef = useRef<number[] | null>(null);
   const hudRef = useRef<RunHudHandle | null>(null);
@@ -36,7 +32,7 @@ export function useRunScoring(
   /** Redraws score, stem meters and the highway's live signals from the current run. */
   const refreshRunUi = useCallback(() => {
     const scorer = scorerRef.current;
-    const time = Math.max(0, stateRef.current.songTime);
+    const time = Math.max(0, session.state.songTime);
     if (scorer) hudRef.current?.update(scorer, time, bestPaceRef.current);
     rendererRef.current?.setRoad(scorer ? roadRef.current.read(scorer, time) : IDLE_ROAD);
     const impacts = scorer ? roadRef.current.takeImpacts() : [];
@@ -47,14 +43,14 @@ export function useRunScoring(
       if (impact.kind === 'level' && !fullBand) {
         hudRef.current?.callout(
           `${ROAD_LEVEL_NAMES[impact.level]} · road ${impact.level}/4`,
-          STEM_THEMES[stateRef.current.activeStem].accent
+          STEM_THEMES[session.state.activeStem].accent
         );
       }
     }
     for (const stem of SPATIAL_STEM_ORDER) {
       paintStemMeter(meterRefs.current[stem], scorer, stem, time);
     }
-  }, [rendererRef, stateRef]);
+  }, [rendererRef, session]);
 
   /** Moves on to an unplayed scene, if the current one has had its run. */
   const dealFreshScene = useCallback(() => {
@@ -66,8 +62,7 @@ export function useRunScoring(
 
   /** Fresh scorer for a run that starts from the top. */
   const startRun = useCallback(() => {
-    stateRef.current = { ...stateRef.current, inputOffsetSec: inputOffsetRef.current / 1000 };
-    const { song, activeStem: stem } = stateRef.current;
+    const { song, activeStem: stem } = session.state;
     scorerRef.current = new RunScorer(song, stem);
     bestPaceRef.current = recordFor(loadRecords(), song)?.pace ?? null;
     // Play keeps the previewed scene. A restart or replay has no preview in
@@ -77,19 +72,18 @@ export function useRunScoring(
     // After the scene is dealt, so each run's growth starts from its own seed.
     roadRef.current.reset(roadPlan(song), sceneTakeRef.current);
     saveSceneTake(sceneTakeRef.current + 1);
-    setFinale(false);
     rendererRef.current?.refreshRoadSong();
     refreshRunUi();
     // Name tonight's sky once the HUD is up, so the change is noticed.
     const scene = stemScene(song, stem, sceneTakeRef.current);
     window.setTimeout(() => {
-      if (stateRef.current.phase !== 'playing' || stateRef.current.song.id !== song.id) return;
+      if (session.state.phase !== 'playing' || session.state.song.id !== song.id) return;
       hudRef.current?.callout(
         `${PALETTES[stem][scene.palette].name} · ${WEATHER_NAMES[scene.weather]}`,
         STEM_THEMES[stem].accent
       );
     }, 350);
-  }, [dealFreshScene, inputOffsetRef, refreshRunUi, rendererRef, setFinale, stateRef]);
+  }, [dealFreshScene, refreshRunUi, rendererRef, session]);
 
   const celebrate = useCallback(
     (callout: ScoreCallout) => {

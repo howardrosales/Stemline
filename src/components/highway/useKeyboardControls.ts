@@ -1,9 +1,7 @@
 import { RefObject, useEffect } from 'react';
-import type { StemAudioEngine } from '../../audio/stemSynth';
 import type { PlayableSongBundle } from '../../model/bundle';
-import { handleLanePress, handleLaneRelease, setLanePressed } from '../../game/engine';
-import { EngineFeedbackEvent, EngineState, SPATIAL_STEM_ORDER, StemId } from '../../game/types';
-import type { Drill } from './helpers';
+import { SPATIAL_STEM_ORDER, StemId } from '../../game/types';
+import type { GameSession } from '../../session/gameSession';
 
 const KEY_MAP_4: Record<string, number> = {
   KeyD: 0,
@@ -20,26 +18,18 @@ const KEY_MAP_5: Record<string, number> = {
 };
 
 interface KeyboardControls {
-  stateRef: RefObject<EngineState>;
+  session: GameSession;
   bundleRef: RefObject<PlayableSongBundle>;
-  audioRef: RefObject<StemAudioEngine | null>;
-  drillRef: RefObject<Drill | null>;
-  countdownRef: RefObject<number>;
-  finaleRef: RefObject<boolean>;
-  settingsOpenRef: RefObject<boolean>;
   showBackendFilesRef: RefObject<boolean>;
   playerOpenRef: RefObject<boolean>;
   statsOpenRef: RefObject<boolean>;
   setShowBackendFiles: (open: boolean) => void;
   setPlayerOpen: (open: boolean) => void;
   setStatsSongId: (id: string | null) => void;
-  setFinale: (finale: boolean) => void;
-  applyFeedbackEffects: (events: EngineFeedbackEvent[], flushNow?: boolean) => void;
   closeSettings: () => void;
   goToMenu: () => void;
   handleSwitchStem: (stem: StemId) => void;
   handleToggleMute: () => void;
-  liveSongTime: (s: EngineState, eventMs: number) => number;
   playBundle: (bundle: PlayableSongBundle) => Promise<void>;
   restartGame: () => void;
   togglePauseResume: () => void;
@@ -50,26 +40,18 @@ interface KeyboardControls {
  * Esc/P/Space(4K) pause toggle, M mute, R restart.
  */
 export function useKeyboardControls({
-  stateRef,
+  session,
   bundleRef,
-  audioRef,
-  drillRef,
-  countdownRef,
-  finaleRef,
-  settingsOpenRef,
   showBackendFilesRef,
   playerOpenRef,
   statsOpenRef,
   setShowBackendFiles,
   setPlayerOpen,
   setStatsSongId,
-  setFinale,
-  applyFeedbackEffects,
   closeSettings,
   goToMenu,
   handleSwitchStem,
   handleToggleMute,
-  liveSongTime,
   playBundle,
   restartGame,
   togglePauseResume,
@@ -77,8 +59,10 @@ export function useKeyboardControls({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      // Ctrl/Cmd/Alt shortcuts belong to the browser (Ctrl+R must not also restart).
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      if (settingsOpenRef.current) {
+      if (session.view.settingsOpen) {
         if (e.code === 'Escape') {
           e.preventDefault();
           closeSettings();
@@ -103,7 +87,7 @@ export function useKeyboardControls({
       }
 
       // A finished drill waits for a button.
-      if (drillRef.current?.view.done) {
+      if (session.view.drill?.done) {
         if (e.code === 'Escape') {
           e.preventDefault();
           goToMenu();
@@ -120,7 +104,7 @@ export function useKeyboardControls({
         return;
       }
 
-      const s = stateRef.current;
+      const s = session.state;
 
       // A keyboard-focused button keeps its own action (another row's Play, "Song menu"...).
       if ((s.phase === 'title' || s.phase === 'ended') && (e.code === 'Enter' || e.code === 'Space')) {
@@ -138,10 +122,10 @@ export function useKeyboardControls({
 
       if (s.phase === 'ended') {
         // During the wrap-up a key only moves on to the summary.
-        if (finaleRef.current) {
+        if (session.view.finale) {
           if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') {
             e.preventDefault();
-            setFinale(false);
+            session.endFinale();
           }
           return;
         }
@@ -177,7 +161,7 @@ export function useKeyboardControls({
         return;
       }
 
-      audioRef.current?.unlockFromGesture();
+      session.unlockAudio();
 
       if (e.code.startsWith('Digit')) {
         const idx = Number(e.code.replace('Digit', '')) - 1;
@@ -191,28 +175,14 @@ export function useKeyboardControls({
       const lane = laneMap[e.code];
       if (lane !== undefined && lane < s.laneCount && s.phase === 'playing') {
         e.preventDefault();
-        // Counting back in: note the finger (to pick a sustain up again), judge nothing.
-        if (countdownRef.current > 0) {
-          stateRef.current = setLanePressed(s, lane, true);
-          return;
-        }
-        const { state: next, events } = handleLanePress(s, lane, liveSongTime(s, e.timeStamp));
-        stateRef.current = next;
-        applyFeedbackEffects(events, true);
+        session.laneDown(lane, e.timeStamp);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      const s = stateRef.current;
-      const laneMap = s.laneCount === 4 ? KEY_MAP_4 : KEY_MAP_5;
+      const laneMap = session.state.laneCount === 4 ? KEY_MAP_4 : KEY_MAP_5;
       const lane = laneMap[e.code];
-      // Only release what was actually pressed: the Space that resumes a paused
-      // 5-lane run must not drop the sustain waiting in the middle lane.
-      if (lane !== undefined && lane < s.laneCount && s.pressedLanes[lane]) {
-        const { state: next, events } = handleLaneRelease(s, lane, liveSongTime(s, e.timeStamp));
-        stateRef.current = next;
-        applyFeedbackEffects(events, true);
-      }
+      if (lane !== undefined) session.keyUp(lane, e.timeStamp);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -222,26 +192,18 @@ export function useKeyboardControls({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [
-    stateRef,
+    session,
     bundleRef,
-    audioRef,
-    drillRef,
-    countdownRef,
-    finaleRef,
-    settingsOpenRef,
     showBackendFilesRef,
     playerOpenRef,
     statsOpenRef,
     setShowBackendFiles,
     setPlayerOpen,
     setStatsSongId,
-    setFinale,
-    applyFeedbackEffects,
     closeSettings,
     goToMenu,
     handleSwitchStem,
     handleToggleMute,
-    liveSongTime,
     playBundle,
     restartGame,
     togglePauseResume,

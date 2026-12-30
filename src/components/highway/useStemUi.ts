@@ -6,9 +6,9 @@ import type { EngineRefs } from './useEngineRefs';
  * Mirrors the engine's stem state into React and onto <body> data attributes,
  * changing only what differs so gameplay causes no needless re-renders.
  */
-export function useStemUi({ stateRef }: EngineRefs) {
-  const [activeStem, setActiveStem] = useState<StemId>(stateRef.current.activeStem);
-  const [availableStems, setAvailableStems] = useState<StemId[]>(stateRef.current.availableStems);
+export function useStemUi({ session }: EngineRefs) {
+  const [activeStem, setActiveStem] = useState<StemId>(session.state.activeStem);
+  const [availableStems, setAvailableStems] = useState<StemId[]>(session.state.availableStems);
   const [duckedMap, setDuckedMap] = useState<Record<StemId, boolean>>({
     drums: false,
     bass: false,
@@ -24,16 +24,16 @@ export function useStemUi({ stateRef }: EngineRefs) {
 
   const syncBodyState = useCallback(
     (nextPhase: GamePhase) => {
-      const s = stateRef.current;
+      const s = session.state;
       document.body.dataset.state = nextPhase;
       document.body.dataset.stem = s.activeStem;
       document.body.dataset.ducked = String(s.stems[s.activeStem].ducked);
     },
-    [stateRef]
+    [session]
   );
 
   const syncStemUi = useCallback(() => {
-    const s = stateRef.current;
+    const s = session.state;
     const prev = lastUiSyncRef.current;
     const availKey = s.availableStems.join(',');
     let duckMask = 0;
@@ -65,7 +65,7 @@ export function useStemUi({ stateRef }: EngineRefs) {
     if (document.body.dataset.ducked !== ducked) {
       document.body.dataset.ducked = ducked;
     }
-  }, [stateRef]);
+  }, [session]);
 
   return { activeStem, availableStems, duckedMap, syncBodyState, syncStemUi };
 }

@@ -38,7 +38,7 @@ export function useSavedLibrary({
   selection,
   savedLoaded,
 }: SavedLibraryOptions) {
-  const { initialPrefs, initialBundle, stateRef, bundleRef } = refs;
+  const { initialPrefs, initialBundle, session, bundleRef } = refs;
   const { importedRef, setImportedBundles, setLibraryReady, selectionTickRef } = library;
   const { reloadBests } = progress;
   const { dropSongChoices } = settings;
@@ -68,7 +68,7 @@ export function useSavedLibrary({
           s.bounds?.v !== BOUNDS_VERSION;
         if (!outdated(queued.song)) continue;
         // Decoding and charting would cause frame drops mid-song, so wait for a break.
-        while (stateRef.current.phase === 'playing' && !cancelled()) {
+        while (session.state.phase === 'playing' && !cancelled()) {
           await nextSecond();
         }
         if (cancelled()) return;
@@ -80,7 +80,7 @@ export function useSavedLibrary({
               bundle.song,
               bundle.audioBuffers,
               bundle.analysis ? normalizeDrumClasses(bundle.analysis).events : {},
-              stateRef.current.laneCount,
+              session.state.laneCount,
               bundle.backingAudio
             )
           : await measureSongBounds(bundle.song, bundle.audioBuffers, bundle.backingAudio);
@@ -98,7 +98,7 @@ export function useSavedLibrary({
         await updateStoredSong(song);
       }
     },
-    [importedRef, reloadBests, replaceImported, stateRef]
+    [importedRef, reloadBests, replaceImported, session]
   );
 
   const [rechartingId, setRechartingId] = useState<string | null>(null);
@@ -120,12 +120,12 @@ export function useSavedLibrary({
           },
           bundle.audioBuffers,
           analysis.events,
-          bundle.song.nativeLaneCount ?? stateRef.current.laneCount,
+          bundle.song.nativeLaneCount ?? session.state.laneCount,
           bundle.backingAudio
         );
         // Charting failed: the old chart and its bests stay.
         if (song.chartRevision !== CHART_REVISION) return;
-        while (stateRef.current.phase === 'playing') {
+        while (session.state.phase === 'playing') {
           await nextSecond();
         }
         // Deleted in the meantime.
@@ -135,14 +135,14 @@ export function useSavedLibrary({
         forgetBests(songId);
         reloadBests();
         await updateStoredSong(song);
-        if (stateRef.current.phase === 'title' && bundleRef.current.song.id === songId) {
+        if (session.state.phase === 'title' && bundleRef.current.song.id === songId) {
           void selectAndPreviewBundle(updated, false);
         }
       } finally {
         setRechartingId(null);
       }
     },
-    [bundleRef, importedRef, reloadBests, replaceImported, selectAndPreviewBundle, stateRef]
+    [bundleRef, importedRef, reloadBests, replaceImported, selectAndPreviewBundle, session]
   );
 
   const handleDeleteTrack = useCallback(
@@ -197,7 +197,7 @@ export function useSavedLibrary({
 
         const lastId = initialPrefs.lastSongId;
         // Skip if the player already picked something while the library was loading.
-        if (lastId && stateRef.current.phase === 'title' && bundleRef.current === initialBundle) {
+        if (lastId && session.state.phase === 'title' && bundleRef.current === initialBundle) {
           const matched = stored.find((b) => b.song.id === lastId);
           if (matched) {
             void selectAndPreviewBundle(matched, false);
@@ -222,7 +222,7 @@ export function useSavedLibrary({
     selectAndPreviewBundle,
     setImportedBundles,
     setLibraryReady,
-    stateRef,
+    session,
     upgradeSavedCharts,
   ]);
 

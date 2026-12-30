@@ -3,7 +3,8 @@ import { ArrowLeft, Pause, Play, RotateCcw, Settings, Volume2, VolumeX } from 'l
 import type { RunScorer } from '../../game/scoring/scorer';
 import { TIER_COLORS, TIER_NAMES } from '../../game/tiers';
 import { EngineState, GamePhase, SPATIAL_STEM_ORDER, STEM_LABELS, StemId } from '../../game/types';
-import { DrillView, PracticeHud } from '../PracticeHud';
+import { PracticeHud } from '../PracticeHud';
+import type { DrillView, GameSession } from '../../session/gameSession';
 import { RunHud, RunHudHandle, paintStemMeter } from '../RunHud';
 
 interface GameHudProps {
@@ -21,7 +22,7 @@ interface GameHudProps {
   hudRef: RefObject<RunHudHandle | null>;
   scorerRef: RefObject<RunScorer | null>;
   bestPaceRef: RefObject<number[] | null>;
-  stateRef: RefObject<EngineState>;
+  session: Pick<GameSession, 'state'>;
   onExit: () => void;
   onRestart: () => void;
   onTogglePause: () => void;
@@ -47,7 +48,7 @@ export function GameHud({
   hudRef,
   scorerRef,
   bestPaceRef,
-  stateRef,
+  session,
   onExit,
   onRestart,
   onTogglePause,
@@ -224,7 +225,7 @@ export function GameHud({
                   <span
                     ref={(el) => {
                       meterRefs.current[stem] = el;
-                      paintStemMeter(el, scorerRef.current, stem, Math.max(0, stateRef.current.songTime));
+                      paintStemMeter(el, scorerRef.current, stem, Math.max(0, session.state.songTime));
                     }}
                     className="block h-full w-0 rounded-full"
                   />
@@ -242,7 +243,7 @@ export function GameHud({
           ref={(handle) => {
             hudRef.current = handle;
             if (handle && scorerRef.current) {
-              handle.update(scorerRef.current, Math.max(0, stateRef.current.songTime), bestPaceRef.current);
+              handle.update(scorerRef.current, Math.max(0, session.state.songTime), bestPaceRef.current);
             }
           }}
         />
