@@ -25,7 +25,9 @@ import {
   BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed, stepAside,
 } from './bass';
 import type { SpeedLimits } from './bass';
-import { Voicing, chordShapeMap, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
+import {
+  QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, strokeAt, voicingOf,
+} from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
 import { easeChordStreams, hasSecondOpinion, opinionAt } from './handRules';
@@ -132,6 +134,8 @@ export interface Slot {
   legato?: boolean;
   /** Guitar: the transcription has a note starting here. */
   written?: boolean;
+  /** Guitar: a written note in a passage far quieter than the rest of the song. */
+  hushed?: boolean;
   /** Guitar: pitch classes of the transcribed stroke. */
   classes?: number[];
   /** Both transcription models heard the note here. */
@@ -214,12 +218,17 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     const level = rms / f.loud;
     const backed = profile.eventAssist && sorted.some((e) => Math.abs(e.onset - t) <= 0.05);
     // A transcribed note in a quiet passage is playing, not bleed.
-    const audible = t >= 0 && level > profile.gate * (backed ? 0.5 : 1) && rms > SILENCE_RMS;
+    let audible = t >= 0 && level > profile.gate * (backed ? 0.5 : 1) && rms > SILENCE_RMS;
+    // Guitar: a written note in a quiet verse is playing, however loud the chorus.
+    const hushed =
+      !audible && profile.fretted === true && t >= 0 && level > QUIET_GATE && rms > SILENCE_RMS &&
+      sorted.some((e) => Math.abs(e.onset - t) <= WRITTEN_SEC);
+    if (hushed) audible = true;
     const need = profile.threshold + (i % 2 ? profile.sixteenthPenalty : 0);
     const strength = peak.v - (floor[peak.i] || 0);
     let on = audible && isPeak && peak.v > profile.minAttack + (i % 2 ? profile.sixteenthFloor : 0) && strength > need;
     // Soft attacks on beats and 8ths.
-    if (!on && backed && audible && i % 2 === 0) on = peak.v > profile.minAttack * 0.45;
+    if (!on && (backed || hushed) && audible && i % 2 === 0) on = peak.v > profile.minAttack * 0.45;
     // Hammer-ons and slides barely make a peak. A transcribed note counts there
     // when it moves to a new pitch, or (on a 16th) shows at least a small one.
     if (!on && profile.mono && audible) {
@@ -245,6 +254,7 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     if (profile.fretted) {
       slot.legato = legato;
       slot.written = sorted.some((e) => Math.abs(e.onset - t) <= WRITTEN_SEC);
+      slot.hushed = hushed;
       if (on) {
         const pitches = strokeAt(sorted, t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
         slot.voicing = voicingOf(pitches);
@@ -316,7 +326,9 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
             ? on[k].root !== pitch
             : Boolean(on[k].written) && on[k].root % 12 !== pitch % 12;
           if (on[k].root >= 0 && moved) pitch = on[k].root;
-          else if (!on[k].legato) on[k].on = false;
+          // Nor a hushed one: its soft strokes never look hard, and it already
+          // has two witnesses (a written note and an audio peak).
+          else if (!on[k].legato && !on[k].hushed) on[k].on = false;
         }
       }
     }
@@ -387,7 +399,8 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
         // only where this bar shows a sign of it.
         const audible = profile.eventAssist
           ? m.on || (m.level > 0.25 && m.heard)
-          : m.level > 0.25;
+          // Guitar: a written note this bar already has is not lost for being quiet.
+          : m.level > 0.25 || Boolean(profile.fretted && m.on && m.written);
         // A fill or pickup this bar really plays is never voted away.
         const ownNote = Boolean(((profile.mono || profile.keys) && m.backed) || (profile.fretted && m.written));
         m.on = keep ? audible : m.on && ownNote;
@@ -632,6 +645,18 @@ export function finishPitched(
     });
   }
 
+  if (profile.fretted) {
+    return guitarSustains(hits, lanes, {
+      lines: grid.lines,
+      phase,
+      patterns,
+      holdGapBeats: profile.holdGapBeats,
+      period: (k) => periodAt(hits[k]),
+      ring: (k, gap, floor = profile.ringFloor) => ringOf(hits[k], gap, periodAt(hits[k]), floor),
+      written: (k) => writtenLength(sorted, hits[k].t),
+    });
+  }
+
   return hits.map((s, k) => {
     const period = periodAt(s);
     const next = hits[k + 1]?.t ?? s.t + 16 * period;
@@ -644,7 +669,7 @@ export function finishPitched(
       if (fillsGap && ring >= period * profile.holdMinBeats) len = Math.min(ring, room, 11 * period);
       if (len < period * 0.65) len = 0;
       // A long written note that is heard ringing is held even when a rest follows.
-      if (!len && (profile.eventAssist || profile.fretted)) {
+      if (!len && profile.eventAssist) {
         const both = Math.min(ring, writtenLength(sorted, s.t));
         if (both >= period * 1.2) len = Math.min(both, room, 11 * period);
         if (len < period * 0.65) len = 0;

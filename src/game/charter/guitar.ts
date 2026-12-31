@@ -7,7 +7,7 @@
  * Lanes are hand positions and speed limits are two-thumb limits; both are
  * shared with bass (`bass.ts`).
  */
-import type { SourceEvent } from './common';
+import type { PatternBars, SourceEvent, Strike } from './common';
 import type { Slot } from './pitched';
 
 /**
@@ -110,6 +110,9 @@ const CHORD_WITH_OWN_NOTES = 0.2;
 const CHORD_AGAINST_ONE_NOTE = 0.65;
 const CHORD_UNHEARD = 0.5;
 
+/** A beat this long after its pickup still takes a chord (s). */
+const PICKUP_ROOM_SEC = 0.16;
+
 /**
  * Chord or single for every stroke, from the transcription. A transcriber can
  * drop a string or invent one, so each root's strokes are also judged together.
@@ -130,7 +133,10 @@ export function decideVoicedChords(hits: Slot[], fallback: (hit: Slot, k: number
     // Chords are stabs and strums, never part of a 16th run: not inside one,
     // and not opening one (both thumbs would have to lift and run at once).
     const opensRun = hits[k + 1]?.i === h.i + 1 && hits[k + 2]?.i === h.i + 2;
-    const spaced = (k === 0 || h.i - hits[k - 1].i > 1) && !opensRun;
+    // A chord on a beat keeps both notes after a pickup when there is time to
+    // bring the second thumb in (a slow 16th, or an 8th above 170 BPM).
+    const room = k === 0 || h.i - hits[k - 1].i > 1 || (h.i % 4 === 0 && h.t - hits[k - 1].t >= PICKUP_ROOM_SEC);
+    const spaced = room && !opensRun;
     const v = votes.get(h.root);
     if (!spaced || h.root < 0) h.chord = false;
     else if (!v) h.chord = guess[k];
@@ -163,4 +169,179 @@ export function isLegato(sorted: readonly SourceEvent[], t: number, reach: numbe
   if (strokeAt(sorted, prev.onset).length !== 1) return false;
   const end = prev.offset ?? prev.onset;
   return end >= e.onset - 0.05 && end <= e.onset + 0.08 && (e.offset ?? e.onset) - e.onset >= 0.08;
+}
+
+/* ------------------------------ quiet passages ----------------------------- */
+
+/**
+ * A clean verse sits far under a distorted chorus. A note the transcription
+ * wrote down stays a note down to this share of the part's loud level (-20 dB);
+ * separation bleed is quieter still. Without a written note the usual gate
+ * applies.
+ */
+export const QUIET_GATE = 0.1;
+
+/* --------------------------------- sustains -------------------------------- */
+
+/**
+ * The shortest sustain worth a held thumb (s). Shorter tails are the stubs hand
+ * charters trim back to taps: at 100 BPM and above, a quarter note is a tap.
+ */
+export const MIN_SUSTAIN_SEC = 0.44;
+/** ...and never less than this many beats. */
+const MIN_SUSTAIN_BEATS = 0.65;
+/** Room between a release and the next note: a 16th, and never under this (s). */
+export const RELEASE_SEC = 0.12;
+/** The same thumb, or both thumbs, have to come up and land again (s). */
+export const BUSY_RELEASE_SEC = 0.18;
+/** A written note this long (beats) is held for as long as it is still heard. */
+const WRITTEN_BEATS = 0.9;
+/** How faint a written note may fade and still be held (share of its attack). */
+export const WRITTEN_RING_FLOOR = 0.1;
+/** A ring this much of the way to the next note fills the gap. */
+const FILLS_GAP = 0.85;
+/** No need to hear more than this (beats) before calling a gap filled. */
+const FILLS_BEATS = 6;
+const MAX_SUSTAIN_BEATS = 11;
+/** Notes moved onto their attacks may shave this off a sustain (s). */
+const PLACE_SLACK_SEC = 0.06;
+
+/** Release room before the next strike: more when a thumb has to land again. */
+function releaseRoom(lanes: readonly number[], next: readonly number[] | undefined, period: number): number {
+  const busy = lanes.length > 1 || (next !== undefined && (next.length > 1 || next.includes(lanes[0])));
+  return Math.max(period * 0.25, busy ? BUSY_RELEASE_SEC : RELEASE_SEC);
+}
+
+export interface SustainContext {
+  /** 16th-note grid line times. */
+  lines: readonly number[];
+  /** Seconds per beat where hit `k` sits. */
+  period: (k: number) => number;
+  /** Seconds hit `k` is heard, up to `gap`, before fading under `floor` of its attack. */
+  ring: (k: number, gap: number, floor?: number) => number;
+  /** Longest transcribed note starting on hit `k` (s), 0 when none. */
+  written: (k: number) => number;
+  /** Smallest gap to the next note that may hold at all (beats). */
+  holdGapBeats: number;
+  /** Lanes of the whole grid's bars, for "repeats are sustained alike". */
+  phase: number;
+  patterns?: PatternBars;
+}
+
+/**
+ * Hold lengths, the way a hand charter drags a tail:
+ *   - two witnesses: the stem is heard ringing into the next note, or a written
+ *     long note is still audible (a fading whole note is still a whole note);
+ *   - it ends on a 16th line and leaves the thumbs time to move;
+ *   - no stubs;
+ *   - the same bar is held the same way each time it comes round.
+ */
+export function guitarSustains(hits: readonly Slot[], lanes: readonly number[][], ctx: SustainContext): Strike[] {
+  const plan = hits.map((s, k) => {
+    const period = ctx.period(k);
+    const next = hits[k + 1]?.t ?? s.t + 16 * period;
+    const gap = next - s.t;
+    const min = Math.max(MIN_SUSTAIN_BEATS * period, MIN_SUSTAIN_SEC);
+    const room = Math.min(gap - releaseRoom(lanes[k], lanes[k + 1], period), MAX_SUSTAIN_BEATS * period);
+    let len = 0;
+    /** Seconds the note is heard at all, for lending a repeat's sustain. */
+    let heard = 0;
+    if (gap >= period * ctx.holdGapBeats && room >= min - 0.005) {
+      const ring = ctx.ring(k, gap);
+      if (ring >= Math.min(gap * FILLS_GAP, period * FILLS_BEATS)) len = ring;
+      const written = ctx.written(k);
+      heard = ring;
+      if (written >= period * WRITTEN_BEATS) {
+        heard = Math.min(written, ctx.ring(k, gap, WRITTEN_RING_FLOOR));
+        len = Math.max(len, heard);
+      }
+      len = Math.min(len, room);
+      if (len < min - 0.005) len = 0;
+    }
+    return { len: len ? onLine(ctx.lines, s, len, room) : 0, heard, room, min };
+  });
+
+  alikeInRepeats(hits, lanes, plan, ctx);
+
+  return hits.map((s, k) => ({ t: s.t, lanes: lanes[k], len: plan[k].len, chord: lanes[k].length > 1 }));
+}
+
+/** The sustain ends on the 16th line nearest its release, inside `room`. */
+function onLine(lines: readonly number[], s: Slot, len: number, room: number): number {
+  let j = s.i;
+  while (j + 1 < lines.length && lines[j + 1] - s.t <= Math.min(room, len + (lines[j + 1] - lines[j]) * 0.5) + 0.005) j++;
+  const snapped = lines[j] - s.t;
+  // A line far short of the release would clip the note: keep the true length.
+  return snapped >= len * 0.8 ? snapped : len;
+}
+
+interface Planned {
+  len: number;
+  heard: number;
+  room: number;
+  min: number;
+}
+
+/**
+ * Bars with the same positions and lanes hold the same notes when at least half
+ * the copies do. A copy is only lent a sustain it can nearly be heard playing,
+ * so a palm-muted verse of an open chorus riff stays taps.
+ */
+function alikeInRepeats(
+  hits: readonly Slot[],
+  lanes: readonly number[][],
+  plan: Planned[],
+  { phase, patterns }: SustainContext,
+): void {
+  const length = patterns?.length ?? 16;
+  const origin = patterns?.starts[0] ?? phase * 4;
+  const barOf = (i: number): [number, number] => {
+    let b = patterns ? patterns.starts.length - 1 : -1;
+    while (b >= 0 && patterns!.starts[b] > i) b--;
+    const from = b < 0 ? origin : patterns!.starts[b];
+    const n = Math.floor((i - from) / length);
+    return [from + n * length, i - from - n * length];
+  };
+  const bars = new Map<number, number[]>();
+  hits.forEach((h, k) => {
+    const [bar] = barOf(h.i);
+    const list = bars.get(bar);
+    if (list) list.push(k);
+    else bars.set(bar, [k]);
+  });
+  const same = new Map<string, number[][]>();
+  for (const list of bars.values()) {
+    const key = list.map((k) => `${barOf(hits[k].i)[1]}:${lanes[k].join('+')}`).join(' ');
+    const group = same.get(key);
+    if (group) group.push(list);
+    else same.set(key, [list]);
+  }
+  for (const copies of same.values()) {
+    if (copies.length < 2) continue;
+    for (let n = 0; n < copies[0].length; n++) {
+      const notes = copies.map((c) => plan[c[n]]);
+      const held = notes.filter((p) => p.len > 0).map((p) => p.len).sort((a, b) => a - b);
+      if (held.length * 2 < notes.length) continue;
+      const usual = held[(held.length - 1) >> 1];
+      for (const p of notes) {
+        const len = Math.min(usual, p.room);
+        if (len >= p.min - 0.005 && p.heard >= len * 0.75) p.len = len;
+      }
+    }
+  }
+}
+
+/**
+ * Run after the strikes have moved onto their attacks, which shifts them by a
+ * few hundredths: the release room is restored, and a sustain that lost too
+ * much of itself becomes a tap.
+ */
+export function guitarReleases(strikes: readonly Strike[], period: number): Strike[] {
+  return strikes.map((s, k) => {
+    if (s.len <= 0) return s;
+    const next = strikes[k + 1];
+    const room = next ? next.t - s.t - releaseRoom(s.lanes, next.lanes, period) : s.len;
+    const len = Math.min(s.len, room);
+    return { ...s, len: len >= MIN_SUSTAIN_SEC - PLACE_SLACK_SEC ? len : 0 };
+  });
 }

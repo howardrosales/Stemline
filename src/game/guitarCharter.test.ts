@@ -6,7 +6,9 @@ import { GUITAR_LIMITS } from './charter/bass';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
 import { GUITAR_CHORDS_REVISION } from './charter/charterVersion';
-import { CHORD_SHAPES, chordShapeMap, isLegato, strokeAt, voicingOf } from './charter/guitar';
+import {
+  BUSY_RELEASE_SEC, CHORD_SHAPES, MIN_SUSTAIN_SEC, RELEASE_SEC, chordShapeMap, isLegato, strokeAt, voicingOf,
+} from './charter/guitar';
 import { relaneNotes } from './laneLayout';
 import { arrangements } from './tiers';
 import type { ChartNote, HighwaySong, LaneCount } from './types';
@@ -32,7 +34,7 @@ function part(bpm: number, bars: number, bar: Array<[number, number[], number?, 
 }
 
 /** Picked strings: a few harmonics, a click on the attack and a slow decay. */
-function render(strokes: Stroke[], duration: number): Float32Array {
+function render(strokes: Stroke[], duration: number, decay = 1.5): Float32Array {
   const pcm = new Float32Array(Math.round(duration * SR));
   let seed = 1;
   const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
@@ -47,7 +49,7 @@ function render(strokes: Stroke[], duration: number): Float32Array {
         let v = 0;
         for (let h = 1; h <= 6; h++) v += Math.sin(h * x) / h;
         const click = !soft && i < 200 ? noise() * 0.8 : 0;
-        pcm[start + i] += (0.18 * edge * Math.exp(-i / SR / 1.5) * (v + click)) / Math.sqrt(pitches.length);
+        pcm[start + i] += (0.18 * edge * Math.exp(-i / SR / decay) * (v + click)) / Math.sqrt(pitches.length);
       }
     }
   }
@@ -57,10 +59,15 @@ function render(strokes: Stroke[], duration: number): Float32Array {
 const transcribed = (strokes: Stroke[]): SourceEvent[] =>
   strokes.flatMap((s) => s.pitches.map((pitch) => ({ onset: s.t, offset: s.t + s.len, pitch, velocity: 80 })));
 
-function chart(song: ReturnType<typeof part>, laneCount: LaneCount = 4, events = transcribed(song.strokes)) {
+function chart(
+  song: ReturnType<typeof part>,
+  laneCount: LaneCount = 4,
+  events = transcribed(song.strokes),
+  pcm = render(song.strokes, song.duration),
+) {
   const beat = 60 / song.bpm;
   const notes = chartSongFromAudio({
-    pcm: { guitar: render(song.strokes, song.duration) },
+    pcm: { guitar: pcm },
     events: { guitar: events },
     bpm: song.bpm,
     beats: Array.from({ length: song.bars * 4 + 1 }, (_, i) => 1 + i * beat),
@@ -355,4 +362,78 @@ test('charts from before the new shapes keep their old other-lane-count view', (
   assert.deepEqual(lanes(false), [0, 1]);
   assert.deepEqual(lanes(true), [0, 2]);
   assert.ok(GUITAR_CHORDS_REVISION > 19);
+});
+
+/* ------------------------- sustains and quiet parts ------------------------ */
+
+const fading = (song: ReturnType<typeof part>, decay: number, laneCount: LaneCount = 4) =>
+  chart(song, laneCount, transcribed(song.strokes), render(song.strokes, song.duration, decay));
+
+test('a written whole note is held while it is still audible, however fast it fades', () => {
+  for (const bpm of [70, 120, 180]) {
+    const bar = 240 / bpm;
+    for (const o of fading(part(bpm, 6, [[0, [40, 47, 52], 16]]), 0.6)) {
+      assert.ok(o.list.every((n) => n.type === 'hold'), `tap at ${bpm} BPM`);
+      assert.ok(o.list[0].length >= Math.min(1.2, bar * 0.7), `${o.list[0].length}s of a ${bar}s bar`);
+    }
+  }
+});
+
+test('quarter notes are taps at speed and sustains when slow', () => {
+  const bar: Array<[number, number[], number]> = [[0, [52], 4], [4, [55], 4], [8, [57], 4], [12, [55], 4]];
+  // The very last note has nothing after it, so it may ring out.
+  for (const o of chart(part(120, 6, bar)).slice(0, -1)) assert.equal(o.list[0].type, 'tap');
+  for (const o of chart(part(80, 6, bar))) assert.equal(o.list[0].type, 'hold');
+});
+
+test('a sustain leaves the thumbs time to move, more when both are busy', () => {
+  for (const bpm of [90, 150, 185]) {
+    for (const lanes of [4, 5] as const) {
+      const song = part(bpm, 8, [[0, [40, 47], 8], [8, [52], 8]]);
+      const out = chart(song, lanes);
+      let held = 0;
+      out.forEach((o, i) => {
+        const next = out[i + 1];
+        const len = o.list[0].length;
+        if (!len) return;
+        held++;
+        assert.ok(len >= MIN_SUSTAIN_SEC - 0.07, `stub of ${len}s`);
+        const both = o.list.length > 1 || (next?.list.length ?? 0) > 1;
+        if (next) assert.ok(next.t - o.t - len >= (both ? BUSY_RELEASE_SEC : RELEASE_SEC) - 0.002);
+      });
+      assert.ok(held >= 8, `only ${held} sustains at ${bpm} BPM`);
+    }
+  }
+});
+
+test('the same bar is held the same way every time', () => {
+  const out = fading(part(95, 12, [[0, [45, 52], 6], [6, [52], 2], [8, [50], 5], [14, [48], 2]]), 0.5);
+  const bars = Array.from({ length: 12 }, (_, b) =>
+    barOfOutput(out, 95, b).map((o) => Math.round(o.list[0].length / (15 / 95))));
+  for (const bar of bars) assert.deepEqual(bar, bars[0]);
+});
+
+test('a quiet verse under a loud chorus is still charted', () => {
+  const verse = part(100, 4, eighths([52, 55, 59, 55, 52, 55, 59, 64]));
+  const chorus = part(100, 4, eighths([40, 40, 40, 40, 40, 40, 40, 40]));
+  const later = chorus.strokes.map((s) => ({ ...s, t: s.t + 4 * 2.4 }));
+  const strokes = [...verse.strokes, ...later];
+  const song = { bpm: 100, bars: 8, strokes, duration: 2 + 8 * 2.4 };
+  const loud = render(later, song.duration);
+  // -16 dB: far under the usual gate.
+  const pcm = render(verse.strokes, song.duration).map((v, i) => v * 0.15 + loud[i]);
+  const played = chart(song, 4, transcribed(strokes), pcm).filter((o) => o.t < 1 + 4 * 2.4 - 0.1);
+  assert.equal(played.length, verse.strokes.length);
+  // With no transcription there is no second witness, so bleed stays out.
+  const bare = chart(song, 4, [], pcm).filter((o) => o.t < 1 + 4 * 2.4 - 0.1);
+  assert.equal(bare.length, 0);
+});
+
+test('a downbeat chord keeps both notes after a pickup when there is time for it', () => {
+  // 180 BPM is charted on a 90 BPM grid: the pickup is 167 ms before the chord.
+  const out = chart(part(180, 8, [[0, [40, 47], 4], [6, [52], 2], [8, [45, 52], 4], [14, [57], 2]]));
+  for (const o of out) {
+    const onBeat = Math.abs(((o.t - 1) / (60 / 180)) % 4) < 0.1 || Math.abs((((o.t - 1) / (60 / 180)) % 4) - 4) < 0.1;
+    if (onBeat) assert.equal(o.list.length, 2, `single at ${o.t.toFixed(2)}`);
+  }
 });

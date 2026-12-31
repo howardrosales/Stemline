@@ -4,6 +4,7 @@ import { Grid, SourceEvent, Strike, maxIn, median, percentile } from './common';
 import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
+import { guitarReleases } from './guitar';
 import { alignBeats, placeOnAttacks } from './timing';
 import { gridLines, swingOf } from './feel';
 import { calmLines } from './handRules';
@@ -227,7 +228,9 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   // Charted on the grid, then each strike is moved onto the attack it stands for.
   const placed = new Map<StemId, { from: Strike[]; to: Strike[] }>();
   const place = (stem: StemId, strikes: Strike[]) => {
-    const to = placeOnAttacks(strikes, input.pcm[stem]!, events[stem] ?? [], grid);
+    let to = placeOnAttacks(strikes, input.pcm[stem]!, events[stem] ?? [], grid);
+    // Guitar: moving onto the attacks must not eat the room to let go.
+    if (stem === 'guitar') to = guitarReleases(to, grid.period);
     placed.set(stem, { from: strikes, to });
     stems[stem] = toNotes(stem, to, input.duration, input.laneCount);
   };

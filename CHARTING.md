@@ -322,7 +322,24 @@ the other parts are not affected.
   heard), `stemEnergy` (the stem is measured directly), `beatCheck`, `presence`.
 - **Harder tiers** keep hand positions too: an added note takes the lane its pitch already
   has in that bar, or is left out.
-- **Let-ring:** a written note that is heard ringing is held even when a rest follows.
+- **Quiet passages** (revision 23): a note the transcription wrote is kept down to
+  -20 dB under the song's loud guitar (`QUIET_GATE`), when the audio also has a peak
+  there. A clean verse is no longer lost under a distorted chorus. Without a
+  transcription the usual loudness gate applies.
+- **Downbeat chords after a pickup** (revision 23): a chord on a beat keeps both notes
+  when the pickup before it is at least 0.16 s earlier.
+- **Sustains** (revision 23, `guitarSustains`):
+  - *Two witnesses.* The stem is heard ringing into the next note, or a written note of
+    0.9 beat or more is still audible (down to 10% of its attack), so a fading whole note
+    is held and not cut off halfway.
+  - *No stubs.* At least 0.44 s and 0.65 beat: from about 100 BPM up a quarter note is a tap.
+  - *Time to let go.* A 16th and at least 0.12 s before the next note; 0.18 s when both
+    thumbs are on a chord or the same lane is struck next.
+  - *Grid.* A sustain ends on a 16th line.
+  - *Repeats.* Identical bars hold the same notes at the same length when at least half
+    of them do. A copy heard far shorter (a palm-muted verse of an open riff) stays taps.
+- **Kaggle offsets** are what decide written length. `candidates`, `stemEnergy`,
+  `beatCheck` and `presence` are still not used.
 - **Not measured yet:** checked on synthesized guitar with known notes and noisy
   transcriptions, not on real separated stems or real Harmonica output.
 
