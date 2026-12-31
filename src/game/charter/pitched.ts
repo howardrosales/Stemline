@@ -28,6 +28,7 @@ import {
 import type { SpeedLimits } from './bass';
 import { dropBassOvertones } from './bass';
 import { bassSustains } from './bassSustains';
+import { dropBassThumps, fillBassPitches } from './bassWitness';
 import {
   QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, strokeAt, voicingOf,
 } from './guitar';
@@ -137,7 +138,7 @@ export interface Slot {
   legato?: boolean;
   /** Guitar: the transcription has a note starting here. */
   written?: boolean;
-  /** Guitar: a written note in a passage far quieter than the rest of the song. */
+  /** Guitar and bass: a written note in a passage far quieter than the rest of the song. */
   hushed?: boolean;
   /** Guitar: pitch classes of the transcribed stroke. */
   classes?: number[];
@@ -206,8 +207,25 @@ export function estimatePitch(pcm: Float32Array, t: number): number {
 /** A transcribed onset this close to a grid line is a note written there (s). */
 const WRITTEN_SEC = 0.05;
 
+/** Is there a real attack in the stem at `t`? */
+export function attackAt(f: Features, t: number, profile: Profile): boolean {
+  const c = Math.round(t * FPS);
+  let peak = 0;
+  for (let i = Math.max(0, c - 4); i <= Math.min(f.flux.length - 1, c + 4); i++) {
+    peak = Math.max(peak, (1 - profile.attackMix) * f.flux[i] + profile.attackMix * f.attack[i]);
+  }
+  return peak > profile.minAttack;
+}
+
 /** Step 1: one slot per 16th, switched on where the stem has a real attack. */
-export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, profile: Profile): Slot[] {
+export function detectSlots(
+  f: Features,
+  events: SourceEvent[],
+  grid: Grid,
+  profile: Profile,
+  /** Bass: notes only the second transcriber heard. Never charted by themselves. */
+  witness: readonly SourceEvent[] = [],
+): Slot[] {
   const novelty = f.flux.map((v, i) => (1 - profile.attackMix) * v + profile.attackMix * f.attack[i]);
   const floor = localThreshold(novelty);
   const sorted = [...events].sort((a, b) => a.onset - b.onset);
@@ -222,9 +240,9 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     const backed = profile.eventAssist && sorted.some((e) => Math.abs(e.onset - t) <= 0.05);
     // A transcribed note in a quiet passage is playing, not bleed.
     let audible = t >= 0 && level > profile.gate * (backed ? 0.5 : 1) && rms > SILENCE_RMS;
-    // Guitar: a written note in a quiet verse is playing, however loud the chorus.
+    // Guitar and bass: a written note in a quiet verse is playing, however loud the chorus.
     const hushed =
-      !audible && profile.fretted === true && t >= 0 && level > QUIET_GATE && rms > SILENCE_RMS &&
+      !audible && Boolean(profile.fretted || profile.mono) && t >= 0 && level > QUIET_GATE && rms > SILENCE_RMS &&
       sorted.some((e) => Math.abs(e.onset - t) <= WRITTEN_SEC);
     if (hushed) audible = true;
     const need = profile.threshold + (i % 2 ? profile.sixteenthPenalty : 0);
@@ -254,6 +272,7 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     const h = on ? harmony(sorted, t, profile) : { root: -1, chord: false };
     const heard = backed || (isPeak && peak.v > profile.minAttack * 0.8);
     const slot: Slot = { i, t, strength, level, on, chord: h.chord, dyad: h.dyad, root: h.root, heard, backed };
+    if (profile.mono) slot.hushed = hushed;
     if (profile.fretted) {
       slot.legato = legato;
       slot.written = sorted.some((e) => Math.abs(e.onset - t) <= WRITTEN_SEC);
@@ -268,7 +287,11 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
   });
 
   if (hasSecondOpinion(sorted)) applySecondOpinion(slots, sorted, novelty, profile);
-  if (profile.mono) applyBassDynamics(slots, sorted);
+  if (profile.mono) {
+    applyBassDynamics(slots, sorted);
+    // With no transcription at all there is nothing to check a thump against.
+    if (sorted.length) dropBassThumps(slots, [...sorted, ...witness].map((e) => e.onset).sort((a, b) => a - b), f);
+  }
   if (profile.fretted) markAccents(slots, sorted);
   // Piano: the struck keys are the notes, so none of them is a "ringing" misread.
   if (profile.keys && sorted.length) pianoStrikes(slots, sorted, grid.period, profile.gate);
@@ -573,6 +596,8 @@ export function finishPitched(
   patterns?: PatternBars,
   /** Per grid line: true in a calm section (`calmLines`). */
   calm?: readonly boolean[],
+  /** Bass: notes only the second transcriber heard, used to name a pitch. */
+  witness: readonly SourceEvent[] = [],
 ): Strike[] {
   if (calm) for (const s of slots) s.calm = calm[s.i];
   unifyRepeats(slots, phase, profile, patterns);
@@ -589,8 +614,10 @@ export function finishPitched(
   for (const s of hits) {
     if (s.root < 0) s.root = harmony(sorted, s.t, profile).root;
     // No transcription at all for this stem: listen for the pitch instead.
-    if (s.root < 0 && !events.length) s.root = estimatePitch(pcm, s.t);
+    if (s.root < 0 && !events.length && !profile.mono) s.root = estimatePitch(pcm, s.t);
   }
+  // Bass: also where the transcription exists but missed this note.
+  if (profile.mono) fillBassPitches(hits, witness, (t) => estimatePitch(pcm, t));
   if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
   const tempo = localPeriods(grid.beats, grid.period);
   if (profile.mono) {
@@ -662,14 +689,7 @@ export function finishPitched(
 
   // Bass: the sustain is the note as played (`bassSustains.ts`).
   if (profile.mono) {
-    const struck = (t: number) => {
-      const c = Math.round(t * FPS);
-      let peak = 0;
-      for (let i = Math.max(0, c - 4); i <= Math.min(f.flux.length - 1, c + 4); i++) {
-        peak = Math.max(peak, (1 - profile.attackMix) * f.flux[i] + profile.attackMix * f.attack[i]);
-      }
-      return peak > profile.minAttack;
-    };
+    const struck = (t: number) => attackAt(f, t, profile);
     return bassSustains(hits, lanes, {
       lines: grid.lines,
       phase,

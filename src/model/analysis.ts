@@ -33,6 +33,8 @@ export interface AnalysisJson {
     guitar?: RawPitchedEvent[];
     piano?: RawPitchedEvent[];
   };
+  /** Notes only the second transcriber heard, left out of `events`. Only bass is kept (a pitch witness). */
+  candidates?: { bass?: RawPitchedEvent[] };
   /** Which model transcribed each stem; 'skipped-silent' when the part is absent. A failed stem has no entry. */
   engines?: Partial<Record<StemId, string>>;
   stemsReady?: boolean;

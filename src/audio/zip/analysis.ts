@@ -7,6 +7,11 @@ import { extractEntryBytes } from './entries';
 import type { ZipEntry } from './types';
 import type { AudioSourceData } from '../../model/bundle';
 
+const isNote = (e: unknown): boolean => {
+  const n = e as { onset?: unknown; pitch?: unknown } | null;
+  return Boolean(n) && Number.isFinite(n!.onset) && Number.isFinite(n!.pitch);
+};
+
 export function validateAnalysisJson(raw: unknown): AnalysisJson {
   if (!raw || typeof raw !== 'object') {
     throw new Error('analysis.json must be a JSON object.');
@@ -35,6 +40,7 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
     sections: Array.isArray(obj.sections) ? obj.sections : [],
     stemEnergy: validStemEnergy,
     events: obj.events,
+    ...(Array.isArray(obj.candidates?.bass) ? { candidates: { bass: obj.candidates.bass.filter(isNote) } } : {}),
     ...(obj.engines && typeof obj.engines === 'object' ? { engines: obj.engines } : {}),
     stemsReady: Boolean(obj.stemsReady),
     modelsRun: Array.isArray(obj.modelsRun) ? obj.modelsRun : [],

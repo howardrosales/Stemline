@@ -136,7 +136,7 @@ export async function measureSongBounds(
   });
 }
 
-export type ModelTiming = Pick<AnalysisJson, 'bpm' | 'beats' | 'downbeats'>;
+export type ModelTiming = Pick<AnalysisJson, 'bpm' | 'beats' | 'downbeats' | 'candidates'>;
 
 export async function applyAudioCharts(
   song: HighwaySong,
@@ -158,6 +158,7 @@ export async function applyAudioCharts(
         {
           pcm,
           events,
+          candidates: timing?.candidates,
           bpm: timing?.bpm ?? song.bpm,
           beats: timing?.beats,
           downbeats: timing?.downbeats ?? song.downbeats,

@@ -14,6 +14,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/handRules.ts` | Calm sections, second opinion, chord streams |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano (one pipeline, one profile each) |
 | `src/game/charter/bass.ts`, `bassSustains.ts` | Bass cleanup, speed limits, hand positions; bass sustains |
+| `src/game/charter/bassWitness.ts` | Bass evidence: slides, unwritten thumps, unwritten pitches |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
@@ -65,7 +66,8 @@ song, and light swing under 0.6.
 **What the chart uses from the Kaggle output:** `bpm` (the audio tracker's starting hint),
 `beats` and `downbeats` (grid and bar lines), `events` (notes, with `velocity` and `agree`)
 and `sections` (with `downbeatStart`; see **Hand-charter rules**, and where the song starts
-and ends). Not used: `stemEnergy` (the audio charter measures the stems itself),
+and ends), and `candidates.bass` (bass pitch witness, see **Bass rules**). Not used:
+`stemEnergy` (the audio charter measures the stems itself), the other `candidates`,
 `beatCheck`, `sectionsByModel`, `presence` and each section's `agree`.
 
 **Feel.** Every stem's clear attacks are measured against the beats. The song is swung when
@@ -279,11 +281,29 @@ Bass only; the other parts have their own rules.
 - **Saved charts** get these sustains only through "Update chart" (`CHART_REVISION` 24).
 - **Saved charts** made before revision 19 keep their other-lane-count view and harder
   tiers until "Update chart" is used (`BASS_HANDS_REVISION`).
-- **Kaggle data used:** `events.bass` (onset, offset, pitch, velocity, `agree`), `beats`,
-  `downbeats`, `bpm` and `sections`. Not used on purpose: `candidates` (notes only the
-  second model heard) and `stemEnergy` (the stem is measured directly). A transcribed
-  offset alone never makes a sustain: the ring must also be heard.
-- **Harder tiers** (`game/tiers.ts`) read the same cleaned events, without overtones. An
+- **Quiet passages** (revision 26): a written note is kept down to -20 dB under the song's
+  loud bass (`QUIET_GATE`, as guitar), when the audio also has a peak there. Before, the
+  floor was about -15 dB and a soft verse under a loud chorus lost all its bass.
+- **Slides** (revision 26): two or more pieces of at most 105 ms, each joined to the one
+  before, one or two semitones further the same way and with no attack, are one slide and
+  belong to the note they leave. A plucked chromatic run, a single hammer-on and 16ths
+  Standard could show are not touched.
+- **Thumps** (revision 26): a note neither model wrote that has died to 30% within 120 ms
+  (drum bleed, a click) is left out. Only where the transcription is plainly following the
+  part: of the ringing notes within 4 s it wrote at least three in four (and four or more).
+  With no transcription nothing is dropped. Longer bleed still gets through.
+- **Unwritten pitch** (revision 26): a note the first transcriber missed takes the second
+  model's pitch (`candidates.bass`), else the pitch heard in the audio, kept within an
+  octave of the note before. Before, a missed passage sat on one lane.
+- **Kaggle data used:** `events.bass` (onset, offset, pitch, velocity, `agree`),
+  `candidates.bass` (pitch and "somebody heard this" only; never a note by itself), `beats`,
+  `downbeats`, `bpm` and `sections`. Not used on purpose: `stemEnergy` (the stem is
+  measured directly), `beatCheck`, `presence` and `sectionsByModel`. A transcribed offset
+  alone never makes a sustain: the ring must also be heard.
+- **Songs saved before revision 26** did not keep `candidates`; "Update chart" uses the
+  audio for those pitches. Import the bundle again to use the second model.
+- **Harder tiers** (`game/tiers.ts`) read the same cleaned events, without overtones (slide
+  pieces are not folded there: that needs the audio). An
   added single note takes the lane its pitch already has in that bar, or is left out; no
   fast run on one lane is longer than in Standard. Two-thumb accents still use a second lane.
 - **Not measured yet:** the velocity thresholds are tuned on synthesized bass, not on real

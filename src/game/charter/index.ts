@@ -1,9 +1,10 @@
 /** Audio-driven charting for a whole song: one shared beat grid, one engine per stem. */
 import { analyse, Features, FPS, quickLoudness, SILENCE_RMS, SR, trackBeats } from './dsp';
 import { Grid, SourceEvent, Strike, maxIn, median, percentile } from './common';
-import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
+import { PROFILES, PitchedStem, Slot, attackAt, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
+import { foldBassSlides } from './bassWitness';
 import { guitarReleases } from './guitar';
 import { alignBeats, placeOnAttacks } from './timing';
 import { gridLines, swingOf } from './feel';
@@ -18,6 +19,8 @@ export interface SongChartInput {
   /** Mono PCM at 22 050 Hz for every stem that has audio. */
   pcm: Partial<Record<StemId, Float32Array>>;
   events: Partial<Record<StemId, SourceEvent[]>>;
+  /** Notes only the second transcriber heard: a pitch witness for bass, never charted alone. */
+  candidates?: { bass?: SourceEvent[] };
   bpm: number;
   /** The beat model's beat times. Empty = the model failed; absent = not supplied. */
   beats?: number[];
@@ -208,12 +211,16 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const grid = sharedGrid(playing, input);
   const events: SongChartInput['events'] = { ...input.events };
   if (events.bass) events.bass = cleanBassEvents(events.bass, true);
+  const bass = playing.find(([stem]) => stem === 'bass')?.[1];
+  if (events.bass && bass) events.bass = foldBassSlides(events.bass, (t) => attackAt(bass, t, PROFILES.bass));
+  const witness = cleanBassEvents(input.candidates?.bass ?? []);
+  const witnessFor = (stem: StemId) => (stem === 'bass' ? witness : []);
   const detected = playing
     .filter(([stem]) => stem !== 'drums')
     .map(([stem, f]) => ({
       stem: stem as PitchedStem,
       f,
-      slots: detectSlots(f, events[stem] ?? [], grid, PROFILES[stem as PitchedStem]),
+      slots: detectSlots(f, events[stem] ?? [], grid, PROFILES[stem as PitchedStem], witnessFor(stem)),
     }));
   // Bar position comes from the harmony of the leading instrument (guitar first).
   const lead = detected.find((d) => d.stem === 'guitar' && d.slots.some((s) => s.on)) ?? detected[0];
@@ -237,6 +244,7 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   for (const d of detected) {
     place(d.stem, finishPitched(
       d.slots, d.f, input.pcm[d.stem]!, events[d.stem] ?? [], grid, PROFILES[d.stem], phase, input.laneCount, patterns, calm,
+      witnessFor(d.stem),
     ));
   }
   const drums = playing.find(([stem]) => stem === 'drums');
