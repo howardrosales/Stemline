@@ -25,7 +25,7 @@ import {
   BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed, stepAside,
 } from './bass';
 import type { SpeedLimits } from './bass';
-import { Voicing, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
+import { Voicing, chordShapeMap, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
 import { easeChordStreams, hasSecondOpinion, opinionAt } from './handRules';
@@ -421,31 +421,6 @@ function lowStabs(hits: Slot[]): (h: Slot, k: number) => boolean {
   };
 }
 
-/** The most common chord roots get fixed shapes, so a chord always looks the same. */
-function chordShapes(hits: Slot[], laneCount: number): Map<number, number[]> {
-  const shapes = laneCount >= 5 ? [[0, 2], [1, 3], [2, 4]] : [[0, 1], [1, 2], [2, 3]];
-  const count = new Map<number, number>();
-  for (const s of hits) {
-    if (!s.chord || s.root < 0) continue;
-    count.set(s.root % 12, (count.get(s.root % 12) ?? 0) + 1);
-  }
-  const height = (pc: number) => (pc - 4 + 12) % 12;
-  const main = [...count.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([pc]) => pc)
-    .sort((a, b) => height(a) - height(b));
-  const map = new Map<number, number[]>();
-  main.forEach((pc, i) => map.set(pc, shapes[i]));
-  for (const pc of count.keys()) {
-    if (map.has(pc)) continue;
-    let best = main[0];
-    for (const m of main) if (Math.abs(height(m) - height(pc)) < Math.abs(height(best) - height(pc))) best = m;
-    map.set(pc, map.get(best)!);
-  }
-  return map;
-}
-
 /** The lane a pitch belongs on, by where it sits in the part's whole range. */
 function homeLane(hits: Slot[], laneCount: number, centred: boolean): (p: number) => number {
   const sorted = hits.filter((s) => !s.chord && s.root >= 0).map((s) => s.root).sort((a, b) => a - b);
@@ -467,7 +442,7 @@ function homeLane(hits: Slot[], laneCount: number, centred: boolean): (p: number
 
 /** Single-note lines follow the melodic contour: same pitch = same lane, up = right. */
 function assignLanes(hits: Slot[], laneCount: number, centred = false): number[][] {
-  const shapes = chordShapes(hits, laneCount);
+  const shapes = chordShapeMap(hits.filter((h) => h.chord), laneCount);
   const top = laneCount - 1;
   const home = homeLane(hits, laneCount, centred);
 
@@ -475,7 +450,7 @@ function assignLanes(hits: Slot[], laneCount: number, centred = false): number[]
   let lane = 1;
   let pitch = -1;
   let prevSlot = -99;
-  let lastShape = laneCount >= 5 ? [0, 2] : [0, 1];
+  let lastShape: readonly number[] = [0, 2];
   for (const s of hits) {
     if (s.chord) {
       const shape = s.root >= 0 ? (shapes.get(s.root % 12) ?? lastShape) : lastShape;
@@ -513,14 +488,14 @@ function frettedLanes(
   limits: SpeedLimits,
   patterns?: PatternBars,
 ): number[][] {
-  const shapes = chordShapes(hits, laneCount);
+  const shapes = chordShapeMap(hits.filter((h) => h.chord), laneCount);
   const singles = hits.filter((h) => !h.chord);
   // A chugged chord root belongs under its chord, on the shape's lower lane.
   const roots = new Map(hits.filter((h) => h.chord && h.root >= 0).map((h) => [h.root, shapes.get(h.root % 12)!]));
   const range = homeLane(singles, laneCount, true);
   const home = (pitch: number) => roots.get(pitch)?.[0] ?? range(pitch);
   const placed = bassLanes(singles, laneCount, phase, home, patterns, limits);
-  const fallback = laneCount >= 5 ? [0, 2] : [0, 1];
+  const fallback = [0, 2];
   let k = 0;
   const lanes = hits.map((h) => (h.chord ? [...(shapes.get(h.root % 12) ?? fallback)] : placed[k++]));
   breakLaneRuns(hits, lanes, laneCount, limits);

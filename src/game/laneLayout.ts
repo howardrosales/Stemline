@@ -10,8 +10,9 @@
  * No note is added, removed or moved in time, and ids are unchanged. Repeated
  * bars always come out identical, because a bar's layout depends only on itself.
  */
-import { stepAside } from './charter/bass';
-import { BASS_HANDS_REVISION } from './charter/charterVersion';
+import { GUITAR_LIMITS, stepAside } from './charter/bass';
+import { BASS_HANDS_REVISION, GUITAR_CHORDS_REVISION } from './charter/charterVersion';
+import { CHORD_SHAPES } from './charter/guitar';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from './types';
 
@@ -89,10 +90,14 @@ function lineLanes(
   map: readonly number[],
   from: LaneCount,
   to: LaneCount,
-  drums: boolean
+  drums: boolean,
+  shapes: boolean
 ): number[] {
   if (!drums && line.length === 2) {
     const [a, b] = [line[0].lane, line[1].lane];
+    // A guitar chord keeps being the same chord, and stays one note per thumb.
+    const k = shapes ? CHORD_SHAPES[from].findIndex(([x, y]) => x === a && y === b) : -1;
+    if (k >= 0) return [...CHORD_SHAPES[to][k]];
     if (from === 5 && b - a === 2) return [a, a + 1];
     if (from === 4 && b - a === 1) return [a, a + 2];
   }
@@ -106,14 +111,39 @@ function lineLanes(
   return lanes.map((l) => Math.max(0, Math.min(to - 1, l)));
 }
 
+/**
+ * Guitar's "no hidden jacks" rule for the other lane count: merging or spreading
+ * lanes must not give one thumb a longer fast run than the chart itself may have.
+ * A chord is never moved. `out` is in time order.
+ */
+function breakMergedRuns(out: ChartNote[], before: readonly ChartNote[], to: LaneCount): void {
+  const was = new Map(before.map((n) => [n.id, n.lane]));
+  const lines = groupLines(out);
+  const lanes = stepAside(
+    lines.map((line) => ({ t: line[0].spotTime })),
+    // A chord gets a code of its own, so it never counts towards a run.
+    lines.map((line, k) => (line.length === 1 ? line[0].lane : -1 - k)),
+    to,
+    (k) => was.get(lines[k][0].id)! >= was.get(lines[k - 1][0].id)!,
+    GUITAR_LIMITS
+  );
+  const moved = new Map<string, number>();
+  lines.forEach((line, k) => {
+    if (line.length === 1) moved.set(line[0].id, lanes[k]);
+  });
+  for (const note of out) note.lane = moved.get(note.id) ?? note.lane;
+}
+
 export function relaneNotes(
   notes: readonly ChartNote[],
   from: LaneCount,
   to: LaneCount,
   stem: StemId,
   downbeats: readonly number[],
-  /** Bass: break up fast runs that only exist because two lanes merged. */
-  noJacks = false
+  /** Bass and guitar: break up fast runs that only exist because two lanes merged. */
+  noJacks = false,
+  /** Guitar charts from `GUITAR_CHORDS_REVISION` on: map chords shape to shape. */
+  chordShapes = false
 ): ChartNote[] {
   const inRange = notes.map((n) => ({ ...n, lane: Math.max(0, Math.min(from - 1, n.lane)) }));
   const drums = stem === 'drums';
@@ -138,7 +168,7 @@ export function relaneNotes(
     for (const line of bar) {
       const time = line[0].spotTime;
       held = held.filter((h) => h.end > time - THUMB_RELEASE_SEC);
-      const lanes = lineLanes(line, map, from, to, drums);
+      const lanes = lineLanes(line, map, from, to, drums, chordShapes && stem === 'guitar');
       const taken = new Set(held.map((h) => h.lane));
       line.forEach((note, i) => {
         let lane = lanes[i];
@@ -164,6 +194,7 @@ export function relaneNotes(
     );
     lanes.forEach((lane, k) => (out[k].lane = lane));
   }
+  if (noJacks && stem === 'guitar') breakMergedRuns(out, inRange, to);
   return enforceTwoThumbs(out, to);
 }
 
@@ -181,9 +212,18 @@ export function laneView(song: HighwaySong, laneCount: LaneCount): HighwaySong {
   let view = views.get(source);
   if (!view) {
     const stems = { ...source.stems };
-    const noJacks = (source.chartRevision ?? 0) >= BASS_HANDS_REVISION;
+    const revision = source.chartRevision ?? 0;
     for (const stem of SPATIAL_STEM_ORDER) {
-      stems[stem] = relaneNotes(source.stems[stem], native, laneCount, stem, source.downbeats, noJacks);
+      const guitar = stem === 'guitar';
+      stems[stem] = relaneNotes(
+        source.stems[stem],
+        native,
+        laneCount,
+        stem,
+        source.downbeats,
+        revision >= (guitar ? GUITAR_CHORDS_REVISION : BASS_HANDS_REVISION),
+        revision >= GUITAR_CHORDS_REVISION
+      );
     }
     view = { ...source, nativeLaneCount: laneCount, stems };
     views.set(source, view);

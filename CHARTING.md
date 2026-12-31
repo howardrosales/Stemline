@@ -261,10 +261,31 @@ the other parts are not affected.
   survives. The bar line, beats and accents (Harmonica velocity) go last. Straight 8ths
   are never thinned up to 170 BPM; above about 136 BPM, 16ths are left out.
 - **Hand positions:** within a bar the same note is the same lane and a higher note is
-  further right; repeated bars get identical lanes. Chords keep fixed shapes, and a single
-  note on a chord's root sits on that shape's lower lane.
+  further right; repeated bars get identical lanes.
+- **Chord shapes** (`CHORD_SHAPES`): a two-note chord is two separate touches, so every shape
+  puts one note on each half of the highway.
+
+  | Chord, low to high | 4 lanes | 5 lanes |
+  |---|---|---|
+  | 1st | 1 + 3 | 1 + 3 |
+  | 2nd | 2 + 3 | 2 + 4 |
+  | 3rd (only when a song has four) | 1 + 4 | 1 + 5 |
+  | 4th | 2 + 4 | 3 + 5 |
+
+  A chord (by pitch class) keeps one shape all song. The four most played chords get their
+  own, ordered by the pitch actually played (so a drop-D chord is leftmost). Any further
+  chord shares one, preferably with a chord it is never played next to.
+- A single note on a chord's root (a chug) aims for that shape's lower lane. The bar's
+  pitch order can move it.
 - **No hidden jacks:** where two hand positions would put a fourth fast note on one lane,
-  it steps aside the way its pitch went.
+  it steps aside the way its pitch went. This also holds when a chart is viewed on the
+  other lane count.
+- **Other lane count:** a chord moves shape for shape (the same column of the table).
+- **Saved charts** made before revision 20 keep their shapes and their old other-lane-count
+  view until "Update chart" is used (`GUITAR_CHORDS_REVISION`).
+- **Kaggle data used:** `events.guitar` (onset, offset, pitch, velocity, `agree`), `beats`,
+  `downbeats`, `bpm` and `sections`. Not used: `candidates` (notes only the second model
+  heard), `stemEnergy` (the stem is measured directly), `beatCheck`, `presence`.
 - **Harder tiers** keep hand positions too: an added note takes the lane its pitch already
   has in that bar, or is left out.
 - **Let-ring:** a written note that is heard ringing is held even when a rest follows.
@@ -385,7 +406,11 @@ hand-made reduction instead of merging lane numbers. Times, ids and note count n
 - 5 to 4: each bar picks which neighbouring pair shares a lane, so that as few melodic
   moves as possible go flat. A bar that uses four frets or fewer keeps every move.
 - 4 to 5: each bar spreads out so the middle lane is used, keeping the contour.
-- Chords keep a fixed shape: `[0,2] [1,3] [2,4]` on 5 lanes is `[0,1] [1,2] [2,3]` on 4.
+- Bass and guitar: a fast run that only exists because two lanes merged is broken up.
+- Guitar chords (charts from revision 20) move shape for shape: see **Chord shapes** under
+  **Guitar rules**. They stay one note per thumb at both lane counts.
+- Other two-note lines, and older guitar charts, keep a fixed shape: `[0,2] [1,3] [2,4]` on
+  5 lanes is `[0,1] [1,2] [2,3]` on 4.
 - Drums keep a fixed lane per piece (crash joins the low tom on 4 lanes; high toms share the hi-hat's lane).
 - Repeated bars always look identical.
 

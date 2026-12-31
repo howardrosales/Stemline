@@ -10,6 +10,64 @@
 import type { SourceEvent } from './common';
 import type { Slot } from './pitched';
 
+/**
+ * Chord shapes, lowest chord first, one finger on each half of the highway: a
+ * two-note chord is two separate touches, so each thumb must get one of them.
+ * Entry `i` on 4 lanes is the same chord as entry `i` on 5 (`laneLayout.ts`).
+ */
+export const CHORD_SHAPES: Readonly<Record<4 | 5, ReadonlyArray<readonly [number, number]>>> = {
+  4: [[0, 2], [1, 2], [0, 3], [1, 3]],
+  5: [[0, 2], [1, 3], [0, 4], [2, 4]],
+};
+/** The wide shape, used only when a song needs a fourth one. */
+const WIDE_SHAPE = 2;
+
+/**
+ * One shape per chord (by pitch class), for the whole song.
+ *   - The four most played chords each get their own shape, ordered by how high
+ *     they are actually played (so a drop-D chord sits left of G, not right).
+ *   - Any further chord shares a shape, preferably with one it is never played
+ *     next to, so a chord change still looks like a change.
+ * `strokes` are the chords in the order they are struck.
+ */
+export function chordShapeMap(
+  strokes: ReadonlyArray<{ root: number }>,
+  laneCount: number,
+): Map<number, readonly [number, number]> {
+  const all = CHORD_SHAPES[laneCount >= 5 ? 5 : 4];
+  const classes = strokes.filter((s) => s.root >= 0).map((s) => s.root % 12);
+  const pitches = new Map<number, number[]>();
+  for (const s of strokes) {
+    if (s.root < 0) continue;
+    const list = pitches.get(s.root % 12) ?? [];
+    list.push(s.root);
+    pitches.set(s.root % 12, list);
+  }
+  const height = new Map([...pitches].map(([pc, p]) => [pc, p.sort((a, b) => a - b)[(p.length - 1) >> 1]]));
+  const byUse = [...pitches.keys()].sort((a, b) => pitches.get(b)!.length - pitches.get(a)!.length);
+  const main = byUse.slice(0, all.length).sort((a, b) => height.get(a)! - height.get(b)!);
+  const shapes = main.length < all.length ? all.filter((_, i) => i !== WIDE_SHAPE) : all;
+  const map = new Map(main.map((pc, i) => [pc, shapes[i]]));
+
+  for (const pc of byUse.slice(all.length)) {
+    const meets = (other: number) =>
+      classes.filter((c, i) => i > 0 && ((c === pc && classes[i - 1] === other) || (c === other && classes[i - 1] === pc))).length;
+    let best = main[0];
+    let bestCost = Infinity;
+    for (const m of main) {
+      const sharing = [...map].filter(([, shape]) => shape === map.get(m)).map(([c]) => c);
+      // Never-adjacent first, then the closest pitch.
+      const cost = sharing.reduce((n, c) => n + meets(c), 0) * 1000 + Math.abs(height.get(m)! - height.get(pc)!);
+      if (cost < bestCost) {
+        best = m;
+        bestCost = cost;
+      }
+    }
+    map.set(pc, map.get(best)!);
+  }
+  return map;
+}
+
 /** What the transcription heard struck at one moment. */
 export type Voicing = 'chord' | 'single';
 

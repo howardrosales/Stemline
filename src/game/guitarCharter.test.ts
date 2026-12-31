@@ -5,9 +5,11 @@ import { chartSongFromAudio } from './charter';
 import { GUITAR_LIMITS } from './charter/bass';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
-import { isLegato, strokeAt, voicingOf } from './charter/guitar';
+import { GUITAR_CHORDS_REVISION } from './charter/charterVersion';
+import { CHORD_SHAPES, chordShapeMap, isLegato, strokeAt, voicingOf } from './charter/guitar';
+import { relaneNotes } from './laneLayout';
 import { arrangements } from './tiers';
-import type { HighwaySong, LaneCount } from './types';
+import type { ChartNote, HighwaySong, LaneCount } from './types';
 
 interface Stroke {
   t: number;
@@ -267,4 +269,90 @@ test('harder tiers keep one note on one lane within a bar', () => {
       }
     }
   }
+});
+
+/* ------------------------------- chord shapes ------------------------------ */
+
+/** True when each half of the highway gets one of the two notes. */
+const twoThumbs = ([a, b]: readonly number[], lanes: number) => a <= Math.floor((lanes - 1) / 2) && b >= Math.ceil((lanes - 1) / 2) && a !== b;
+const strokes = (...roots: number[]) => roots.map((root) => ({ root }));
+
+test('every chord shape gives one note to each thumb, on 4 and on 5 lanes', () => {
+  for (const lanes of [4, 5] as const) {
+    for (const shape of CHORD_SHAPES[lanes]) assert.ok(twoThumbs(shape, lanes), `${lanes} lanes: ${shape}`);
+  }
+});
+
+test('four chords get four shapes, ordered by the pitch actually played', () => {
+  for (const lanes of [4, 5] as const) {
+    // G, D, Em, C: E is lowest, then G, C, D.
+    const map = chordShapeMap(strokes(43, 50, 40, 48), lanes);
+    assert.deepEqual([40, 43, 48, 50].map((p) => map.get(p % 12)), [...CHORD_SHAPES[lanes]]);
+    // Drop D: the low D is the leftmost chord, not the rightmost.
+    const drop = chordShapeMap(strokes(38, 43, 45), lanes);
+    assert.deepEqual(drop.get(38 % 12), CHORD_SHAPES[lanes][0]);
+  }
+});
+
+test('a fifth chord shares a shape with one it is never played next to', () => {
+  // Four common chords, and A (45) which only ever follows or precedes G, C or D.
+  const common = [40, 43, 48, 50];
+  const song = [...common, ...common, ...common, 43, 45, 48, 45, 50, 45, 43];
+  const map = chordShapeMap(strokes(...song), 4);
+  assert.deepEqual(map.get(45 % 12), map.get(40 % 12));
+});
+
+test('a chord progression is charted two-thumbed, and each chord keeps its shape on the other lane count', () => {
+  const chords = [43, 50, 40, 48].map((r) => [r, r + 7, r + 12]);
+  const song = part(100, 8, [[0, chords[0], 4], [4, chords[1], 4], [8, chords[2], 4], [12, chords[3], 4]]);
+  for (const lanes of [4, 5] as const) {
+    const other = lanes === 4 ? 5 : 4;
+    const native = chart(song, lanes);
+    const notes = native.flatMap((o) => o.list);
+    const downbeats = Array.from({ length: 8 }, (_, i) => 1 + i * 2.4);
+    const view = relaneNotes(notes, lanes, other, 'guitar', downbeats, true, true);
+    const seen = [new Set<string>(), new Set<string>()];
+    for (const o of native) {
+      const there = view.filter((n) => Math.abs(n.spotTime - o.t) < 0.005).map((n) => n.lane).sort();
+      const here = o.list.map((n) => n.lane).sort();
+      assert.ok(twoThumbs(here, lanes), `${here}`);
+      assert.ok(twoThumbs(there, other), `${there}`);
+      seen[0].add(here.join());
+      seen[1].add(there.join());
+    }
+    assert.deepEqual(seen.map((s) => s.size), [4, 4]);
+  }
+});
+
+test('the other lane count never stacks a fourth fast guitar note on one lane', () => {
+  // Slow moves between the other neighbours, so 4 lanes merge lanes 1 and 2 ...
+  const slow = [0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3, 4, 3, 4, 3, 4, 3, 4];
+  // ... which turns this run of 16ths into one note hammered six times.
+  const fast = [1, 2, 1, 2, 1, 2];
+  const notes: ChartNote[] = [...slow, ...fast].map((lane, i) => ({
+    id: `g${i}`, stem: 'guitar', lane, type: 'tap', length: 0,
+    spotTime: i < slow.length ? 1 + i * 0.5 : 20 + (i - slow.length) * 0.12,
+  }));
+  const longest = (out: ChartNote[]) => {
+    let run = 1;
+    let max = 1;
+    for (let i = 1; i < out.length; i++) {
+      const fastPair = out[i].spotTime - out[i - 1].spotTime < GUITAR_LIMITS.fastGap;
+      max = Math.max(max, (run = fastPair && out[i].lane === out[i - 1].lane ? run + 1 : 1));
+    }
+    return max;
+  };
+  const before = relaneNotes(notes, 5, 4, 'guitar', [1]);
+  const after = relaneNotes(notes, 5, 4, 'guitar', [1], true, true);
+  assert.ok(longest(before) > GUITAR_LIMITS.maxRepeat, 'the case really does merge');
+  assert.ok(longest(after) <= GUITAR_LIMITS.maxRepeat);
+  assert.deepEqual(after.map((n) => [n.id, n.spotTime]), before.map((n) => [n.id, n.spotTime]));
+});
+
+test('charts from before the new shapes keep their old other-lane-count view', () => {
+  const chord: ChartNote[] = [0, 2].map((lane) => ({ id: `g${lane}`, stem: 'guitar', spotTime: 1, lane, type: 'tap', length: 0 }));
+  const lanes = (shapes: boolean) => relaneNotes(chord, 5, 4, 'guitar', [1], false, shapes).map((n) => n.lane);
+  assert.deepEqual(lanes(false), [0, 1]);
+  assert.deepEqual(lanes(true), [0, 2]);
+  assert.ok(GUITAR_CHORDS_REVISION > 19);
 });
