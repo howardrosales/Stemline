@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import { chartSongFromAudio } from './charter';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
+import { CHART_REVISION } from './charter/charterVersion';
 import { PIANO_LIMITS, melodyNote, pianoHarmony, pianoHold, pianoStrikes, pianoStrokes } from './charter/piano';
 import type { Slot } from './charter/pitched';
 import { getEffectiveLane } from './engine';
+import { laneView } from './laneLayout';
 import { arrangements } from './tiers';
 import type { ChartNote, HighwaySong, LaneCount } from './types';
 
@@ -266,9 +268,12 @@ for (const lanes of [4, 5] as const) {
 
 test('a released key is a tap even while another hand keeps the stem ringing', () => {
   const part = () => [{ b: 0, len: 3.8, p: 36 }, { b: 0, len: 0.2, p: 72 }, { b: 2, len: 0.2, p: 76 }];
-  const { notes } = play(90, part, 5);
+  const { notes, beat } = play(90, part, 5);
   assert.ok(notes.length >= BARS * 2);
-  assert.equal(notes.filter((n) => n.type === 'hold').length, 0);
+  // Only the bass key is still down: it is the one hold, and the released keys are taps.
+  const holds = notes.filter((n) => n.type === 'hold');
+  assert.equal(holds.length, BARS);
+  assert.ok(holds.every((n) => n.lane === 0 && Math.round((n.spotTime - START) / beat) % 4 === 0));
 });
 
 test('piano sustain length needs a held key, room to let go and a ringing stem', () => {
@@ -319,4 +324,118 @@ test('harder tiers still build on both older and new piano charts', () => {
     assert.ok(encore, `there is a harder tier at revision ${chartRevision}`);
     assert.ok(notes.every((n) => encore.stems.piano.some((m) => m.id === n.id)));
   }
+});
+
+/* ------------------------ one hand holds, one plays ------------------------ */
+
+/** Held bass under a moving right hand, or a held melody over a moving left hand. */
+const heldBass = () => [{ b: 0, len: 4, p: 41 }, ...[69, 72, 74, 72].map((p, b) => ({ b, len: 0.9, p }))];
+const heldMelody = () => [
+  { b: 0, len: 4, p: 76 },
+  ...[48, 55, 60, 55, 48, 55, 60, 55].map((p, k) => ({ b: k / 2, len: 0.45, p })),
+];
+
+/** Every note struck while another is held, with the sustain it is under. */
+function underHolds(notes: readonly ChartNote[]) {
+  return notes.filter((n) => n.type === 'hold').flatMap((h) =>
+    notes
+      .filter((n) => n !== h && n.spotTime >= h.spotTime - 0.005 && n.spotTime < h.spotTime + h.length - 0.005)
+      .map((tap) => ({ hold: h, tap })));
+}
+
+function asSong(notes: ChartNote[], laneCount: LaneCount, bpm: number, duration: number): HighwaySong {
+  const beat = 60 / bpm;
+  return {
+    id: 'piano-under', title: 't', artist: 'a', bpm, duration, sections: [], nativeLaneCount: laneCount,
+    beats: Array.from({ length: BARS * 4 + 1 }, (_, i) => START + i * beat),
+    downbeats: Array.from({ length: BARS }, (_, i) => START + i * 4 * beat),
+    stems: { drums: [], bass: [], guitar: [], piano: notes },
+    chartRevision: CHART_REVISION,
+  } as HighwaySong;
+}
+
+for (const lanes of [4, 5] as const) {
+  for (const [name, part, edge] of [['bass', heldBass, 0], ['melody', heldMelody, lanes - 1]] as const) {
+    test(`a held ${name} stays held while the other thumb plays, on ${lanes} lanes and in the other view`, () => {
+      const { notes, duration } = play(90, part, lanes);
+      const pairs = underHolds(notes);
+      assert.ok(pairs.length >= BARS * 2, `${pairs.length} taps under holds`);
+      assert.ok(pairs.every((p) => p.hold.lane === edge), 'the held key takes the outer lane on its side');
+
+      const other: LaneCount = lanes === 4 ? 5 : 4;
+      const song = asSong(notes, lanes, 90, duration);
+      for (const [view, shown] of [[song, lanes], [laneView(song, other), other]] as const) {
+        const seen = underHolds(view.stems.piano);
+        assert.equal(seen.length, pairs.length, `${shown} lanes keep every hold`);
+        for (const { hold, tap } of seen) {
+          assert.equal(tap.type, 'tap', 'never two sustains');
+          const half = (lane: number) => Math.sign(lane - (shown - 1) / 2);
+          assert.ok(half(tap.lane) !== half(hold.lane), `${shown} lanes: tap ${tap.lane} under hold ${hold.lane}`);
+        }
+      }
+    });
+  }
+}
+
+test('no sustain over notes the free thumb cannot play', () => {
+  // Too fast (16ths), and too close to the held key to be another hand.
+  const fast = () => [{ b: 0, len: 4, p: 41 }, ...SCALE.map((p, i) => ({ b: i / 4, len: 0.22, p }))];
+  const close = () => [{ b: 0, len: 4, p: 60 }, ...[62, 64, 62, 64].map((p, b) => ({ b, len: 0.9, p }))];
+  for (const part of [fast, close]) assert.equal(underHolds(play(100, part, 5).notes).length, 0);
+});
+
+test('chords struck over a held bass are tapped with one thumb', () => {
+  const stabs = () => [
+    { b: 0, len: 4, p: 36 },
+    ...[1, 2, 3].flatMap((b) => [64, 67, 72].map((p) => ({ b, len: 0.9, p }))),
+  ];
+  const { notes } = play(90, stabs, 5);
+  const taps = underHolds(notes);
+  assert.ok(taps.length >= BARS * 3, `${taps.length} taps`);
+  assert.equal(new Set(taps.map((p) => p.tap.spotTime)).size, taps.length, 'one note per strike');
+});
+
+test('a repeated bar is sustained the same way when key releases wobble', () => {
+  const wobble = (i: number) => [
+    { b: 0, len: [1.75, 1.1, 1.9, 1.3][i % 4], p: 64 },
+    { b: 2, len: [1.6, 2, 1.15, 1.8][i % 4], p: 67 },
+  ];
+  const { notes, beat } = play(100, wobble, 5);
+  assert.equal(notes.filter((n) => n.type === 'hold').length, BARS * 2);
+  // Sustains end on a 16th.
+  for (const n of notes) assert.ok(Math.abs((n.length / beat) * 4 - Math.round((n.length / beat) * 4)) < 0.3, `${n.length / beat}`);
+});
+
+test('a whole-note chord is held as long as its keys, not until it has faded a little', () => {
+  const pads = () => [48, 60, 64, 67].map((p) => ({ b: 0, len: 3.8, p }));
+  const { notes, beat } = play(70, pads, 5);
+  assert.ok(notes.length >= BARS * 2);
+  assert.ok(notes.every((n) => n.type === 'hold' && n.length > 3 * beat), `${notes[0].length / beat} beats`);
+});
+
+test('chords under a high melody still change lanes with the harmony', () => {
+  const part = (i: number) => [
+    ...[[48, 52, 55], [50, 53, 57], [52, 55, 59], [53, 57, 60]][i % 4].map((p) => ({ b: 0, len: 0.9, p })),
+    ...[76, 79, 81, 84, 83, 79].map((p, k) => ({ b: 1 + k / 2, len: 0.45, p })),
+  ];
+  const chords = touches(play(100, part, 5).notes).filter((x) => x.lanes.length === 2);
+  assert.ok(new Set(chords.map((c) => c.lanes.join())).size >= 2, chords.map((c) => c.lanes.join()).join(' '));
+});
+
+test('harder tiers leave Standard sustains as long as they were', () => {
+  const { notes, events, duration } = play(90, heldBass, 5);
+  const { songs } = arrangements(asSong(notes, 5, 90, duration), () => ({ piano: events }));
+  for (const tier of [songs[2], songs[3]].flatMap((s) => (s ? [s] : []))) {
+    for (const n of notes) assert.equal(tier.stems.piano.find((m) => m.id === n.id)?.length, n.length, n.id);
+  }
+});
+
+test('keys with no release times leave the sustains to the audio', () => {
+  const duration = START + BARS * 2.4 + 1;
+  const pcm = new Float32Array(Math.ceil(duration * SR));
+  const events: SourceEvent[] = Array.from({ length: BARS * 2 }, (_, i) => ({ onset: START + i * 1.2, pitch: 64 }));
+  for (const e of events) {
+    for (let k = 0; k < 1.1 * SR; k++) pcm[Math.round(e.onset * SR) + k] += 0.3 * Math.sin((2 * Math.PI * 330 * k) / SR);
+  }
+  assert.ok(chartStem(events, pcm).some((n) => n.type === 'hold'));
 });

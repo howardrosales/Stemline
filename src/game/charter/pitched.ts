@@ -29,7 +29,9 @@ import { Voicing, chordShapeMap, decideVoicedChords, isLegato, strokeAt, voicing
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
 import { easeChordStreams, hasSecondOpinion, opinionAt } from './handRules';
-import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoHold, pianoLanes, pianoStrikes } from './piano';
+import {
+  KEY_RING_FLOOR, PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes, pianoSustains,
+} from './piano';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano';
 
@@ -113,6 +115,9 @@ export interface Slot {
   keySec?: number;
   /** Piano: how long the chord stays down, melody and bottom key together (s). */
   chordSec?: number;
+  /** Piano: the lowest key struck here, and how long it stays down (s). */
+  low?: number;
+  lowSec?: number;
   /** midi pitch, -1 unknown */
   root: number;
   /** This very bar has some sign of a note here (transcribed, or a clear peak). */
@@ -595,30 +600,45 @@ export function finishPitched(
         : assignLanes(hits, laneCount, profile.centredLanes);
   if (profile.keys) breakLaneRuns(hits, lanes, laneCount, profile.limits!);
 
+  // Sustains are measured in beats of the passage they sit in.
+  const periodAt = (s: Slot) => tempo[s.i >> 2] ?? grid.period;
+
+  /** How long note `s` is still heard, up to `gap` later (s). */
+  const ringOf = (s: Slot, gap: number, period: number, floor: number) => {
+    const c = Math.round(s.t * FPS);
+    const ref = maxIn(f.rms, c, c + 10).v;
+    let j = c + 4;
+    let quiet = 0;
+    const stop = Math.min(f.rms.length, Math.round((s.t + Math.min(gap, 12 * period)) * FPS));
+    for (; j < stop; j++) {
+      quiet = f.rms[j] < ref * floor ? quiet + 1 : 0;
+      if (quiet > 5) break;
+    }
+    return (j - quiet) / FPS - s.t;
+  };
+
+  // Piano: the released key ends the note, however long the pedal or another
+  // hand keeps the stem ringing. Needs key releases; without them the audio decides.
+  if (profile.keys && events.some((e) => (e.offset ?? e.onset) > e.onset)) {
+    return pianoSustains(hits, lanes, {
+      laneCount,
+      phase,
+      patterns,
+      period: periodAt,
+      ring: (k) => {
+        const period = periodAt(hits[k]);
+        return ringOf(hits[k], (hits[k + 1]?.t ?? hits[k].t + 16 * period) - hits[k].t, period, KEY_RING_FLOOR);
+      },
+    });
+  }
+
   return hits.map((s, k) => {
-    // Sustains are measured in beats of the passage they sit in.
-    const period = tempo[s.i >> 2] ?? grid.period;
+    const period = periodAt(s);
     const next = hits[k + 1]?.t ?? s.t + 16 * period;
     const gap = next - s.t;
     let len = 0;
     if (gap >= period * profile.holdGapBeats) {
-      const c = Math.round(s.t * FPS);
-      const ref = maxIn(f.rms, c, c + 10).v;
-      let j = c + 4;
-      let quiet = 0;
-      const stop = Math.min(f.rms.length, Math.round((s.t + Math.min(gap, 12 * period)) * FPS));
-      for (; j < stop; j++) {
-        quiet = f.rms[j] < ref * profile.ringFloor ? quiet + 1 : 0;
-        if (quiet > 5) break;
-      }
-      const ring = (j - quiet) / FPS - s.t;
-      // Piano: the released key ends the note, however long the pedal or another
-      // hand keeps the stem ringing.
-      if (profile.keys && events.length) {
-        const chord = lanes[k].length > 1;
-        const held = (chord ? s.chordSec : s.keySec) ?? 0;
-        return { t: s.t, lanes: lanes[k], len: pianoHold(held, ring, gap, period, chord), chord };
-      }
+      const ring = ringOf(s, gap, period, profile.ringFloor);
       const room = gap - period * 0.25;
       const fillsGap = ring >= Math.min(gap * 0.85, period * 6);
       if (fillsGap && ring >= period * profile.holdMinBeats) len = Math.min(ring, room, 11 * period);

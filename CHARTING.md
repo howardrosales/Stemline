@@ -174,11 +174,26 @@ checkpoint does not extend offsets by the sustain pedal.
   between the two) is a doubling or ghost and is ignored; with keys between them it is the
   top of a voicing (`A C E A`) and counts.
 - **Sustains are held keys.** A note is held only when its key stays down at least 1.2 beats
-  (the melody key; for a chord, the bottom key too), the stem is still heard, and the next
-  note is at least 1.5 beats away. You let go 1/4 beat before the next note, 1/2 beat after
-  a chord. A ringing pedal or another hand never makes one, so quarter-note playing is all
-  taps. A sustain that would be under 0.9 beat is a tap. Without a transcription the
-  audio's ring decides.
+  (the melody key; for a chord, the bottom key too) and the stem is still heard (down to
+  3% of the attack level: a whole note has faded a lot by its end). You let go 1/4 beat
+  before the next note, 1/2 beat after a chord. The sustain ends on a 16th line. A ringing
+  pedal or another hand never makes one, so quarter-note playing is all taps. A sustain
+  that would be under 0.9 beat is a tap. If the transcription has no release times, or
+  there is no transcription, the audio's ring decides.
+- **One hand holds, one plays** (`holdUnder`). A key held 2 beats or more (top or bottom of
+  the stroke) stays held while the other thumb taps what follows, when every note struck
+  meanwhile is at least a fourth away on the same side (all above, or all below), the taps
+  are at least 0.22 s apart (8ths up to 136 BPM), and at least 1.75 beats of sustain remain.
+  The sustain stops at the bar line (up to 4 beats over it only when the bar is nearly over),
+  and short of the first note that breaks a rule.
+  - The held key takes the outer lane on its side (bass left, melody right). Taps use the
+    two lanes furthest from it, rising = right. The thumbs stay on their own halves in the
+    4- and the 5-lane view.
+  - A chord struck with the held key is one hold and one tap. A chord struck while holding
+    is tapped as one note. Never more than two thumbs, never two sustains from this rule.
+- **Repeats are sustained alike.** Bars with the same positions and lanes hold the same
+  notes, at the usual length, when at least half the copies hold them. A key under
+  0.9 beat stays a tap.
 - **Both models agree:** a stroke with an `agree: 2` key outlasts an unsure one when a fast
   line is thinned, soft attacks included.
 - **Dynamics:** as bass (quiet notes leave the off-16ths, accents outlast neighbours),
@@ -188,7 +203,9 @@ checkpoint does not extend offsets by the sustain pedal.
   only up to 125 BPM.
 - **Lanes:** single notes are hand positions (see bass). Chords put one thumb on each
   side of the highway, also when a 5-lane chart is viewed on 4 lanes, and sit further
-  right the higher they are. The same bar always gets the same lanes.
+  right the higher they are. The same bar always gets the same lanes. When every chord
+  would get the same shape (chords under a high melody), they are ranked against each
+  other so a chord change still moves.
 - **What a bar struck survives repeats:** its notes are never voted away, one key is never
   turned into a chord, and a struck chord stays one. The vote only repairs a chord that lost
   a key in one repeat (two different notes left).
@@ -197,9 +214,12 @@ checkpoint does not extend offsets by the sustain pedal.
 - **Kaggle data used:** `events.piano` (onset, offset, pitch, velocity, `agree`), `beats`,
   `downbeats`, `bpm` and `sections`. Not used: `candidates`, `stemEnergy`, `beatCheck`,
   `presence`.
-- **Saved charts** get these rules only through "Update chart"; their harder tiers keep the
-  older top-key reading until then (`PIANO_KEYS_REVISION`).
+- **Saved charts** get these rules only through "Update chart" (`CHART_REVISION` 22), so
+  their scores stay until then. Charts older than `PIANO_KEYS_REVISION` also keep the
+  older top-key reading in their harder tiers.
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.
+- **Not covered:** straight triplets (12/8) do not fit the 16th grid, and a pedalled note
+  whose key was released early is still a tap.
 
 ## Backing audio (never charted)
 `vocals.*` and `other.*` (synths, strings and whatever else the separator could not name)

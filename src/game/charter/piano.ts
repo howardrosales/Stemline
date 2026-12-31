@@ -8,12 +8,15 @@
  *     beats (or when it is hit hard), so chords stay an event;
  *   - quiet accompaniment is left off the off-16ths, accents survive thinning;
  *   - a sustain is a key that was really held down, never just a ringing stem;
+ *   - one hand may hold while the other plays: the held key takes an outer lane
+ *     and its thumb, the moving part is tapped on the far side;
+ *   - repeated bars are sustained alike, and a sustain ends on a 16th line;
  *   - chords use one thumb each side; single notes are hand positions, shared
  *     with bass and guitar (`bass.ts`), as are the two-thumb speed limits.
  */
 import { BASS_LIMITS, bassDynamics, bassLanes } from './bass';
 import type { SpeedLimits } from './bass';
-import type { PatternBars, SourceEvent } from './common';
+import type { PatternBars, SourceEvent, Strike } from './common';
 import { STROKE_SEC, strokeAt } from './guitar';
 import type { Slot } from './pitched';
 
@@ -29,6 +32,26 @@ const HOLD_KEY_BEATS = 1.2;
 const HOLD_MIN_BEATS = 0.9;
 /** Rest between letting go and the next note (beats). A chord lifts both thumbs. */
 const RELEASE_BEATS = { single: 0.25, chord: 0.5 } as const;
+/** Longest sustain (beats). */
+const HOLD_MAX_BEATS = 11;
+/**
+ * How far (of its attack level) the stem may fade and a held key still counts
+ * as heard. A piano note decays fast: a whole note is far quieter at its end.
+ */
+export const KEY_RING_FLOOR = 0.03;
+
+/** Hold with one thumb, play with the other: the key is down this long (beats)... */
+const UNDER_KEY_BEATS = 2;
+/** ...and the sustain is still this long after trimming (beats). */
+const UNDER_MIN_BEATS = 1.75;
+/** A sustain may run over the bar line only when the bar is nearly over (beats). */
+const UNDER_OVER_BAR_BEATS = 4;
+/** The other hand is at least this far from the held key (semitones: a fourth). */
+export const HAND_SPLIT = 5;
+/** Closest two taps (or the hold and its first tap) may come (s). */
+export const UNDER_GAP_SEC = 0.22;
+/** The last tap is struck at least this long before letting go (s). */
+const UNDER_END_SEC = 0.08;
 
 /**
  * The note that carries the tune: the highest. A bare octave on top (nothing
@@ -173,7 +196,9 @@ export function pianoStrikes(
     // A single note is held as long as its melody key; a chord only while the
     // bottom key is down too.
     s.keySec = s.on ? keyDown(keys, s.root) : 0;
-    s.chordSec = s.on ? Math.min(s.keySec, keyDown(keys, Math.min(...pitches))) : 0;
+    s.low = s.on ? Math.min(...pitches) : -1;
+    s.lowSec = s.on ? keyDown(keys, s.low) : 0;
+    s.chordSec = s.on ? Math.min(s.keySec, s.lowSec) : 0;
     const shape = s.on ? shapeOfKeys(pitches) : { chord: false, dyad: false };
     s.chord = shape.chord;
     s.dyad = shape.dyad;
@@ -233,8 +258,15 @@ export function pianoLanes(
   patterns?: PatternBars,
 ): number[][] {
   const shapes = laneCount >= 5 ? [[0, 3], [1, 3], [1, 4]] : [[0, 2], [1, 2], [1, 3]];
+  const byRange = (pitch: number) => Math.round((home(pitch) / (laneCount - 1)) * (shapes.length - 1));
+  // Chords under a high melody all sit at the bottom of the part's range and
+  // would share one shape. Then they are ranked among themselves, so a chord
+  // change is still a move of the thumbs.
+  const tops = [...new Set(hits.filter((h) => h.chord && h.root >= 0).map((h) => h.root))].sort((a, b) => a - b);
+  const flat = tops.length > 1 && new Set(tops.map(byRange)).size === 1;
+  const byRank = (pitch: number) => Math.round((tops.indexOf(pitch) / (tops.length - 1)) * (shapes.length - 1));
   const shapeOf = (pitch: number) =>
-    shapes[pitch < 0 ? 1 : Math.round((home(pitch) / (laneCount - 1)) * (shapes.length - 1))];
+    shapes[pitch < 0 ? 1 : flat && tops.includes(pitch) ? byRank(pitch) : byRange(pitch)];
   const chordTops = new Set(hits.filter((h) => h.chord && h.root >= 0).map((h) => h.root));
   const singles = bassLanes(
     hits.filter((h) => !h.chord),
@@ -246,4 +278,195 @@ export function pianoLanes(
   );
   let k = 0;
   return hits.map((h) => (h.chord ? [...shapeOf(h.root)] : singles[k++]));
+}
+
+/* -------------------------------- sustains -------------------------------- */
+
+export interface SustainContext {
+  laneCount: number;
+  phase: number;
+  patterns?: PatternBars;
+  /** Seconds per beat around a note. */
+  period: (h: Slot) => number;
+  /** How long the stem is still heard after note `k`, up to the next note (s). */
+  ring: (k: number) => number;
+}
+
+/** A sustain ends on a 16th line: the nearest one that still leaves room to let go. */
+function onSixteenth(len: number, room: number, period: number): number {
+  const step = period / 4;
+  let n = Math.round(len / step);
+  while (n > 0 && n * step > room + 1e-4) n--;
+  return n * step >= period * HOLD_MIN_BEATS - 1e-4 ? n * step : 0;
+}
+
+/** Ordinary sustains: one note or chord held, and let go before the next. */
+function plainHolds(hits: readonly Slot[], lanes: readonly number[][], ctx: SustainContext) {
+  const rooms: number[] = [];
+  const lens = hits.map((h, k) => {
+    const period = ctx.period(h);
+    const gap = (hits[k + 1]?.t ?? h.t + 16 * period) - h.t;
+    const chord = lanes[k].length > 1;
+    const room = Math.min(gap - period * (chord ? RELEASE_BEATS.chord : RELEASE_BEATS.single), HOLD_MAX_BEATS * period);
+    rooms.push(room);
+    const len = pianoHold((chord ? h.chordSec : h.keySec) ?? 0, ctx.ring(k), gap, period, chord);
+    return len ? onSixteenth(len, room, period) : 0;
+  });
+  return { lens, rooms };
+}
+
+/**
+ * A hand charter writes a repeated bar once and copies it. Transcribed key
+ * releases wobble from bar to bar, so where most copies of a bar hold a note the
+ * others hold it too, at the usual length. A clearly short key stays a tap.
+ */
+function alignRepeats(
+  hits: readonly Slot[],
+  lanes: readonly number[][],
+  lens: number[],
+  rooms: readonly number[],
+  ctx: SustainContext,
+): void {
+  const bars: Array<Array<{ k: number; at: number }>> = [];
+  let start = NaN;
+  hits.forEach((h, k) => {
+    const { at } = inBar(h.i, ctx.phase, ctx.patterns);
+    if (h.i - at !== start) bars.push([]);
+    start = h.i - at;
+    bars[bars.length - 1].push({ k, at });
+  });
+  const groups = new Map<string, typeof bars>();
+  for (const bar of bars) {
+    const key = bar.map(({ k, at }) => `${at}:${lanes[k].join('')}`).join(' ');
+    groups.set(key, [...(groups.get(key) ?? []), bar]);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (let n = 0; n < group[0].length; n++) {
+      const copies = group.map((bar) => bar[n].k);
+      const held = copies.map((k) => lens[k]).filter((len) => len > 0).sort((a, b) => a - b);
+      if (held.length * 2 < copies.length) continue;
+      const usual = held[(held.length - 1) >> 1];
+      for (const k of copies) {
+        const period = ctx.period(hits[k]);
+        const down = (lanes[k].length > 1 ? hits[k].chordSec : hits[k].keySec) ?? 0;
+        const near = lens[k] ? Math.abs(lens[k] - usual) <= period / 2 : down >= period * HOLD_MIN_BEATS;
+        if (near) lens[k] = onSixteenth(Math.min(usual, rooms[k]), rooms[k], period) || lens[k];
+      }
+    }
+  }
+}
+
+interface Under {
+  len: number;
+  /** Index of the last note tapped while holding. */
+  last: number;
+  /** The held key. */
+  pitch: number;
+  /** The moving part is above the held key (1) or below it (-1). */
+  side: 1 | -1;
+}
+
+/**
+ * Can note `k` be held down while the other thumb plays what follows? Only when
+ * one key stays down for two beats or more and everything struck meanwhile is
+ * clearly the other hand: all above it, or all below, no faster than a thumb
+ * can tap alone. The sustain stops short of the first note that is not.
+ */
+function holdUnder(hits: readonly Slot[], k: number, ctx: SustainContext): Under | null {
+  const h = hits[k];
+  const period = ctx.period(h);
+  const { at, length } = inBar(h.i, ctx.phase, ctx.patterns);
+  const barRoom = ((length - at) / 4 - RELEASE_BEATS.single) * period;
+  const limit = barRoom >= UNDER_MIN_BEATS * period ? barRoom : UNDER_OVER_BAR_BEATS * period;
+  const keys = [{ pitch: h.root, sec: h.keySec ?? 0 }];
+  if ((h.low ?? -1) >= 0 && h.low !== h.root) keys.push({ pitch: h.low!, sec: h.lowSec ?? 0 });
+
+  let best: Under | null = null;
+  for (const { pitch, sec } of keys) {
+    if (pitch < 0 || sec < period * UNDER_KEY_BEATS) continue;
+    let len = Math.min(sec, limit, HOLD_MAX_BEATS * period);
+    let side: 1 | -1 | 0 = 0;
+    let prev = h.t;
+    let j = k + 1;
+    for (; j < hits.length; j++) {
+      const n = hits[j];
+      const release = period * (n.chord ? RELEASE_BEATS.chord : RELEASE_BEATS.single);
+      if (n.t >= h.t + len + release - 1e-4) break;
+      const low = (n.low ?? -1) >= 0 ? n.low! : n.root;
+      const at = n.root < 0 ? 0 : low - pitch >= HAND_SPLIT ? 1 : pitch - n.root >= HAND_SPLIT ? -1 : 0;
+      const fits = at !== 0 && (!side || at === side) && n.t - prev >= UNDER_GAP_SEC - 1e-3 &&
+        n.t <= h.t + len - UNDER_END_SEC;
+      if (!fits) {
+        len = n.t - h.t - release;
+        break;
+      }
+      side = at;
+      prev = n.t;
+    }
+    const step = period / 4;
+    const down = (sec: number) => Math.floor(sec / step + 0.05) * step;
+    let snapped = down(len);
+    // A note too close to the release is not tapped under it: let go before it.
+    let last = j - 1;
+    while (last > k && hits[last].t > h.t + snapped - UNDER_END_SEC) {
+      const n = hits[last--];
+      snapped = down(n.t - h.t - period * (n.chord ? RELEASE_BEATS.chord : RELEASE_BEATS.single));
+    }
+    if (!side || last === k || snapped < period * UNDER_MIN_BEATS - 1e-4) continue;
+    if (!best || snapped > best.len) best = { len: snapped, last, pitch, side };
+  }
+  return best;
+}
+
+/**
+ * Lanes and lengths of every piano note. A held key takes the outer lane on its
+ * side and the moving part the two lanes furthest from it (rising = right), so
+ * each thumb has its own half, also when the chart is viewed on the other lane
+ * count. A chord struck with the held key becomes hold + tap, and a chord struck
+ * while it is held becomes a single note: only one thumb is free.
+ */
+export function pianoSustains(hits: readonly Slot[], lanes: readonly number[][], ctx: SustainContext): Strike[] {
+  const { lens, rooms } = plainHolds(hits, lanes, ctx);
+  alignRepeats(hits, lanes, lens, rooms, ctx);
+  const out: Strike[] = hits.map((h, k) => ({ t: h.t, lanes: lanes[k], len: lens[k], chord: lanes[k].length > 1 }));
+
+  for (let k = 0; k < hits.length; k++) {
+    const under = holdUnder(hits, k, ctx);
+    if (!under) continue;
+    const { len, last, pitch, side } = under;
+    const top = ctx.laneCount - 1;
+    const held = side > 0 ? 0 : top;
+    const [left, right] = side > 0 ? [top - 1, top] : [0, 1];
+    const h = hits[k];
+
+    // The other key of a chord struck with the held one is the free thumb's first tap.
+    const other = out[k].chord ? (pitch === h.root ? h.low! : h.root) : -1;
+    const moving = hits.slice(k + 1, last + 1).map((n) => n.root);
+    const sorted = [...moving, ...(other >= 0 ? [other] : [])].sort((a, b) => a - b);
+    let prev = -1;
+    let lane = left;
+    const next = (p: number) => {
+      if (prev < 0) lane = p > sorted[(sorted.length - 1) >> 1] ? right : left;
+      else if (p !== prev) lane = p > prev ? right : left;
+      prev = p;
+      return lane;
+    };
+
+    const tap = other >= 0 ? next(other) : undefined;
+    out[k] = {
+      t: h.t,
+      lanes: tap === undefined ? [held] : [held, tap].sort((a, b) => a - b),
+      len,
+      chord: false,
+      over: last - k,
+      ...(tap === undefined ? {} : { tap }),
+    };
+    moving.forEach((p, n) => {
+      const j = k + 1 + n;
+      out[j] = { t: hits[j].t, lanes: [next(p)], len: 0, chord: false };
+    });
+    k = last;
+  }
+  return out;
 }

@@ -20,6 +20,10 @@ export interface Strike {
   len: number;
   /** true when the lanes are one connected chord bar */
   chord: boolean;
+  /** Piano: how many of the following strikes are tapped while this one is held. */
+  over?: number;
+  /** Piano: the lane of this strike that is only tapped while the other is held. */
+  tap?: number;
 }
 
 export interface Grid {

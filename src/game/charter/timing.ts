@@ -145,7 +145,9 @@ export function placeOnAttacks(
     if (len > 0) {
       // A sustain keeps its release point, and still clears the next note.
       len = s.t + s.len - times[i];
-      if (i + 1 < strikes.length) len = Math.min(len, times[i + 1] - times[i] - grid.period * 0.25);
+      // Notes tapped by the other thumb do not end a sustain; the one after them does.
+      const after = i + 1 + (s.over ?? 0);
+      if (after < strikes.length) len = Math.min(len, times[after] - times[i] - grid.period * 0.25);
       len = Math.max(0, len);
     }
     return { ...s, t: times[i], len };
