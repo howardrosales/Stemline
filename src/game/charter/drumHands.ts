@@ -14,6 +14,7 @@
  */
 import type { SourceEvent } from './common';
 import { DRUM_LIMITS } from './drumPlayability';
+import { CHORD_STREAM_SEC } from './handRules';
 import type { DrumKind } from './drums';
 
 /* ---------------------------------- pads ----------------------------------- */
@@ -91,6 +92,30 @@ export function ridingCrashLines(
     from = to;
   }
   return riding;
+}
+
+/* ------------------------------- chord streams ----------------------------- */
+
+/** Beat-time rounding: 8ths at exactly 120 BPM are not "faster than 120". */
+const STREAM_SLACK_SEC = 0.005;
+
+/**
+ * Both thumbs cannot pump a fast stream of chords (8th-note crash and kick, a
+ * floor-tom groove over a driving kick). As on guitar and piano, a chord close
+ * behind the last one takes both thumbs only on a beat; the others keep one
+ * pad, `chugLane`: the crash (an off-beat crash needs no kick under it), else
+ * the snare, else the tom. `strikes` are in time order.
+ */
+export function chugChordStreams<T extends { t: number; lanes: number[]; beat: boolean; chugLane?: number }>(
+  strikes: readonly T[],
+): T[] {
+  let last = -Infinity;
+  return strikes.map((s) => {
+    if (s.lanes.length < 2) return s;
+    const close = s.t - last < CHORD_STREAM_SEC - STREAM_SLACK_SEC;
+    last = s.t;
+    return close && !s.beat && s.chugLane !== undefined ? { ...s, lanes: [s.chugLane] } : s;
+  });
 }
 
 /* ---------------------------------- fills ---------------------------------- */

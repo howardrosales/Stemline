@@ -121,3 +121,20 @@ test('a tom fill inside a groove gets no snare that was not played', () => {
   const at = 0.5 + (3 * 16 + 12) * step;
   assert.deepEqual(notes.filter((n) => Math.abs(n.spotTime - at) < step / 2).map((n) => n.lane), [3]);
 });
+
+/** 16ths of each bar that take both thumbs. */
+const chords = (bar: string[]) => {
+  const steps = bar.map((n) => Number(n.split(':')[0]));
+  return [...new Set(steps.filter((at, i) => steps.indexOf(at) !== i))];
+};
+
+test('8th-note crash and kick chug off the beat above 120 BPM, and only there', () => {
+  const stabs: Bar = [0, 2, 4, 6, 8, 10, 12, 14].flatMap((at): Bar => [[at, KICK], [at, 49]]);
+  for (const lanes of [4, 5] as LaneCount[]) {
+    const fast = chart(140, stabs, lanes)[3];
+    assert.deepEqual(chords(fast), [0, 4, 8, 12]);
+    // The off-beat keeps the crash: every 8th still has a note.
+    assert.ok(fast.includes(`2:${lanes - 1}`), fast.join(' '));
+    assert.equal(chords(chart(110, stabs, lanes)[3]).length, 8);
+  }
+});

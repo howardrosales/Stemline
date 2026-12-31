@@ -19,7 +19,8 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
-| `src/game/charter/drumHands.ts` | Two-thumb drum habits: pads, toms, ridden crash, fills |
+| `src/game/charter/drumHands.ts` | Two-thumb drum habits: pads, toms, ridden crash, chord streams, fills |
+| `src/game/charter/drumKit.ts` | Drum classification: ride read as crash, percussion with no kit |
 | `src/game/charter/drumPlayability.ts` | Two-thumb speed limits for Standard drums |
 | `src/game/charter/dsp.ts`, `common.ts` | FFT, onset features, beat tracking, helpers |
 | `src/game/charter/worker.ts` | Runs charting off the main thread |
@@ -363,8 +364,20 @@ the other parts are not affected.
 ## Drum classes (`game/drumClasses.ts`)
 adt-str writes its own class numbers, not General MIDI (50 = tambourine, 46 = crash).
 They are converted once, when `analysis.json` is read, and marked `drumMap: "gm"`.
-Ride charts like a hat; hand percussion has no lane; crashes are only guessed from
-audio when there is no transcription.
+Ride charts like a hat; hand percussion has no lane (unless there is no kit at all, below);
+crashes are only guessed from audio when there is no transcription.
+
+**Two readings before charting** (`charter/drumKit.ts`, revision 25). They rename hits and
+never add or remove one.
+
+| Heard | Read as | Only when |
+|---|---|---|
+| Crash that one model heard (`49`, `agree: 1`) | Ride | A second model ran, 2+ ride strokes within 4 beats either side, and it is not on a bar line |
+| Hand drums (congas, bongos, timbales) | Tom pad | No kit: under 8 kit hits (or under a tenth of the percussion) and 16+ percussion strokes |
+| Shakers, tambourine, cowbell, claves, blocks, triangle | Hi-hat pad | As above |
+
+The first exists because the script takes cymbals from ADTOF, whose single cymbal class
+covers ride and crash, so a ride stroke ADT-STR missed arrives as a crash.
 
 ## Drum charting (`charter/drums.ts`)
 **With a transcription** it decides which piece was hit on which 16th line. Each event
@@ -398,6 +411,11 @@ decides the exact time.
 | Fill rolls stay even | A long run down the toms is eased to steady 8ths like a roll on one pad |
 | A ridden crash keeps time | 4+ crashes a beat or less apart, with kick and snare under them: a chord on the bar line only. Elsewhere kick and snare win and the crash fills the gaps, placed like a hi-hat |
 
+**Fast chord streams** (revision 25). A two-pad hit less than 0.25 s after the last one
+(8ths above 120 BPM) takes both thumbs only on a beat, counted from the bar line. Off the beat
+it keeps one pad: the crash, else the snare, else the tom. A lone off-beat stab, and 8ths at
+120 BPM or slower, keep both. Guitar and piano already had this rule.
+
 Not changed by these: the analysis-only fallback and the built-in demo songs.
 
 **Two thumbs** (`drumThumbs`): kick and snare are the left thumb; hi-hat, tom and crash
@@ -418,7 +436,8 @@ groove loses the same notes every time; only in fills does loudness decide.
 no added drum note may ask one thumb for two strikes under 140 ms apart. On charts of
 revision 18 or later (`HAND_DRUMS_REVISION`) the accent must be for the other thumb, and
 high toms use the same lane as in Standard. Older saved charts keep their old
-arrangements until "Update chart" is pressed.
+arrangements until "Update chart" is pressed. The harder tiers likewise use the revision 25
+readings only on charts of revision 25 or later (`DRUM_KIT_REVISION`).
 
 These are tuned on synthesized drums with known notes, not on real separated stems.
 

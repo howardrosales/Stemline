@@ -21,7 +21,13 @@
  */
 import { getEffectiveLane } from './engine';
 import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
-import { BASS_HANDS_REVISION, HAND_DRUMS_REVISION, PIANO_KEYS_REVISION } from './charter/charterVersion';
+import {
+  BASS_HANDS_REVISION,
+  DRUM_KIT_REVISION,
+  HAND_DRUMS_REVISION,
+  PIANO_KEYS_REVISION,
+} from './charter/charterVersion';
+import { readDrumKit } from './charter/drumKit';
 import { highTomTest } from './charter/drumHands';
 import { drumLanes, eventKind } from './charter/drums';
 import { DRUM_LIMITS, drumThumbs } from './charter/drumPlayability';
@@ -465,7 +471,14 @@ function arrangeStem(
   const native = song.nativeLaneCount ?? 5;
   // A bass line is one note at a time: overtones are neither notes nor accents.
   const trust = (song.chartRevision ?? 0) >= BASS_HANDS_REVISION;
-  const played = stem === 'bass' ? dropBassOvertones(cleanBassEvents(events, trust)) : events;
+  // And hear the same pieces in it (`drumKit.ts`).
+  const kitRead = stem === 'drums' && (song.chartRevision ?? 0) >= DRUM_KIT_REVISION;
+  const played =
+    stem === 'bass'
+      ? dropBassOvertones(cleanBassEvents(events, trust))
+      : kitRead
+        ? readDrumKit(events, grid.barStarts, grid.beatSec)
+        : events;
   const fretted = stem === 'guitar';
   const keys = stem === 'piano';
   // Read piano voicings the way this song's Standard chart was made.

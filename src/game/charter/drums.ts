@@ -5,14 +5,16 @@
  * (`drumTranscription.ts`). Without one, kick, snare and cymbals are told apart
  * by which frequency band jumps at each attack. Either way the result is
  * simplified the way a human charts drums for two thumbs: backbone first,
- * hi-hats only where they don't crowd kick/snare, one pad per thumb and fills
- * one note at a time (`drumHands.ts`), repeated grooves identical, and nothing
- * faster than two thumbs can play (`drumPlayability.ts`).
+ * hi-hats only where they don't crowd kick/snare, one pad per thumb, fills one
+ * note at a time and fast chord streams chugged (`drumHands.ts`), repeated
+ * grooves identical, and nothing faster than two thumbs can play
+ * (`drumPlayability.ts`).
  */
 import { Features, FPS, HOP, SILENCE_RMS, SR, fft, loudReference } from './dsp';
 import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, percentile } from './common';
 import { barOfLine, drumBarStarts } from './drumBars';
-import { highTomTest, padsFor, ridingCrashLines, singleNoteFills } from './drumHands';
+import { chugChordStreams, highTomTest, padsFor, ridingCrashLines, singleNoteFills } from './drumHands';
+import { readDrumKit } from './drumKit';
 import { easeRolls, thinDrumStrikes } from './drumPlayability';
 import { localPeriods, steadyTimes } from './feel';
 import { applyTranscription } from './drumTranscription';
@@ -181,7 +183,10 @@ export function chartDrums(
   }
 
   const starts = drumBarStarts(grid.lines, downbeats, grid.period, phase);
-  applyTranscription(hits, events, starts, grid.period, (t) => {
+  // The model's own downbeats too: a grid bar line can sit a 16th beside one.
+  const barTimes = starts.flatMap((i) => (i >= 0 && i < grid.lines.length ? [grid.lines[i]] : []));
+  const kit = readDrumKit(events, [...barTimes, ...downbeats], grid.period);
+  applyTranscription(hits, kit, starts, grid.period, (t) => {
     const c = Math.round(t * FPS);
     const rms = maxIn(f.rms, c - 2, c + 6).v;
     return rms > SILENCE_RMS && rms / loud > 0.04;
@@ -192,7 +197,7 @@ export function chartDrums(
   const swung = swungHits(hits, starts, grid.period);
 
   const lanes = drumLanes(laneCount);
-  const isHighTom = highTomTest(events);
+  const isHighTom = highTomTest(kit);
   const riding = ridingCrashLines(hits);
   const tempo = localPeriods(grid.beats, grid.period);
   const steady = steadyTimes(grid.beats, grid.lines, grid.period);
@@ -200,6 +205,10 @@ export function chartDrums(
     weight: number; at: number; sixteenth: boolean; calm?: boolean;
     /** Lane a chord falls back to inside a fill; set on tom hits without a crash. */
     fillLane?: number;
+    /** On a beat line. */
+    beat: boolean;
+    /** Lane a chord keeps in a fast stream of chords. */
+    chugLane?: number;
     /** A single tom note: all toms are one hand's roll, whatever their lane. */
     tom?: boolean;
     groove?: string;
@@ -237,6 +246,10 @@ export function chartDrums(
     drafted.push({
       t: at, at: h.t + off, lanes: chosen, len: 0, chord: false,
       fillLane: tom ? (highTom ? lanes.hat : lanes.tom) : undefined,
+      // Counted from the bar line: the tracked grid can sit off the real beat.
+      beat: pos % 4 === 0,
+      // `chosen` is left pad then right pad.
+      chugLane: chosen[h.kinds.has('snare') && !h.kinds.has('crash') ? 0 : chosen.length - 1],
       weight: weigh(h, pos, groove !== undefined, ridden),
       calm: calm?.[h.i],
       // Between the 8ths: the notes a roll gives up.
@@ -245,7 +258,7 @@ export function chartDrums(
       groove: groove === undefined ? undefined : `${groove}:${tempo[h.i >> 2]}:${calm?.[h.i] ? 'c' : ''}${pos}`,
     });
   }
-  const out = singleNoteFills(drafted).map((s): Drafted => ({
+  const out = chugChordStreams(singleNoteFills(drafted)).map((s): Drafted => ({
     ...s,
     tom: s.fillLane !== undefined && s.lanes.length === 1 && s.lanes[0] === s.fillLane,
     slot: s.groove === undefined ? undefined : `${s.groove}:${s.lanes.join()}`,
