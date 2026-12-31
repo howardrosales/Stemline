@@ -20,10 +20,8 @@ const KEY_MAP_5: Record<string, number> = {
 interface KeyboardControls {
   session: GameSession;
   bundleRef: RefObject<PlayableSongBundle>;
-  showBackendFilesRef: RefObject<boolean>;
   playerOpenRef: RefObject<boolean>;
   statsOpenRef: RefObject<boolean>;
-  setShowBackendFiles: (open: boolean) => void;
   setPlayerOpen: (open: boolean) => void;
   setStatsSongId: (id: string | null) => void;
   closeSettings: () => void;
@@ -42,10 +40,8 @@ interface KeyboardControls {
 export function useKeyboardControls({
   session,
   bundleRef,
-  showBackendFilesRef,
   playerOpenRef,
   statsOpenRef,
-  setShowBackendFiles,
   setPlayerOpen,
   setStatsSongId,
   closeSettings,
@@ -66,14 +62,6 @@ export function useKeyboardControls({
         if (e.code === 'Escape') {
           e.preventDefault();
           closeSettings();
-        }
-        return;
-      }
-
-      if (showBackendFilesRef.current) {
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          setShowBackendFiles(false);
         }
         return;
       }
@@ -194,10 +182,8 @@ export function useKeyboardControls({
   }, [
     session,
     bundleRef,
-    showBackendFilesRef,
     playerOpenRef,
     statsOpenRef,
-    setShowBackendFiles,
     setPlayerOpen,
     setStatsSongId,
     closeSettings,

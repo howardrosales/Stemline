@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 
-export const KAGGLE_DOWNLOADS = ['stemline_kaggle.py', 'stemline_kaggle.ipynb'];
+export const KAGGLE_DOWNLOADS = ['stemline_kaggle.ipynb'];
 
 const read = (name: string) => fs.readFileSync(path.resolve(import.meta.dirname, 'kaggle', name));
 

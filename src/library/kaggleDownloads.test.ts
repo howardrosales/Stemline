@@ -20,8 +20,8 @@ test('the build publishes the kaggle/ files byte for byte', () => {
 });
 
 test('every download the game offers is published', () => {
-  const modal = fromRoot('src/components/BackendFilesModal.tsx').toString('utf8');
-  const offered = [...modal.matchAll(/url: '\/kaggle\/([^']+)'/g)].map((m) => m[1]);
+  const section = fromRoot('src/components/highway/KaggleNotebookSection.tsx').toString('utf8');
+  const offered = [...section.matchAll(/url: '\/kaggle\/([^']+)'/g)].map((m) => m[1]);
   assert.deepEqual(offered.sort(), [...KAGGLE_DOWNLOADS].sort());
 });
 

@@ -1,0 +1,2271 @@
+Cell 1:
+%%writefile /tmp/stemline.py
+# Stemline Backend v6.2.3 — Kaggle (Dual T4 · Single OR Batch · 6 Stems · 4 Charted · Compact Bundle)
+# Setup: Settings -> Accelerator: GPU T4 x2 | Internet: ON | Environment: latest | Upload 1 or many songs
+# Run unattended with "Save Version -> Save & Run All" so no idle time is billed.
+# Put this whole file in ONE cell starting with "%%writefile /tmp/stemline.py", then start it with the run cell.
+# The pipeline then has its own process: a CUDA error dies with that process instead of sticking to the kernel.
+#
+# ONE-TIME SETUP (MuScriptor weights are gated, free, CC BY-NC 4.0 = non-commercial only)
+#   1. Open https://huggingface.co/MuScriptor/muscriptor-large and accept the license
+#   2. Create a READ token at https://huggingface.co/settings/tokens
+#   3. Kaggle: Add-ons -> Secrets -> add HF_TOKEN and tick it for this notebook
+#
+# CHARTED:     drums, bass, guitar, piano   (+ beats, downbeats, song sections)
+# BACKGROUND:  vocals, other                (audio only, never transcribed)
+#
+# Models
+#   Separation : Vocals/Drums/Bass -> Meta Stem Fission v1-Large (3 trained refinement passes, 4x overlap)
+#                Guitar/Piano      -> BS-RoFormer SW, run on the full mix AND on (mix - vocals - drums - bass)
+#                Other             -> mix - the five stems above
+#   Beats      : md_beat_this (masked-diffusion Beat This, ISMIR 2026; 3-model ensemble, 8 steps)
+#                Beat This! final0 as cross-check and fallback          [non-commercial: CC BY-NC 4.0]
+#   Drums      : Fusion, routed per class -> ADTOF Frame_RNN 2023 (kick, hi-hat, cymbals)
+#                                            ADT_STR tau-0.8, two half-shifted passes (snare, toms, percussion)
+#   Piano      : Transkun V2 (primary) + MuScriptor-large (second opinion)
+#   Bass/Gtr   : Harmonica x-large (primary) + MuScriptor-large (second opinion)
+#   Structure  : SCALE (where sections start) + SongFormer (what they are called)
+#
+# Every note/hit carries "agree": 2 = two independent models found it, 1 = one model only.
+# Every section carries "agree": 2 = both structure models put a boundary there, 1 = only the leading one.
+# Every section also carries "downbeatStart": its start moved onto a downbeat if one is within one beat.
+#
+# The game must play the EXPORTED STEMS (not the user's original upload): all times refer to them.
+#
+# v6.2.3 changes
+#   - Runs in its own Python process (see the run cell), so the notebook kernel never touches CUDA.
+# v6.2.2 changes (fix for "CUDA error: an illegal memory access was encountered")
+#   - expandable_segments is now OFF (it has a multi-GPU empty_cache bug: pytorch/pytorch#196258).
+#   - Cell 1 tests both GPUs (fresh process, then this kernel) and says which one is broken.
+#   - Each separator loads and runs with its own GPU as the current device.
+#   - All GPUs are synchronized before cached memory is released.
+# v6.2 changes
+#   - Stem Fission no longer uses 3x test-time augmentation (FISSION_TTA=False). 3 passes + 4x overlap are kept,
+#     which is the authors' own "highest" setting. BS-RoFormer SW keeps TTA.
+#   - Early ETA for every separation stage, and a visible message if fp16 chunks are being redone in fp32.
+#   - No _other_model.wav and no GAME dependencies unless they are actually used.
+########################################################################
+# Cell 1: Install dependencies & verify BOTH GPUs
+import os
+import shutil
+import subprocess, sys, time
+# Must be set before torch first touches CUDA. Assigned (not setdefault) so an older "True" cannot survive.
+# expandable_segments + two GPUs + empty_cache() can crash with an illegal memory access.
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:False"
+T_SESSION = time.perf_counter()
+RUN_VOCALS = False         # vocals are background audio in this game. True = also chart them with GAME
+print(subprocess.check_output(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"]).decode().strip())
+PACKAGES = [
+    "huggingface_hub>=0.34.0,<1.0",
+    "tokenizers>=0.22.0,<0.24",
+    "librosa>=0.11.0,<1.0",  # 1.x is a major API break; only used here for resampling and previews
+    "soundfile>=0.14",       # what muscriptor 0.4.0 declares
+    "harmonica-amt==0.3.0",
+    "pretty_midi",
+    "mido",
+    "mir_eval",
+    "omegaconf",
+    "safetensors",
+    "transformers==4.57.6",
+    "easydict",
+    "x-clip",
+    "muq",
+    "x-transformers",
+    "ema-pytorch",
+    "msaf",
+    "einops",
+    "ml_collections",
+    "beartype",
+    "rotary-embedding-torch",
+    "soxr",
+    "ncls",
+    "moduleconf",
+    "pydub",
+    "pyyaml",
+]
+if RUN_VOCALS:  # GAME (vocal transcription) runtime
+    PACKAGES += ["lightning", "click", "colorednoise", "h5py", "loguru", "pydantic>=2.11,<3"]
+# Installed WITHOUT their dependency lists so they can never replace Kaggle's CUDA torch
+# (their real runtime dependencies are listed above or preinstalled on Kaggle)
+NO_DEPS_PACKAGES = [
+    "https://github.com/facebookresearch/stem-fission/archive/68b464ecb92f6d6b60747e52a46279b77e401db5.zip",
+    "bs-roformer-infer==0.1.5",
+    "transkun==2.0.1",
+    "https://github.com/CPJKU/beat_this/archive/b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c.zip",
+    "https://github.com/fosfrancesco/md_beat_this/archive/ab0011254b12c5fcaa4ae157506e912ddf41b257.zip",
+    "muscriptor==0.4.0",
+    "https://github.com/xavriley/ADTOF-pytorch/archive/85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9.zip",
+]
+# uv installs much faster than pip; plain pip stays as the fallback
+try:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "uv"])
+    uv = [sys.executable, "-m", "uv", "pip", "install", "-q", "--python", sys.executable]
+    subprocess.check_call([*uv, *PACKAGES])
+    subprocess.check_call([*uv, "--no-deps", *NO_DEPS_PACKAGES])
+except subprocess.CalledProcessError as exc:
+    print(f"[setup] uv failed ({exc}); falling back to pip")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *PACKAGES])
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--no-deps", *NO_DEPS_PACKAGES])
+# Verify transformers on disk is internally consistent (fixes Kaggle 5.x -> 4.x mixed installs)
+_TF_PROBE = "from transformers import AutoModel; from transformers.pytorch_utils import isin_mps_friendly; import transformers; print('transformers ok:', transformers.__version__)"
+_tf_check = subprocess.run([sys.executable, "-c", _TF_PROBE], capture_output=True, text=True)
+if _tf_check.returncode != 0:
+    print("[setup] transformers install looked inconsistent; repairing transformers==4.57.6...")
+    subprocess.check_call([
+        sys.executable, "-m", "pip", "install", "-q",
+        "--upgrade", "--force-reinstall", "--no-deps",
+        "transformers==4.57.6",
+    ])
+    _tf_check = subprocess.run([sys.executable, "-c", _TF_PROBE], capture_output=True, text=True)
+print(_tf_check.stdout.strip() or _tf_check.stderr.strip())
+import torch
+print("torch:", torch.__version__, "| cuda GPUs:", torch.cuda.device_count())
+if not torch.cuda.is_available():
+    raise RuntimeError("No GPU. Set Settings -> Accelerator -> GPU T4 x2 and run again.")
+if tuple(int(x) for x in torch.__version__.split("+")[0].split(".")[:2]) < (2, 11):
+    raise RuntimeError("Stem Fission needs torch>=2.11. Set Settings -> Environment to the latest image and run again.")
+if sys.version_info < (3, 12):
+    raise RuntimeError("harmonica-amt needs Python>=3.12. Set Settings -> Environment to the latest image.")
+if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+    raise RuntimeError("ffmpeg/ffprobe not found (needed to decode uploads). Use the latest Kaggle environment.")
+# GPU health check 1: each GPU in a FRESH process (catches a faulty GPU or a broken driver/torch image)
+_GPU_PROBE = (
+    "import sys, torch; d = 'cuda:' + sys.argv[1]; torch.cuda.set_device(d); "
+    "x = torch.ones(64 << 20).to(d); y = (x * 2).sum(dtype=torch.float64).item(); "
+    "torch.cuda.synchronize(); sys.exit(0 if y == 2 * x.numel() else 3)"
+)
+for _i in range(torch.cuda.device_count()):
+    _probe = subprocess.run(
+        [sys.executable, "-c", _GPU_PROBE, str(_i)], capture_output=True, text=True,
+        env={**os.environ, "CUDA_LAUNCH_BLOCKING": "1"},
+    )
+    if _probe.returncode != 0:
+        raise RuntimeError(
+            f"cuda:{_i} fails a basic copy test even in a fresh process. Stop the session completely and start "
+            f"a new one (to get another machine).\n{_probe.stderr[-2000:]}"
+        )
+# GPU health check 2: THIS process (in a notebook kernel, an earlier CUDA error stays until restart)
+for _i in range(torch.cuda.device_count()):
+    try:
+        with torch.cuda.device(_i):
+            (torch.ones(1 << 20).to(f"cuda:{_i}") * 2).sum().item()
+            torch.cuda.synchronize()
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"This process cannot use cuda:{_i}. If you ran this file directly in a notebook cell, the kernel is "
+            "still broken by an earlier error: restart the session and start it with the run cell instead."
+        ) from exc
+print("[setup] GPU health check passed")
+import torchaudio  # noqa: F401  (Stem Fission needs it; fail here rather than after the downloads)
+import adtof_pytorch  # noqa: F401  (same: fail now, not after an hour of separation)
+import muscriptor  # noqa: F401
+import md_beat_this  # noqa: F401
+# Hugging Face token (env var first, then Kaggle Secrets)
+if not os.environ.get("HF_TOKEN"):
+    try:
+        from kaggle_secrets import UserSecretsClient
+        os.environ["HF_TOKEN"] = UserSecretsClient().get_secret("HF_TOKEN")
+    except Exception:
+        print("[setup] no HF_TOKEN found (needed for MuScriptor; see the header of this script)")
+print(f"[setup total] {time.perf_counter() - T_SESSION:.1f}s")
+########################################################################
+# Cell 2: Configure song(s) & toggles (supports single song OR full batch upload!)
+from pathlib import Path
+SONG_PATH = ""             # Optional: process ONLY this exact path like "/kaggle/input/my-song/track.mp3"
+SONG_PATHS = []            # Optional: explicit list of paths; leave empty to auto-discover ALL songs in /kaggle/input
+BATCH_LIMIT = 0            # 0 = process ALL discovered songs; set e.g. 2 for a quick batch test
+MAX_SECONDS = 0            # 0 = full song; set e.g. 30 for quick tests
+MAX_INPUT_MINUTES = 20     # reject longer uploads (they can exhaust RAM and kill the whole session); 0 = no limit
+SEPARATION_ENGINE = "fission+sw"  # "fission+sw" (best) or "sw" (old single-model path, for A/B listening)
+FISSION_PASSES = 3         # the model was trained for 3; a 4th is untrained and gains nothing significant
+FISSION_OVERLAP = 4        # authors' "highest" quality. 2 = their "high": about half the Fission time
+SW_OVERLAP = 4             # 4 chunks cover every sample
+FISSION_TTA = False        # True = 3x Fission time for a small gain (this was the v6.1 behaviour)
+SW_TTA = True              # same augmentation for BS-RoFormer SW
+VOCALS_SOURCE = "fission"  # "fission" (cleanest vocals AND cleaner guitar/piano input)
+                           # "sw": reuse SW's vocals, saves 1/3 of Fission time but lowers quality
+BED_WEIGHT = 0.5           # guitar/piano/other: share taken from SW-on-residual (rest from SW-on-full-mix)
+PRECISION = "fp16"         # separator blocks; "fp32" is several times slower. Non-finite chunks retry in fp32 anyway
+TIME_BUDGET_HOURS = 8.0    # stop STARTING new songs past this, so finished ones still get charted and zipped.
+                           # Lower it for big batches: MuScriptor runs after separation and is slow.
+OTHER_AS_RESIDUAL = True   # exported other = mix - the other 5 stems, so muting/unmuting in-game sums back to the song
+BEAT_ENGINE = "md_beat_this"  # "md_beat_this" (most accurate) or "beat_this" (old final0, much faster)
+MD_BEAT_STEPS = 8          # unmasking steps used in the paper
+RUN_HARMONICA = True       # Pitched transcription (bass, guitar; piano only if PIANO_ENGINE="harmonica")
+PIANO_ENGINE = "transkun"  # "transkun" (piano specialist) or "harmonica"
+RUN_ADT_STR = True         # Drum model 1 (Pierfrancesco/adt-str setting-tau-0.8)
+RUN_ADTOF = True           # Drum model 2 (ADTOF Frame_RNN). Both on = per-class fusion
+# RUN_VOCALS is set in Cell 1 (it decides which packages get installed)
+RUN_MUSCRIPTOR = True      # Second opinion for bass/guitar/piano (and vocals if RUN_VOCALS)
+MUSCRIPTOR_SIZE = "large"  # "large" (most accurate) or "medium" (much faster)
+MUSCRIPTOR_CFG = 1.0       # 1.0 = guidance off: what the released (RL-trained) model's reported scores use
+PITCHED_POLICY = "primary" # "primary": chart the specialist's notes, tagged with agree=1/2   (recommended)
+                           # "union": also add MuScriptor-only notes (more notes, more false ones)
+                           # "consensus": keep only agree=2 notes (fewest false notes, misses more)
+DRUM_POLICY = "routed"     # "routed": per-class model routing (recommended)
+                           # "union": also chart hits only the non-leading model heard (more hits, more false ones)
+MUSCRIPTOR_DEADLINE_HOURS = 11.0  # stop starting MuScriptor stems past this (Kaggle kills the session at 12 h)
+OTHER_CHART = "off"        # "off" (recommended) | "muscriptor" (multi-instrument) | "harmonica"
+RUN_SONGFORMER = True      # Song structure model 1 (ASLP-lab/SongFormer)
+RUN_SCALE = True           # Song structure model 2 (SCALE, Oct 2026)
+STRUCTURE_POLICY = "fused" # "fused": SCALE boundaries + SongFormer labels (recommended) | "scale" | "songformer"
+HARMONICA_MODEL = "x-large"
+HARMONICA_BATCH_SIZE = 32  # x-large at 32 needs roughly 7 GB on a T4; failed stems are retried at 8
+ADT_BATCH_SIZE = 32        # adt-str default is 8; greedy decoding, so only speed should change
+SKIP_SILENT_STEMS = True   # Don't transcribe stems that are only bleed/noise (e.g. no piano in the song)
+SILENCE_DBFS = -55.0       # a stem whose loudest moments stay below this is "absent"...
+SILENCE_REL_DB = -35.0     # ...or if they stay this far below the loudest moments of the full mix
+AUDIO_FORMAT = "flac"      # lossless and sample-accurate. "ogg" is small; "mp3" adds encoder delay (bad for rhythm games)
+AUDIO_BITRATE = "192k"     # only used by "ogg" / "mp3"
+SHOW_AUDIO_PREVIEW = False # Previews only render if this file is run directly in a notebook cell
+PREVIEW_SECONDS = 12
+AUDIO_EXTS = {".mp3", ".wav", ".flac", ".m4a", ".m4b", ".ogg", ".oga", ".aac", ".opus", ".wma",
+              ".aif", ".aiff", ".mp4", ".webm", ".mov", ".mkv"}
+def _is_valid_audio_file(p: Path) -> bool:
+    if not p.is_file() or p.suffix.lower() not in AUDIO_EXTS:
+        return False
+    if "__MACOSX" in p.parts or p.name.startswith("._"):
+        return False
+    return True
+if SONG_PATH:
+    target_songs = [str(Path(SONG_PATH))]
+elif SONG_PATHS:
+    target_songs = [str(Path(p)) for p in SONG_PATHS]
+else:
+    seen_resolved = set()
+    found = []
+    for p in sorted(Path("/kaggle/input").rglob("*")):
+        if not _is_valid_audio_file(p):
+            continue
+        rp = str(p.resolve())
+        if rp in seen_resolved:
+            continue
+        seen_resolved.add(rp)
+        found.append(str(p))
+    if not found:
+        raise FileNotFoundError(
+            "No audio file found in /kaggle/input. Upload 1 or more songs via Add Input / Upload on the right sidebar, "
+            "or set SONG_PATH / SONG_PATHS above."
+        )
+    if BATCH_LIMIT and BATCH_LIMIT > 0:
+        found = found[:BATCH_LIMIT]
+    target_songs = found
+print(f"Found {len(target_songs)} song(s) | max_seconds: {MAX_SECONDS or 'full'} | format: {AUDIO_FORMAT}")
+for idx, sp in enumerate(target_songs, 1):
+    print(f"  {idx}. {Path(sp).name}  ({sp})")
+########################################################################
+# Cell 3: Full Dual-T4 Stemline pipeline (CPU work overlaps GPU work)
+import contextlib
+import gc
+import hashlib
+import inspect
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.request
+import warnings
+import zipfile
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import librosa
+import numpy as np
+import pretty_midi
+import soundfile as sf
+import torch
+import yaml
+from huggingface_hub import hf_hub_download, snapshot_download
+# Known harmless messages that bury the progress lines
+warnings.filterwarnings("ignore", message="A window was not provided")
+warnings.filterwarnings("ignore", message="Mismatch dtype between input and weight")
+ROFORMER_STEM_ORDER = ["bass", "drums", "other", "vocals", "guitar", "piano"]
+ALL_EXPORT_STEMS = ("drums", "bass", "guitar", "piano", "other", "vocals")
+# Stem Fission: weights pinned to one Hugging Face revision
+FISSION_REPO = "facebook/stem-fission"
+FISSION_REVISION = "42d524af9997186360cc6a5dcc227c6100ac178a"
+FISSION_STEMS = ("vocals", "drums", "bass") if VOCALS_SOURCE == "fission" else ("drums", "bass")
+FISSION_FILES = tuple(
+    name for name in (
+        "stem-fission-v1-Large-encoder-8045edcd.pt",
+        "stem-fission-v1-Large-vocals-9b7b98a7.pt",
+        "stem-fission-v1-Large-drums-d6cba0a7.pt",
+        "stem-fission-v1-Large-bass-ebeedc44.pt",
+    )
+    if "-encoder-" in name or any(f"-{stem}-" in name for stem in FISSION_STEMS)
+)
+FISSION_DIR = "/tmp/stem_fission_weights"
+FISSION_CHUNK = 8 * 44100  # the model's native window
+# The SW checkpoint's original uploader deleted the account, so try several mirrors and verify hashes.
+# You can also attach BS-Rofo-SW-Fixed.ckpt as a Kaggle input to be independent of all of them.
+SW_CKPT_NAME = "BS-Rofo-SW-Fixed.ckpt"
+SW_CKPT_SHA256 = "24e7d35ee9c64415673d3fd33e06a67cac2c103c5df6267ba1576459c775916e"
+SW_SOURCES = [
+    ("enerjazzer/BS-ROFO-SW-Fixed", SW_CKPT_NAME, SW_CKPT_SHA256),
+    ("lumabeat/bs-roformer-sw", "bs_roformer_sw.safetensors",
+     "6c8303a829575d03f21562ea185be7b6b23e922052883dec1b9518ca00a920fc"),
+]
+SW_CHUNK = 588800          # 13.35 s @ 44.1 kHz, the checkpoint's native inference window
+TARGET_SR = 44100
+# Both repos run their own Python code, so pin the exact versions this script was tested with
+ADT_STR_REPO = "Pierfrancesco/adt-str"
+ADT_STR_REVISION = "07afc8ccf7a9ae3efd2532df7868e5abcf317cff"
+ADT_STR_VARIANT = "setting-tau-0.8"
+ADT_STR_IGNORE = ["model.safetensors", "setting-tau-0.4/*", "setting-tau-0.6/*"]  # unused weights
+ADT_CHUNK_S = 2.56         # ADT_STR's window; it has NO overlap of its own
+SONGFORMER_REPO = "ASLP-lab/SongFormer"
+SONGFORMER_REVISION = "a75880ed1b7375ac71860ec6c4fc9c899cf99515"
+SONGFORMER_IGNORE = ["SongFormer.pt", "SongFormer.safetensors"]
+SONGFORMER_SR = 24000      # SCALE uses the same 24 kHz mono input
+MUSCRIPTOR_REVISIONS = {"large": "8809fdfbed2affa7ade94a7059e746e3880720e7"}  # others: latest
+# Released files pinned by commit and, for weights, by sha256
+ASSET_DIR = Path("/tmp/stemline_assets")
+MD_BEAT_URL = "https://github.com/fosfrancesco/md_beat_this/releases/download/v1.0/run1.ckpt"
+MD_BEAT_SHA256 = "970d40b0b1f834029684c9c19609fa405d1dbb1daabf973d3c4d894776dfd3f0"
+SCALE_COMMIT = "bd15a0b713b0f8a7467090b79a99599cccab571e"
+SCALE_SRC_URL = f"https://github.com/Multimodal-Music-Research-Lab/SCALE/archive/{SCALE_COMMIT}.zip"
+SCALE_CKPT_URL = "https://github.com/Multimodal-Music-Research-Lab/SCALE/releases/download/v1.0.0/best.ckpt"
+SCALE_CKPT_SHA256 = "3786bd611a39c58922c99102e0e4ab658bf5e4eae55c2145a3270e0898808763"
+GAME_COMMIT = "69ba01ded0ddda5495e51ba373685f1be1a67ea2"
+GAME_SRC_URL = f"https://github.com/openvpi/GAME/archive/{GAME_COMMIT}.zip"
+GAME_WEIGHTS_URL = "https://github.com/openvpi/GAME/releases/download/v1.0.0/GAME-1.0-large.zip"
+GAME_WEIGHTS_SHA256 = "f45eac9fbb92b82fe67c00f29efad52954469897eb64e5bd5924a43dc5deb9b6"
+# adt-str writes its own compact class numbers, not General MIDI (35..42 are the same in both).
+# Same table as the game's src/game/drumClasses.ts.
+ADT_TO_GM = {
+    43: 44, 44: 46, 45: 47, 46: 49, 47: 50, 48: 51, 49: 52, 50: 54, 51: 55,
+    52: 56, 53: 58, 54: 63, 55: 70, 56: 71, 57: 73, 58: 75, 59: 78, 60: 81,
+}
+DRUM_FAMILIES = {
+    "kick": {35, 36}, "snare": {37, 38, 39, 40}, "tom": {41, 43, 45, 47, 48, 50},
+    "hihat": {42, 44, 46}, "cymbal": {49, 51, 52, 53, 55, 57, 59},
+}
+ADTOF_CLASS_FAMILY = {35: "kick", 38: "snare", 47: "tom", 42: "hihat", 49: "cymbal"}
+ADTOF_DEFAULT_GM = {"kick": 36, "snare": 38, "tom": 47, "hihat": 42, "cymbal": 49}
+# Which model decides WHEN a hit happens (per-class F1 on MDB/ENST drum recordings, ADT_STR authors' README):
+#   kick .93/.86 vs .92/.85, hi-hat .77/.77 vs .73/.70, cymbals .76/.67 vs .50/.52  -> ADTOF
+#   snare .86/.79 vs .80/.79, toms .63/.56 vs .33/.35                               -> ADT_STR
+ADTOF_LED_FAMILIES = {"kick", "hihat", "cymbal"}
+MUSCRIPTOR_INSTRUMENTS = {
+    "bass": ["acoustic_bass", "electric_bass"],
+    "guitar": ["acoustic_guitar", "clean_electric_guitar", "distorted_electric_guitar"],
+    "piano": ["acoustic_piano", "electric_piano"],
+    "vocals": ["voice"],
+    "other": [
+        "chromatic_percussion", "organ", "violin", "viola", "cello", "contrabass", "orchestral_harp",
+        "string_ensemble", "synth_strings", "trumpet", "trombone", "tuba", "french_horn", "brass_section",
+        "soprano_and_alto_sax", "tenor_sax", "baritone_sax", "oboe", "english_horn", "bassoon", "clarinet",
+        "flutes", "synth_lead", "synth_pad",
+    ],
+}
+HARMONICA_STEMS = ("bass", "guitar", "piano") + (("other",) if OTHER_CHART == "harmonica" else ())
+VERIFY_STEMS = (("bass", "guitar", "piano") + (("vocals",) if RUN_VOCALS else ())
+                + (("other",) if OTHER_CHART == "muscriptor" else ()))
+NEED_MUSCRIPTOR = RUN_MUSCRIPTOR or OTHER_CHART == "muscriptor"
+NEED_STRUCTURE_AUDIO = RUN_SONGFORMER or RUN_SCALE
+CHART_STEMS = (
+    ["drums", "bass", "guitar", "piano"]
+    + (["vocals"] if RUN_VOCALS else [])
+    + (["other"] if OTHER_CHART != "off" else [])
+)
+# Held while any model is being BUILT: some loaders patch torch globals, and two GPU lanes run side by side
+LOAD_LOCK = threading.Lock()
+# Kaggle gives only 4 vCPUs: stop torch from oversubscribing them
+torch.set_num_threads(2)
+# Keep temporary files in /tmp so /kaggle/working only holds the single output zip!
+OUT_DIR = Path("/tmp/stemline_out")
+if OUT_DIR.exists():
+    shutil.rmtree(OUT_DIR)
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+ASSET_DIR.mkdir(parents=True, exist_ok=True)
+# Clean old output ZIPs so Kaggle Output panel stays unambiguous
+SINGLE_ZIP = Path("/kaggle/working/stemline_bundle.zip")
+BATCH_ZIP = Path("/kaggle/working/stemline_batch.zip")
+for _old_z in (SINGLE_ZIP, BATCH_ZIP):
+    if _old_z.exists():
+        _old_z.unlink()
+IS_BATCH_RUN = len(target_songs) > 1
+BUNDLE_ZIP = BATCH_ZIP if IS_BATCH_RUN else SINGLE_ZIP
+t_total = time.perf_counter()
+def make_unique_slug(stem_title: str, used: set) -> str:
+    base = re.sub(r"[^a-zA-Z0-9]+", "_", stem_title).strip("_").lower()
+    base = base[:48] or "track"
+    slug = base
+    n = 2
+    while slug in used:
+        slug = f"{base}_{n}"
+        n += 1
+    used.add(slug)
+    return slug
+def on_device(device):
+    """Make `device` the calling thread's current GPU (worker threads otherwise default to cuda:0)."""
+    device = torch.device(device)
+    return torch.cuda.device(device) if device.type == "cuda" else contextlib.nullcontext()
+def free_cuda_memory():
+    """Never raises: after a CUDA fault even empty_cache() throws, which must not abort packaging."""
+    gc.collect()
+    if not torch.cuda.is_available():
+        return
+    try:
+        # empty_cache() releases memory on EVERY GPU, so all of them must be idle first
+        for dev_id in range(torch.cuda.device_count()):
+            torch.cuda.synchronize(dev_id)
+        torch.cuda.empty_cache()
+    except Exception as exc:
+        print(f"[cuda] could not free memory: {str(exc).splitlines()[0]}")
+def safe(fn, *args, **kwargs):
+    """One failing stage must not throw away a whole session of finished work."""
+    try:
+        fn(*args, **kwargs)
+    except Exception as exc:
+        print(f"[{fn.__name__} FAILED]: {exc}")
+        traceback.print_exc()
+    free_cuda_memory()
+# ---------------------------------------------------------------- downloads
+def file_sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(8 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+def fetch_file(url: str, dest: Path, sha256: str = None) -> Path:
+    """Download once (atomic rename); verify the hash when one is pinned."""
+    if dest.is_file() and (sha256 is None or file_sha256(dest) == sha256):
+        return dest
+    error = None
+    for attempt in range(3):
+        try:
+            part = dest.with_name(dest.name + ".part")
+            urllib.request.urlretrieve(url, part)
+            if sha256 is not None and file_sha256(part) != sha256:
+                raise RuntimeError(f"sha256 mismatch for {url}")
+            part.replace(dest)
+            return dest
+        except Exception as exc:
+            error = exc
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"Download failed: {url}: {error}")
+def unzip_to(archive: Path, dest: Path) -> Path:
+    shutil.rmtree(dest, ignore_errors=True)
+    with zipfile.ZipFile(archive) as zf:
+        zf.extractall(dest)
+    return dest
+def fetch_md_beat() -> str:
+    return str(fetch_file(MD_BEAT_URL, ASSET_DIR / "md_beat_this-run1.ckpt", MD_BEAT_SHA256))
+def fetch_scale() -> tuple:
+    ckpt = fetch_file(SCALE_CKPT_URL, ASSET_DIR / "scale_best.ckpt", SCALE_CKPT_SHA256)
+    root = unzip_to(fetch_file(SCALE_SRC_URL, ASSET_DIR / "scale_src.zip"), ASSET_DIR / "scale_src")
+    return str(root / f"SCALE-{SCALE_COMMIT}"), str(ckpt)
+def fetch_game() -> tuple:
+    weights = fetch_file(GAME_WEIGHTS_URL, ASSET_DIR / "game_large.zip", GAME_WEIGHTS_SHA256)
+    model_dir = unzip_to(weights, ASSET_DIR / "game_weights")
+    root = unzip_to(fetch_file(GAME_SRC_URL, ASSET_DIR / "game_src.zip"), ASSET_DIR / "game_src")
+    return str(root / f"GAME-{GAME_COMMIT}"), str(next(model_dir.rglob("model.pt")))
+# ---------------------------------------------------------------- separation
+def fetch_sw_checkpoint() -> str:
+    input_root = Path("/kaggle/input")
+    if input_root.is_dir():
+        for p in input_root.rglob(SW_CKPT_NAME):
+            if file_sha256(p) == SW_CKPT_SHA256:
+                print(f"[separator] using attached checkpoint {p}")
+                return str(p)
+    errors = []
+    for repo, filename, sha in SW_SOURCES:
+        try:
+            path = hf_hub_download(repo_id=repo, filename=filename)
+            if file_sha256(path) != sha:
+                raise RuntimeError("sha256 mismatch")
+            return path
+        except Exception as exc:
+            errors.append(f"{repo}: {exc}")
+            print(f"[separator] mirror {repo} failed: {exc}")
+    raise RuntimeError("Could not obtain the BS-RoFormer SW checkpoint:\n" + "\n".join(errors))
+def fetch_fission_weights() -> str:
+    for name in FISSION_FILES:
+        path = hf_hub_download(repo_id=FISSION_REPO, filename=name, revision=FISSION_REVISION,
+                               local_dir=FISSION_DIR)
+        # the file name carries the first 8 hex digits of its own sha256
+        expected = name.rsplit("-", 1)[1].split(".")[0]
+        if not file_sha256(path).startswith(expected):
+            raise RuntimeError(f"sha256 mismatch for {name}")
+    return FISSION_DIR
+def fetch_muscriptor_weights() -> str:
+    repo = f"MuScriptor/muscriptor-{MUSCRIPTOR_SIZE}"
+    revision = MUSCRIPTOR_REVISIONS.get(MUSCRIPTOR_SIZE)
+    try:
+        hf_hub_download(repo_id=repo, filename="config.json", revision=revision)
+        return hf_hub_download(repo_id=repo, filename="model.safetensors", revision=revision)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Cannot download {repo} (gated). Accept its license on Hugging Face and add the HF_TOKEN "
+            f"Kaggle secret, or set RUN_MUSCRIPTOR = False. Original error: {exc}"
+        ) from exc
+FP32_RETRIES = [0]
+def autocast_with_fallback(fn, cuda: bool) -> torch.Tensor:
+    """Run fn in the chosen precision; redo it in fp32 if fp16 ever produces NaN/Inf."""
+    for use_fp16 in ((True, False) if cuda and PRECISION == "fp16" else (False,)):
+        with torch.autocast("cuda", dtype=torch.float16, enabled=use_fp16):
+            out = fn()
+        if torch.isfinite(out).all():
+            return out.float()
+        if use_fp16:  # every retry costs more than a second full run, so make it visible
+            FP32_RETRIES[0] += 1
+            if FP32_RETRIES[0] <= 3 or FP32_RETRIES[0] % 25 == 0:
+                print(f"    [precision] fp16 gave NaN/Inf, redoing in fp32 (retry #{FP32_RETRIES[0]})")
+    raise RuntimeError("Separator produced non-finite audio")
+class FissionSeparator:
+    """Stem Fission v1-Large on one device. [2, n<=8s] float32 in -> [len(FISSION_STEMS), 2, n]."""
+    def __init__(self, weights_dir: str, device: str):
+        from stem_fission import StemSeparator
+        with on_device(device):
+            sep = StemSeparator.from_pretrained("v1-Large", stems=list(FISSION_STEMS), quality="highest",
+                                                device=device, dtype=torch.float32, weights_dir=weights_dir)
+            if torch.device(device).type == "cuda":
+                torch.cuda.synchronize()  # report a load fault here, on the GPU that caused it
+        self.device = torch.device(device)
+        self.encoder = sep.encoder
+        self.separators = {names[0]: model for names, model in sep.separators.items()}
+    def __call__(self, part: np.ndarray) -> np.ndarray:
+        n = part.shape[1]
+        cuda = self.device.type == "cuda"
+        with on_device(self.device), torch.inference_mode():
+            x = torch.from_numpy(np.ascontiguousarray(part, dtype=np.float32)).unsqueeze(0).to(self.device)
+            # The encoder is cheap next to the separators, so it always runs in full fp32
+            features = self.encoder(x)
+            mode = "reflect" if n > FISSION_CHUNK // 2 else "constant"
+            x = torch.nn.functional.pad(x, (0, FISSION_CHUNK - n), mode=mode)
+            outs = [
+                autocast_with_fallback(lambda: self.separators[name](x, features, FISSION_PASSES), cuda)
+                for name in FISSION_STEMS
+            ]
+            return torch.cat(outs, dim=1)[0, ..., :n].cpu().numpy()
+class SWSeparator:
+    """BS-RoFormer SW on one device. [2, SW_CHUNK] float32 in -> [6, 2, SW_CHUNK] float32 out."""
+    def __init__(self, ckpt_path: str, device: str):
+        import bs_roformer
+        from ml_collections import ConfigDict
+        cfg_path = Path(bs_roformer.__file__).parent / "configs" / "BS-Rofo-SW-Fixed.yaml"
+        cfg = ConfigDict(yaml.safe_load(cfg_path.read_text()))
+        model = bs_roformer.get_model_from_config("bs_roformer", cfg)
+        if ckpt_path.endswith(".safetensors"):
+            from safetensors.torch import load_file
+            state = load_file(ckpt_path, device="cpu")
+        else:
+            state = torch.load(ckpt_path, map_location="cpu", weights_only=True, mmap=True)
+        state = state.get("state_dict", state)
+        model.load_state_dict(state)  # strict: fail loudly on any mismatch
+        self.device = torch.device(device)
+        with on_device(self.device):
+            self.model = model.to(self.device).eval()
+            if self.device.type == "cuda":
+                torch.cuda.synchronize()
+    def __call__(self, chunk: np.ndarray) -> np.ndarray:
+        with on_device(self.device), torch.inference_mode():
+            x = torch.from_numpy(np.ascontiguousarray(chunk, dtype=np.float32)).unsqueeze(0).to(self.device)
+            out = autocast_with_fallback(lambda: self.model(x)[0], self.device.type == "cuda")
+            # the iSTFT returns a whole number of hops; keep the caller's length
+            out = torch.nn.functional.pad(out, (0, x.shape[-1] - out.shape[-1]))
+            return out.cpu().numpy()
+def with_tta(model, part: np.ndarray, enabled: bool) -> np.ndarray:
+    """Polarity and channel-swap test-time augmentation, undone on the output and averaged."""
+    out = model(part)
+    if not enabled:
+        return out
+    out = out - model(-part)
+    out += model(part[::-1].copy())[:, ::-1]
+    return out / 3.0
+def sw_chunk(model, part: np.ndarray) -> np.ndarray:
+    length = part.shape[1]
+    if length < SW_CHUNK:
+        mode = "reflect" if length > SW_CHUNK // 2 + 1 else "constant"
+        part = np.pad(part, ((0, 0), (0, SW_CHUNK - length)), mode=mode)
+    return with_tta(model, part, SW_TTA)[:, :, :length]
+def overlap_add(wav: np.ndarray, chunk_len: int, overlap: int, n_stems: int,
+                chunk_fns: list, gpu_pool, label: str) -> np.ndarray:
+    """Cross-faded chunking with reflected song edges; chunks are shared between the GPUs."""
+    n = wav.shape[1]
+    hop = chunk_len // overlap
+    margin = chunk_len - hop
+    pad = margin if n > 2 * margin else 0
+    mix = np.pad(wav, ((0, 0), (pad, pad)), mode="reflect") if pad else wav
+    total = mix.shape[1]
+    starts = list(range(0, pad + n, hop))
+    fade = chunk_len // 10
+    accum = np.zeros((n_stems, 2, total), dtype=np.float32)
+    weight = np.zeros(total, dtype=np.float32)
+    lock = threading.Lock()
+    done = [0]
+    t0 = time.perf_counter()
+    def worker(worker_id: int):
+        for start in starts[worker_id::len(chunk_fns)]:
+            end = min(start + chunk_len, total)
+            length = end - start
+            out = chunk_fns[worker_id](mix[:, start:end])
+            window = np.ones(length, dtype=np.float32)
+            if start > 0:
+                window[:fade] = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:length]
+            if end < total:
+                window[-fade:] = np.linspace(1.0, 0.0, fade, dtype=np.float32)
+            with lock:
+                accum[:, :, start:end] += out * window
+                weight[start:end] += window
+                done[0] += 1
+                # first round (early ETA), then every 10 chunks
+                if done[0] == len(chunk_fns) or done[0] % 10 == 0 or done[0] == len(starts):
+                    spent = time.perf_counter() - t0
+                    left = spent / done[0] * (len(starts) - done[0])
+                    print(f"    [{label}] chunk {done[0]}/{len(starts)} ({spent:.0f}s, ~{left / 60:.1f} min left)",
+                          flush=True)
+    list(gpu_pool.map(worker, range(len(chunk_fns))))
+    accum /= np.maximum(weight, 1e-8)
+    return accum[:, :, pad:pad + n]
+def separate_song(wav: np.ndarray, fissions: list, sws: list, gpu_pool) -> np.ndarray:
+    """Returns [6, 2, samples] in ROFORMER_STEM_ORDER."""
+    def run_sw(audio, label):
+        fns = [lambda part, m=m: sw_chunk(m, part) for m in sws]
+        return overlap_add(audio, SW_CHUNK, SW_OVERLAP, len(ROFORMER_STEM_ORDER), fns, gpu_pool, label)
+    if not fissions:
+        return run_sw(wav, "sw")
+    fns = [lambda part, m=m: with_tta(m, part, FISSION_TTA) for m in fissions]
+    core = overlap_add(wav, FISSION_CHUNK, FISSION_OVERLAP, len(FISSION_STEMS), fns, gpu_pool, "fission")
+    # Cascade: with vocals, drums and bass removed, SW has less to confuse guitar and piano with.
+    # Averaging with the full-mix run hedges against artifacts that either input causes on its own.
+    sources = run_sw(wav, "sw full mix")
+    bed = wav - core.sum(axis=0)
+    if "vocals" not in FISSION_STEMS:
+        bed = bed - sources[ROFORMER_STEM_ORDER.index("vocals")]
+    on_bed = run_sw(bed, "sw residual")
+    for i, name in enumerate(ROFORMER_STEM_ORDER):
+        if name in FISSION_STEMS:
+            sources[i] = core[FISSION_STEMS.index(name)]
+        elif name != "vocals":  # SW-sourced vocals stay as the full-mix estimate
+            sources[i] = BED_WEIGHT * on_bed[i] + (1.0 - BED_WEIGHT) * sources[i]
+    return sources
+def loud_level_db(audio: np.ndarray) -> float:
+    """99th percentile of 100 ms RMS frames: 'how loud does this stem get when it actually plays'."""
+    mono = audio.mean(axis=0) if audio.ndim == 2 else audio
+    hop = TARGET_SR // 10
+    n = max(1, len(mono) // hop)
+    frames = mono[: n * hop] if len(mono) >= hop else np.pad(mono, (0, hop - len(mono)))
+    rms = np.sqrt(np.mean(frames.reshape(n, hop) ** 2, axis=1))
+    return float(20.0 * np.log10(np.percentile(rms, 99) + 1e-9))
+# ---------------------------------------------------------------- events
+def midi_to_events(midi_path: Path, is_drums: bool = False) -> list:
+    pm = pretty_midi.PrettyMIDI(str(midi_path))
+    events = []
+    for inst in pm.instruments:
+        for n in inst.notes:
+            if is_drums:
+                events.append({
+                    "onset": round(float(n.start), 4),
+                    "class": int(n.pitch),
+                    "velocity": int(n.velocity),
+                })
+            else:
+                events.append({
+                    "onset": round(float(n.start), 4),
+                    "offset": round(float(n.end), 4),
+                    "pitch": int(n.pitch),
+                    "velocity": int(n.velocity),
+                })
+    events.sort(key=lambda e: (e["onset"], e.get("class", e.get("pitch", 0))))
+    return events
+def write_events_midi(events: list, out_mid: Path, is_drums: bool):
+    pm = pretty_midi.PrettyMIDI()
+    inst = pretty_midi.Instrument(program=0, is_drum=is_drums)
+    for e in events:
+        end = e["onset"] + 0.1 if is_drums else max(e["offset"], e["onset"] + 0.01)
+        inst.notes.append(pretty_midi.Note(velocity=e["velocity"], pitch=e["class" if is_drums else "pitch"],
+                                           start=e["onset"], end=end))
+    pm.instruments.append(inst)
+    pm.write(str(out_mid))
+def write_gm_drum_midi(src_mid: Path, out_mid: Path):
+    """Copy an adt-str MIDI file, renumbering its drum classes to General MIDI."""
+    pm = pretty_midi.PrettyMIDI(str(src_mid))
+    for inst in pm.instruments:
+        inst.is_drum = True
+        for n in inst.notes:
+            n.pitch = ADT_TO_GM.get(n.pitch, n.pitch)
+    pm.write(str(out_mid))
+def dedupe_drum_hits(events: list, window_s: float = 0.03) -> list:
+    """Merge the same drum reported twice within 30 ms (window seams); keep the louder velocity."""
+    last = {}
+    out = []
+    for e in events:
+        prev = last.get(e["class"])
+        if prev is not None and e["onset"] - prev["onset"] < window_s:
+            prev["velocity"] = max(prev["velocity"], e["velocity"])
+            continue
+        out.append(e)
+        last[e["class"]] = e
+    return out
+def drum_family(gm_class: int) -> str:
+    for name, members in DRUM_FAMILIES.items():
+        if gm_class in members:
+            return name
+    return "perc"
+def stitch_half_shift(pass_a: list, pass_b: list) -> list:
+    """ADT_STR cuts hard 2.56 s windows, so hits near a seam get lost, moved or invented. Pass B is shifted
+    by half a window: take each moment from whichever pass saw it in the middle half of its window."""
+    q, tol = ADT_CHUNK_S / 4, 0.02
+    kept = [e for e in pass_a if q - tol <= e["onset"] % ADT_CHUNK_S < 3 * q + tol]
+    extra = []
+    for e in pass_b:
+        pos = e["onset"] % ADT_CHUNK_S
+        if q + tol <= pos < 3 * q - tol:
+            continue
+        fam = drum_family(e["class"])
+        # the two passes overlap by 40 ms at each hand-over: don't count the same hit twice
+        if any(drum_family(a["class"]) == fam and abs(a["onset"] - e["onset"]) < 0.03 for a in kept):
+            continue
+        extra.append(e)
+    return dedupe_drum_hits(sorted(kept + extra, key=lambda e: (e["onset"], e["class"])))
+def match_onsets(ref: list, est: list, window_s: float, same) -> list:
+    """One-to-one matching, closest pairs first. Returns [(ref_index, est_index)]."""
+    candidates = []
+    order = sorted(range(len(est)), key=lambda j: est[j]["onset"])
+    onsets = np.array([est[j]["onset"] for j in order])
+    for i, r in enumerate(ref):
+        lo = int(np.searchsorted(onsets, r["onset"] - window_s - 1e-9))
+        hi = int(np.searchsorted(onsets, r["onset"] + window_s + 1e-9))
+        for k in range(lo, hi):
+            j = order[k]
+            if same(r, est[j]):
+                candidates.append((abs(r["onset"] - est[j]["onset"]), i, j))
+    used_ref, used_est, pairs = set(), set(), []
+    for _, i, j in sorted(candidates):
+        if i not in used_ref and j not in used_est:
+            used_ref.add(i)
+            used_est.add(j)
+            pairs.append((i, j))
+    return pairs
+def time_f_measure(a: list, b: list, window_s: float = 0.07) -> float:
+    """F-measure between two lists of times (the usual +-70 ms beat tolerance)."""
+    if not a or not b:
+        return 0.0
+    pairs = match_onsets([{"onset": t} for t in a], [{"onset": t} for t in b], window_s, lambda x, y: True)
+    return round(2.0 * len(pairs) / (len(a) + len(b)), 4)
+def fuse_drums(adt: list, adtof: list):
+    """Route each drum family to the model that scored better on it; the other one confirms.
+    Returns (charted hits, hits only the non-leading model heard)."""
+    same_family = lambda a, b: drum_family(a["class"]) == drum_family(b["class"])
+    # Put both models on one clock (ADTOF can sit a few ms off ADT_STR)
+    pairs = match_onsets(adt, adtof, 0.05, same_family)
+    if len(pairs) >= 16:
+        lag = float(np.clip(np.median([adt[i]["onset"] - adtof[j]["onset"] for i, j in pairs]), -0.02, 0.02))
+        adtof = [{**e, "onset": round(max(0.0, e["onset"] + lag), 4)} for e in adtof]
+        pairs = match_onsets(adt, adtof, 0.05, same_family)
+    adtof_to_adt = {j: i for i, j in pairs}
+    matched_adt = {i for i, _ in pairs}
+    family_velocity = {}
+    for e in adt:
+        family_velocity.setdefault(drum_family(e["class"]), []).append(e["velocity"])
+    out, rejected = [], []
+    for j, hit in enumerate(adtof):
+        fam = drum_family(hit["class"])
+        if fam not in ADTOF_LED_FAMILIES:
+            if j not in adtof_to_adt:
+                rejected.append({**hit, "agree": 1})
+            continue
+        twin = adt[adtof_to_adt[j]] if j in adtof_to_adt else None
+        # ADT_STR supplies the fine class (open/closed hat, ride/crash) and velocity when it heard the hit
+        out.append({
+            "onset": hit["onset"],
+            "class": twin["class"] if twin else ADTOF_DEFAULT_GM[fam],
+            "velocity": twin["velocity"] if twin else int(np.median(family_velocity.get(fam, [80]))),
+            "agree": 2 if twin else 1,
+        })
+    for i, e in enumerate(adt):
+        if drum_family(e["class"]) not in ADTOF_LED_FAMILIES:
+            out.append({**e, "agree": 2 if i in matched_adt else 1})
+        elif i not in matched_adt:
+            rejected.append({**e, "agree": 1})
+    by_time = lambda e: (e["onset"], e["class"])
+    return sorted(out, key=by_time), sorted(rejected, key=by_time)
+def fuse_pitched(primary: list, secondary: list, policy: str):
+    """Tag the specialist's notes with agreement from the second model (same pitch, onset within 50 ms)."""
+    same_pitch = lambda a, b: a["pitch"] == b["pitch"]
+    pairs = match_onsets(primary, secondary, 0.08, same_pitch)
+    lag = 0.0
+    if len(pairs) >= 8:  # MuScriptor documents a small constant lag (up to ~25 ms): remove it
+        lag = float(np.clip(np.median([secondary[j]["onset"] - primary[i]["onset"] for i, j in pairs]), -0.05, 0.05))
+    secondary = [{**e, "onset": round(max(0.0, e["onset"] - lag), 4),
+                  "offset": round(max(0.01, e["offset"] - lag), 4)} for e in secondary]
+    pairs = match_onsets(primary, secondary, 0.05, same_pitch)
+    hit_primary = {i for i, _ in pairs}
+    hit_secondary = {j for _, j in pairs}
+    events = [{**e, "agree": 2 if i in hit_primary else 1} for i, e in enumerate(primary)]
+    candidates = [{**e, "agree": 1} for j, e in enumerate(secondary) if j not in hit_secondary]
+    if policy == "consensus":
+        events = [e for e in events if e["agree"] == 2]
+    elif policy == "union":
+        events = sorted(events + candidates, key=lambda e: (e["onset"], e["pitch"]))
+    return events, candidates, lag
+def harmonica_notes_to_events(notes_obj, fallback_midi: Path) -> list:
+    if all(hasattr(notes_obj, attr) for attr in ("onsets", "offsets", "pitches")):
+        velocities = getattr(notes_obj, "velocities", None)
+        events = []
+        for idx, (on, off, pitch) in enumerate(zip(notes_obj.onsets, notes_obj.offsets, notes_obj.pitches)):
+            vel = int(velocities[idx]) if velocities is not None and idx < len(velocities) else 80
+            events.append({
+                "onset": round(float(on), 4),
+                "offset": round(float(off), 4),
+                "pitch": int(pitch),
+                "velocity": max(1, min(127, vel)),
+            })
+        events.sort(key=lambda e: (e["onset"], e["pitch"]))
+        return events
+    if fallback_midi.is_file():
+        return midi_to_events(fallback_midi, is_drums=False)
+    raise RuntimeError(f"Unsupported Harmonica Notes object: {type(notes_obj)}")
+def resolve_adt_midi_path(drum_out, adt_out_dir: Path):
+    if isinstance(drum_out, (str, Path)) and Path(drum_out).is_file():
+        return Path(drum_out)
+    if isinstance(drum_out, (list, tuple)):
+        for c in drum_out:
+            if c and Path(c).is_file():
+                return Path(c)
+    found = sorted(adt_out_dir.rglob("*.mid"), key=lambda x: x.stat().st_mtime, reverse=True)
+    return found[0] if found else None
+# ---------------------------------------------------------------- encode / structure / energy
+def encode_bundle_audio(stem_name: str, wav_path: Path, fmt: str, bitrate: str) -> Path:
+    fmt = fmt.lower().strip()
+    codecs = {"mp3": "libmp3lame", "ogg": "libvorbis"}
+    if fmt in codecs and shutil.which("ffmpeg"):
+        out_path = wav_path.with_suffix(f".{fmt}")
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-threads", "1", "-i", str(wav_path),
+                 "-codec:a", codecs[fmt], "-b:a", bitrate, str(out_path)],
+                check=True,
+            )
+            return out_path
+        except subprocess.CalledProcessError as exc:
+            print(f"[encode:{stem_name}] ffmpeg {fmt} failed ({exc}); falling back to flac")
+            fmt = "flac"
+    elif fmt in codecs:
+        fmt = "flac"
+    if fmt == "flac":
+        out_path = wav_path.with_suffix(".flac")
+        data, sr = sf.read(str(wav_path), dtype="float32")
+        sf.write(str(out_path), data, sr, format="FLAC", subtype="PCM_24")
+        return out_path
+    return wav_path
+SECTION_LABEL_ALIASES = {
+    "intro": "intro", "opening": "intro", "rhythmlessintro": "intro", "intropt": "intro",
+    "verse": "verse", "verse_slow": "verse", "verse1a": "verse", "slowverse": "verse",
+    "miniverse": "verse", "versepart": "verse",
+    "pre-chorus": "pre-chorus", "prechorus": "pre-chorus", "pre_chorus": "pre-chorus", "build": "pre-chorus",
+    "chorus": "chorus", "refrain": "chorus", "altchorus": "chorus", "choruspart": "chorus",
+    "quietchorus": "chorus", "chorushalf": "chorus",
+    "bridge": "bridge", "break": "bridge", "breakdown": "bridge", "transition": "bridge",
+    "inst": "inst", "instrumental": "inst", "solo": "inst", "guitarsolo": "inst",
+    "gtrbreak": "inst", "interlude": "inst", "mainriff": "inst",
+    "silence": "silence", "quiet": "silence",
+    "outro": "outro", "ending": "outro", "outroa": "outro", "bigoutro": "outro", "vocaloutro": "outro",
+}
+def normalize_songformer_sections(raw_segments, duration_s: float) -> list:
+    if not isinstance(raw_segments, list):
+        return []
+    cleaned = []
+    for item in raw_segments:
+        if not isinstance(item, dict):
+            continue
+        raw_lbl = str(item.get("label", "")).strip().lower()
+        if raw_lbl == "end":
+            continue
+        label = SECTION_LABEL_ALIASES.get(raw_lbl, "verse")
+        try:
+            start = max(0.0, min(duration_s, float(item.get("start", 0.0))))
+            end = max(start, min(duration_s, float(item.get("end", start))))
+        except (TypeError, ValueError):
+            continue
+        if end - start < 0.25:
+            continue
+        if cleaned and cleaned[-1]["label"] == label and abs(cleaned[-1]["end"] - start) <= 0.1:
+            cleaned[-1]["end"] = round(end, 3)
+        else:
+            cleaned.append({"start": round(start, 3), "end": round(end, 3), "label": label})
+    return cleaned
+def fuse_sections(scale: list, songformer: list, policy: str) -> list:
+    """SCALE decides WHERE sections start (better boundary scores); SongFormer decides WHAT they are
+    (at least as good on labels). "agree": 2 = both put a boundary within 3 s of this section start."""
+    if not scale or not songformer:
+        return [{**s, "agree": 1} for s in (scale or songformer)]
+    lead, other = (songformer, scale) if policy == "songformer" else (scale, songformer)
+    out = []
+    for seg in lead:
+        label = seg["label"]
+        if policy == "fused":
+            overlap = {}
+            for s in songformer:
+                shared = min(seg["end"], s["end"]) - max(seg["start"], s["start"])
+                if shared > 0:
+                    overlap[s["label"]] = overlap.get(s["label"], 0.0) + shared
+            if overlap:
+                label = max(overlap, key=overlap.get)
+        if out and out[-1]["label"] == label and abs(out[-1]["end"] - seg["start"]) <= 0.1:
+            out[-1]["end"] = seg["end"]
+            continue
+        confirmed = seg["start"] <= 0.5 or any(abs(o["start"] - seg["start"]) <= 3.0 for o in other)
+        out.append({"start": seg["start"], "end": seg["end"], "label": label, "agree": 2 if confirmed else 1})
+    return out
+def add_downbeat_starts(sections: list, downbeats: list, bpm: float):
+    """Adds "downbeatStart" for gameplay transitions. "start" (the model output) is left untouched."""
+    beat_s = 60.0 / bpm if bpm > 0 else 0.5
+    for seg in sections:
+        nearest = min(downbeats, key=lambda d: abs(d - seg["start"])) if downbeats else None
+        snap = nearest is not None and abs(nearest - seg["start"]) <= beat_s
+        seg["downbeatStart"] = nearest if snap else seg["start"]
+def compute_stem_beat_energy(wav_paths: dict, beats: list, duration_s: float) -> dict:
+    if not beats:
+        return {}
+    beat_arr = np.asarray(beats, dtype=np.float64)
+    med_beat = 0.5
+    if len(beat_arr) >= 2:
+        diffs = np.diff(beat_arr)
+        diffs = diffs[(diffs > 0.15) & (diffs < 2.0)]
+        if len(diffs) > 0:
+            med_beat = float(np.median(diffs))
+    out = {}
+    for stem_name in ("drums", "bass", "guitar", "piano", "other"):
+        data, _sr = sf.read(str(wav_paths[stem_name]), dtype="float32")
+        mono = data.mean(axis=1) if data.ndim == 2 else data
+        n_samp = len(mono)
+        rms_vals = np.zeros(len(beat_arr), dtype=np.float64)
+        for i, b in enumerate(beat_arr):
+            t0 = max(0.0, float(b))
+            t1 = float(beat_arr[i + 1]) if i + 1 < len(beat_arr) else min(duration_s, t0 + med_beat)
+            s0 = min(n_samp, max(0, int(round(t0 * TARGET_SR))))
+            s1 = min(n_samp, max(s0 + 1, int(round(t1 * TARGET_SR))))
+            if s1 > s0:
+                seg = mono[s0:s1]
+                rms_vals[i] = float(np.sqrt(np.mean(seg * seg)))
+        nonzero = rms_vals[rms_vals > 1e-5]
+        ref = max(float(np.percentile(nonzero, 95)) if len(nonzero) > 0 else 0.0, 0.015)
+        out[stem_name] = [round(min(1.0, max(0.0, float(v / ref))), 3) for v in rms_vals]
+    return out
+def tempo_summary(beats: list, downbeats: list):
+    bpm, stable, per_bar = 120.0, False, 4
+    if len(beats) >= 2:
+        intervals = np.diff(beats)
+        intervals = intervals[(intervals > 0.2) & (intervals < 2.0)]
+        if len(intervals) > 0:
+            med = float(np.median(intervals))
+            # Beat times sit on a 20 ms grid, so average the near-median intervals instead of using the median
+            near = intervals[np.abs(intervals - med) <= 0.08 * med]
+            bpm = round(60.0 / float(near.mean()), 2)
+            stable = bool(np.std(intervals) / med < 0.05)
+    if len(downbeats) >= 3:
+        b = np.asarray(beats)
+        counts = [int(np.sum((b >= a - 0.01) & (b < c - 0.01))) for a, c in zip(downbeats[:-1], downbeats[1:])]
+        counts = [c for c in counts if 1 < c <= 12]
+        if counts:
+            per_bar = max(set(counts), key=counts.count)
+    return bpm, stable, per_bar
+def decode_song(audio_path: str) -> dict:
+    """Decode any user upload ONCE with ffmpeg and derive the 44.1k stereo and 24k mono views."""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+         "stream=channels:format=duration", "-of", "json", str(audio_path)],
+        capture_output=True, text=True,
+    )
+    if probe.returncode != 0:
+        raise RuntimeError(f"Unreadable file: {probe.stderr.strip()[-300:]}")
+    info = json.loads(probe.stdout)
+    if not info.get("streams"):
+        raise RuntimeError("This file has no audio stream")
+    channels = int(info["streams"][0].get("channels") or 2)
+    try:
+        length = float(info.get("format", {}).get("duration"))
+    except (TypeError, ValueError):
+        length = 0.0
+    if MAX_SECONDS and MAX_SECONDS > 0:
+        length = min(length, float(MAX_SECONDS))
+    limit_s = MAX_INPUT_MINUTES * 60
+    too_long = f"Longer than MAX_INPUT_MINUTES={MAX_INPUT_MINUTES}"
+    if limit_s and length > limit_s:
+        raise RuntimeError(too_long)
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        pcm = Path(tmp) / "decoded.wav"
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(audio_path), "-map", "0:a:0", "-vn"]
+        if channels > 2:  # a real downmix: just taking channels 1-2 of 5.1 would drop the centre (vocals)
+            cmd += ["-ac", "2"]
+        if MAX_SECONDS and MAX_SECONDS > 0:
+            cmd += ["-t", str(MAX_SECONDS)]
+        elif limit_s:
+            cmd += ["-t", str(limit_s + 1)]  # guard for files that report no duration
+        run = subprocess.run([*cmd, "-c:a", "pcm_f32le", str(pcm)], capture_output=True, text=True)
+        if run.returncode != 0:
+            raise RuntimeError(f"ffmpeg could not decode the file: {run.stderr.strip()[-300:]}")
+        data, sr = sf.read(str(pcm), dtype="float32", always_2d=True)
+    if limit_s and len(data) > limit_s * sr:
+        raise RuntimeError(too_long)
+    if len(data) == 0:
+        raise RuntimeError("Audio file is empty")
+    native = np.nan_to_num(data.T, nan=0.0, posinf=0.0, neginf=0.0)
+    def to_sr(y, target, quality="soxr_hq"):
+        return y if sr == target else librosa.resample(y, orig_sr=sr, target_sr=target, res_type=quality)
+    wav = to_sr(native, TARGET_SR, "soxr_vhq")
+    if wav.shape[0] == 1:
+        wav = np.repeat(wav, 2, axis=0)
+    wav = wav[:2].astype(np.float32, copy=False)
+    mono24 = None
+    if NEED_STRUCTURE_AUDIO:
+        mono24 = to_sr(librosa.to_mono(native), SONGFORMER_SR).astype(np.float32, copy=False)
+    return {"wav": wav, "mono24": mono24}
+# ---------------------------------------------------------------- jobs
+used_slugs = set()
+jobs = []
+failed_jobs = []
+for sp in target_songs:
+    p = Path(sp)
+    title = p.stem.strip() or p.name
+    slug = make_unique_slug(title, used_slugs)
+    song_dir = OUT_DIR / slug
+    song_dir.mkdir(parents=True, exist_ok=True)
+    jobs.append({
+        "slug": slug, "title": title, "sourceFile": p.name, "sourcePath": str(p), "dir": song_dir,
+        "duration": 0.0, "bpm": 120.0, "tempoStable": False, "beatsPerBar": 4,
+        "beats": [], "downbeats": [], "beatCheck": {}, "sections": [], "sectionsByModel": {}, "stemEnergy": {},
+        "events": {"drums": [], "bass": [], "guitar": [], "piano": [], "other": [], "vocals": []},
+        "wavPaths": {}, "transcribePaths": {}, "midiPaths": {}, "engines": {}, "presence": {},
+        "modelsRun": [], "silent": set(), "encodeFutures": {}, "stemGain": 1.0,
+        "secondary": {}, "candidates": {},
+    })
+USE_FISSION = SEPARATION_ENGINE == "fission+sw"
+# 1) Downloads run in parallel; transcription models fetch in the background during separation
+t0 = time.perf_counter()
+prefetch_pool = ThreadPoolExecutor(max_workers=6)
+# Checked FIRST and waited for: a missing token should fail now, not after an hour of separation
+muscriptor_path = fetch_muscriptor_weights() if NEED_MUSCRIPTOR else None
+sw_future = prefetch_pool.submit(fetch_sw_checkpoint)
+fission_future = prefetch_pool.submit(fetch_fission_weights) if USE_FISSION else None
+adt_repo_future = (
+    prefetch_pool.submit(snapshot_download, repo_id=ADT_STR_REPO, revision=ADT_STR_REVISION,
+                         ignore_patterns=ADT_STR_IGNORE)
+    if RUN_ADT_STR else None
+)
+sf_repo_future = (
+    prefetch_pool.submit(snapshot_download, repo_id=SONGFORMER_REPO, revision=SONGFORMER_REVISION,
+                         ignore_patterns=SONGFORMER_IGNORE)
+    if RUN_SONGFORMER else None
+)
+md_beat_future = prefetch_pool.submit(fetch_md_beat) if BEAT_ENGINE == "md_beat_this" else None
+scale_future = prefetch_pool.submit(fetch_scale) if RUN_SCALE else None
+game_future = prefetch_pool.submit(fetch_game) if RUN_VOCALS else None
+sw_path = sw_future.result()
+fission_dir = fission_future.result() if fission_future else None
+print(f"[download] separators ready in {time.perf_counter() - t0:.2f}s")
+# 2) Phase 1: separation on both T4s. Decode, post-processing and encoding run beside the GPUs.
+for _name in ("separators", "fissions", "sws", "transcriber", "beat_tracker", "transkun_model"):
+    globals().pop(_name, None)
+free_cuda_memory()
+num_gpus = min(2, torch.cuda.device_count()) if torch.cuda.is_available() else 0
+device_names = [f"cuda:{i}" for i in range(num_gpus)] or ["cpu"]
+decode_pool = ThreadPoolExecutor(max_workers=1)
+post_pool = ThreadPoolExecutor(max_workers=1)
+encode_pool = ThreadPoolExecutor(max_workers=2)
+fissions = []
+sws = []
+active_jobs = []
+sf_items = []
+def record_failure(job: dict, exc: Exception):
+    print(f"  [phase1 FAILED] {job['sourceFile']}: {exc}")
+    traceback.print_exception(type(exc), exc, exc.__traceback__)
+    failed_jobs.append({"sourceFile": job["sourceFile"], "title": job["title"], "error": str(exc)})
+    shutil.rmtree(job["dir"], ignore_errors=True)
+def save_structure_input(job: dict, mono_24k: np.ndarray):
+    if len(mono_24k) < SONGFORMER_SR * 5:
+        print(f"  [structure] {job['title']}: shorter than 5s; skipping")
+        return
+    # Avoid SongFormer modeling_songformer.py <=1024-sample tail bug on 420s/30s chunk edges
+    for boundary in (420 * SONGFORMER_SR, 30 * SONGFORMER_SR):
+        rem = len(mono_24k) % boundary
+        if 0 < rem <= 2400 and len(mono_24k) - rem >= SONGFORMER_SR * 5:
+            mono_24k = mono_24k[:-rem]
+    npy_p = OUT_DIR / f"_sf_{job['slug']}.npy"
+    np.save(str(npy_p), np.ascontiguousarray(mono_24k, dtype=np.float32))
+    sf_items.append({"slug": job["slug"], "audio_npy": str(npy_p)})
+def postprocess_song(job: dict, mix: np.ndarray, sources: np.ndarray, t_song: float):
+    stems = {name: sources[i] for i, name in enumerate(ROFORMER_STEM_ORDER)}
+    model_other = stems["other"]
+    if OTHER_AS_RESIDUAL:
+        stems["other"] = mix - (stems["drums"] + stems["bass"] + stems["guitar"] + stems["piano"] + stems["vocals"])
+    # ONE shared gain keeps the stem balance intact (per-stem scaling would change the in-game mix)
+    peak = max(float(np.max(np.abs(a))) for a in [*stems.values(), model_other])
+    gain = min(1.0, 0.99 / max(peak, 1e-9))
+    job["stemGain"] = round(gain, 5)
+    mix_db = loud_level_db(mix)
+    for name in ALL_EXPORT_STEMS:
+        # Judge presence on what the model itself heard, not on the residual
+        level = loud_level_db(model_other if name == "other" else stems[name])
+        silent = bool(level < SILENCE_DBFS or level - mix_db < SILENCE_REL_DB)
+        if silent and SKIP_SILENT_STEMS:
+            job["silent"].add(name)
+        job["presence"][name] = {"levelDb": round(level, 1), "relativeDb": round(level - mix_db, 1), "present": not silent}
+        out_wav = job["dir"] / f"{name}.wav"
+        sf.write(str(out_wav), (stems[name] * gain).T, TARGET_SR, subtype="PCM_24")
+        job["wavPaths"][name] = out_wav
+        job["transcribePaths"][name] = out_wav
+        job["encodeFutures"][name] = encode_pool.submit(
+            encode_bundle_audio, name, out_wav, AUDIO_FORMAT, AUDIO_BITRATE
+        )
+    if OTHER_AS_RESIDUAL and OTHER_CHART != "off":  # only a transcriber ever reads this file
+        other_in = job["dir"] / "_other_model.wav"
+        sf.write(str(other_in), (model_other * gain).T, TARGET_SR, subtype="PCM_24")
+        job["transcribePaths"]["other"] = other_in
+    mix_mono = job["dir"] / "_mix_mono.npy"
+    np.save(str(mix_mono), mix.mean(axis=0).astype(np.float32))
+    job["mixMono"] = mix_mono
+    job["modelsRun"] = (["stem-fission-v1-large"] if USE_FISSION else []) + ["bs-roformer-sw-6stem"]
+    print(f"  [phase1 ok] {job['title']} {time.perf_counter() - t_song:.2f}s | silent: {sorted(job['silent']) or 'none'}")
+pending = deque()
+def settle_oldest():
+    job, future = pending.popleft()
+    try:
+        future.result()
+        active_jobs.append(job)
+    except Exception as exc:
+        record_failure(job, exc)
+t1 = time.perf_counter()
+try:
+    with ThreadPoolExecutor(max_workers=len(device_names)) as gpu_pool:
+        # Loaded one after the other: simpler on host RAM
+        if USE_FISSION:
+            for d in device_names:
+                print(f"[phase1 init] loading Stem Fission on {d}...", flush=True)
+                fissions.append(FissionSeparator(fission_dir, d))
+        for d in device_names:
+            print(f"[phase1 init] loading BS-RoFormer SW on {d}...", flush=True)
+            sws.append(SWSeparator(sw_path, d))
+        print(f"[phase1 init] {time.perf_counter() - t1:.2f}s | devices={device_names} | songs={len(jobs)}")
+        longest_song_s = 0.0
+        next_decode = decode_pool.submit(decode_song, jobs[0]["sourcePath"])
+        for job_idx, job in enumerate(jobs, 1):
+            t_song = time.perf_counter()
+            current = next_decode
+            next_decode = decode_pool.submit(decode_song, jobs[job_idx]["sourcePath"]) if job_idx < len(jobs) else None
+            if job_idx > 1 and t_song - T_SESSION + 1.15 * longest_song_s > TIME_BUDGET_HOURS * 3600:
+                record_failure(job, RuntimeError("Not started: TIME_BUDGET_HOURS reached; run it in another session"))
+                continue
+            print(f"\n[phase1 {job_idx}/{len(jobs)}] {job['sourceFile']} (title={job['title']!r})")
+            try:
+                decoded = current.result()
+                wav = decoded["wav"]
+                job["duration"] = round(float(wav.shape[1] / TARGET_SR), 3)
+                if job["duration"] <= 0.5:
+                    raise RuntimeError("Audio file is empty or shorter than 0.5s")
+                print(f"  [audio] {job['duration']:.2f}s stereo @ {TARGET_SR} Hz")
+                sources = separate_song(wav, fissions, sws, gpu_pool)
+                longest_song_s = max(longest_song_s, time.perf_counter() - t_song)
+                if num_gpus:
+                    peaks = [f"{torch.cuda.max_memory_allocated(d) / 1e9:.1f}" for d in range(num_gpus)]
+                    print(f"  [vram peak] {' / '.join(peaks)} GB")
+                if NEED_STRUCTURE_AUDIO:
+                    save_structure_input(job, decoded["mono24"])
+                pending.append((job, post_pool.submit(postprocess_song, job, wav, sources, t_song)))
+                del decoded, wav, sources
+            except Exception as exc:
+                record_failure(job, exc)
+            while len(pending) > 1:  # keep at most one finished song waiting in RAM
+                settle_oldest()
+        while pending:
+            settle_oldest()
+finally:
+    fissions.clear()
+    sws.clear()
+    free_cuda_memory()
+print(f"[phase1 total] {time.perf_counter() - t1:.2f}s")
+if not active_jobs:
+    raise RuntimeError(f"All {len(jobs)} song(s) failed in Phase 1. First error: {failed_jobs[0]['error'] if failed_jobs else 'unknown'}")
+active_slugs = {j["slug"] for j in active_jobs}
+sf_items = [i for i in sf_items if i["slug"] in active_slugs]
+# 3) Phase 2 (two lanes side by side):
+#    GPU0 = beats, drums, Transkun, Harmonica (and GAME), then MuScriptor.
+#    GPU1 = SongFormer ALONE, then SCALE ALONE (each needs most of a T4), then MuScriptor.
+#    Both GPUs drain one MuScriptor queue, so neither sits idle while the other works.
+SONGFORMER_BATCH_WORKER_CODE = r"""
+import gc, json, os, sys, traceback
+from pathlib import Path
+import numpy as np
+import scipy
+scipy.inf = getattr(scipy, "inf", np.inf)
+import torch
+from huggingface_hub import snapshot_download
+from transformers import AutoModel
+manifest_json, out_json, repo_id, revision = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+items = json.loads(Path(manifest_json).read_text(encoding="utf-8"))
+local_dir = snapshot_download(
+    repo_id=repo_id,
+    revision=revision,
+    ignore_patterns=["SongFormer.pt", "SongFormer.safetensors"],
+)
+if local_dir not in sys.path:
+    sys.path.insert(0, local_dir)
+os.environ["SONGFORMER_LOCAL_DIR"] = local_dir
+use_cuda = torch.cuda.is_available()
+dev = "cuda:0" if use_cuda else "cpu"
+print(f"[songformer-worker] loading {repo_id} ONCE on {dev} (CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', 'all')}) for {len(items)} song(s)...", flush=True)
+model = AutoModel.from_pretrained(
+    local_dir,
+    trust_remote_code=True,
+    low_cpu_mem_usage=False,
+)
+model.to(dev)
+model.eval()
+def release():
+    gc.collect()
+    if use_cuda:
+        torch.cuda.empty_cache()
+results = {}
+for idx, item in enumerate(items, 1):
+    slug = item["slug"]
+    npy_path = item["audio_npy"]
+    error = None
+    # Second attempt (mixed precision, less activation memory) only happens after an out-of-memory
+    for half in ((False, True) if use_cuda else (False,)):
+        try:
+            mono_24k = np.ascontiguousarray(np.load(npy_path), dtype=np.float32)
+            with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16, enabled=half):
+                raw_sections = model(mono_24k)
+            results[slug] = {"ok": True, "sections": raw_sections}
+            print(f"  [songformer-worker {idx}/{len(items)}] {slug}: {len(raw_sections) if isinstance(raw_sections, list) else 0} raw segs{' (fp16)' if half else ''}", flush=True)
+            error = None
+            break
+        except torch.cuda.OutOfMemoryError as exc:
+            error = str(exc)
+            print(f"  [songformer-worker {idx}/{len(items)}] {slug} out of memory{' (fp16)' if half else ''}", flush=True)
+        except Exception as exc:
+            error = str(exc)
+            traceback.print_exc()
+            break
+        # Runs outside the except block, so the failed pass's tensors can actually be freed
+        release()
+    if error is not None:
+        print(f"  [songformer-worker {idx}/{len(items)}] {slug} FAILED: {error}", flush=True)
+        results[slug] = {"ok": False, "error": error, "sections": []}
+    release()
+    # Saved after every song so a later crash keeps the finished ones
+    Path(out_json).write_text(json.dumps(results), encoding="utf-8")
+"""
+# SCALE runs from its pinned source on Kaggle's own torch. Its only hard dependency on an old stack is the
+# mamba-ssm CUDA extension (built for torch 2.4), so the Mamba-1 layer is provided here in plain PyTorch with
+# identical parameter names; the released weights load with strict=True.
+# Lyrics branch: not used. Without lyric input SCALE multiplies that branch to zero, so it is left out.
+SCALE_WORKER_CODE = r"""
+import gc, json, math, sys, traceback, types
+from pathlib import Path
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+class Mamba(nn.Module):
+    def __init__(self, d_model, d_state=16, d_conv=4, expand=2):
+        super().__init__()
+        d_inner = expand * d_model
+        self.d_state = d_state
+        self.dt_rank = math.ceil(d_model / 16)
+        self.in_proj = nn.Linear(d_model, 2 * d_inner, bias=False)
+        self.conv1d = nn.Conv1d(d_inner, d_inner, d_conv, groups=d_inner, padding=d_conv - 1, bias=True)
+        self.x_proj = nn.Linear(d_inner, self.dt_rank + 2 * d_state, bias=False)
+        self.dt_proj = nn.Linear(self.dt_rank, d_inner, bias=True)
+        self.A_log = nn.Parameter(torch.zeros(d_inner, d_state))
+        self.D = nn.Parameter(torch.ones(d_inner))
+        self.out_proj = nn.Linear(d_inner, d_model, bias=False)
+    def forward(self, hidden):
+        batch, length, _ = hidden.shape
+        x, z = self.in_proj(hidden).chunk(2, dim=-1)
+        x = F.silu(self.conv1d(x.transpose(1, 2))[..., :length]).transpose(1, 2)
+        dt, B, C = torch.split(self.x_proj(x), [self.dt_rank, self.d_state, self.d_state], dim=-1)
+        dt = F.softplus(self.dt_proj(dt)).float()
+        x, B, C = x.float(), B.float(), C.float()
+        A = -torch.exp(self.A_log.float())
+        state = x.new_zeros(batch, x.shape[2], self.d_state)
+        outputs = []
+        for i in range(length):
+            step = dt[:, i, :, None]
+            state = torch.exp(step * A) * state + step * B[:, i, None, :] * x[:, i, :, None]
+            outputs.append((state * C[:, i, None, :]).sum(dim=-1))
+        y = torch.stack(outputs, dim=1) + self.D.float() * x
+        return self.out_proj(y.to(z.dtype) * F.silu(z))
+def load_scale(root, ckpt_path, device):
+    shim = types.ModuleType("mamba_ssm")
+    shim.Mamba = Mamba
+    sys.modules["mamba_ssm"] = shim
+    sys.path.insert(0, str(Path(root) / "src"))
+    from omegaconf import OmegaConf
+    from scale.model import Model
+    config = OmegaConf.load(Path(root) / "configs" / "train.yaml")
+    config.model.use_lyrics = False
+    model = Model(config.model)
+    checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=False, mmap=True)  # sha256-pinned file
+    key = "ema_model" if checkpoint.get("ema_model") is not None else "model"
+    state = {k: v for k, v in checkpoint[key].items() if not k.startswith("lyrics_model.")}
+    model.load_state_dict(state, strict=True)
+    return model.to(device).eval(), config
+def scale_sections(model, config, muq, mono_24k, device):
+    from scale.decoder import decode
+    sr, chunk_s = 24000, 420
+    frame_hz = float(config.decode.frame_hz)
+    boundary, function = [], []
+    for start in range(0, len(mono_24k), chunk_s * sr):
+        part = mono_24k[start:start + chunk_s * sr]
+        if start > 0 and len(part) < 2 * sr:
+            break
+        audio = torch.from_numpy(np.ascontiguousarray(part, dtype=np.float32)).to(device)[None]
+        # Same features as the authors' extractor: layer 10, whole chunk ("global") + 30 s windows ("local")
+        global_v = muq(audio, output_hidden_states=True)["hidden_states"][10].float()
+        local_v = torch.cat([
+            muq(audio[:, i:i + 30 * sr], output_hidden_states=True)["hidden_states"][10].float()
+            for i in range(0, audio.shape[-1], 30 * sr) if audio[:, i:i + 30 * sr].shape[-1] >= 1025
+        ], dim=1)
+        width = min(local_v.shape[1], global_v.shape[1])
+        features = {"muq_local": local_v[:, :width], "muq_global": global_v[:, :width]}
+        lengths = {name: torch.tensor([width], device=device) for name in features}
+        output = model({"features": features, "feature_lengths": lengths})
+        valid = int((~output["padding_mask"][0]).sum().item())
+        boundary.append(output["boundary_logits"][0, :valid].float().cpu())
+        function.append(output["function_logits"][0, :valid].float().cpu())
+    # 5 = the label set shared by HarmonixSet and SheetSage (as in the authors' infer.py)
+    marks = decode(torch.cat(boundary), torch.cat(function), 5, frame_hz,
+                   float(config.decode.threshold), float(config.decode.min_segment_seconds))
+    sections = [{"start": marks[i][0], "end": marks[i + 1][0], "label": marks[i][1]} for i in range(len(marks) - 1)]
+    sections[-1]["end"] = len(mono_24k) / sr
+    return sections
+def release():
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+def main():
+    manifest_json, out_json, root, ckpt_path = sys.argv[1:5]
+    items = json.loads(Path(manifest_json).read_text(encoding="utf-8"))
+    use_cuda = torch.cuda.is_available()
+    device = torch.device("cuda:0" if use_cuda else "cpu")
+    from muq import MuQ
+    model, config = load_scale(root, ckpt_path, device)
+    muq = MuQ.from_pretrained("OpenMuQ/MuQ-large-msd-iter").to(device).eval()
+    print(f"[scale-worker] loaded on {device} for {len(items)} song(s)", flush=True)
+    results = {}
+    for idx, item in enumerate(items, 1):
+        slug, error = item["slug"], None
+        for half in ((False, True) if use_cuda else (False,)):
+            try:
+                mono_24k = np.load(item["audio_npy"])
+                with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16, enabled=half):
+                    sections = scale_sections(model, config, muq, mono_24k, device)
+                results[slug] = {"ok": True, "sections": sections}
+                print(f"  [scale-worker {idx}/{len(items)}] {slug}: {len(sections)} raw segs{' (fp16)' if half else ''}", flush=True)
+                error = None
+                break
+            except torch.cuda.OutOfMemoryError as exc:
+                error = str(exc)
+                print(f"  [scale-worker {idx}/{len(items)}] {slug} out of memory", flush=True)
+            except Exception as exc:
+                error = str(exc)
+                traceback.print_exc()
+                break
+            release()
+        if error is not None:
+            print(f"  [scale-worker {idx}/{len(items)}] {slug} FAILED: {error}", flush=True)
+            results[slug] = {"ok": False, "error": error, "sections": []}
+        release()
+        Path(out_json).write_text(json.dumps(results), encoding="utf-8")
+if __name__ == "__main__":
+    main()
+"""
+def start_worker(name: str, code: str, items: list, gpu, extra_args: list, tag: str):
+    """Run a structure model in its own process so ALL of its GPU memory is freed when it exits."""
+    manifest_json = OUT_DIR / f"_sf_manifest_{name}_{tag}.json"
+    out_json = OUT_DIR / f"_sf_results_{name}_{tag}.json"
+    log_path = OUT_DIR / f"_sf_{name}_{tag}.log"
+    worker_py = OUT_DIR / f"_sf_worker_{name}.py"
+    manifest_json.write_text(json.dumps(items), encoding="utf-8")
+    worker_py.write_text(code, encoding="utf-8")
+    env = dict(os.environ)
+    if gpu is not None:
+        env["CUDA_VISIBLE_DEVICES"] = gpu
+    with open(log_path, "w") as log:
+        proc = subprocess.Popen(
+            [sys.executable, str(worker_py), str(manifest_json), str(out_json), *extra_args],
+            stdout=log, stderr=subprocess.STDOUT, env=env,
+        )
+    return name, proc, out_json, log_path
+def collect_worker(handle) -> dict:
+    name, proc, out_json, log_path = handle
+    proc.wait()
+    lines = log_path.read_text(errors="replace").splitlines()
+    print("\n".join(l for l in lines if f"[{name}-worker" in l))
+    if proc.returncode != 0:
+        print(f"[{name}] worker exit={proc.returncode}:\n" + "\n".join(lines[-30:]))
+    try:
+        return json.loads(out_json.read_text(encoding="utf-8")) if out_json.is_file() else {}
+    except ValueError:
+        return {}
+scale_assets = None
+if scale_future is not None:
+    try:
+        scale_assets = scale_future.result()
+    except Exception as exc:
+        print(f"[scale] download failed ({exc}); sections will come from SongFormer only")
+def start_songformer(items: list, gpu, tag: str):
+    return start_worker("songformer", SONGFORMER_BATCH_WORKER_CODE, items, gpu,
+                        [SONGFORMER_REPO, SONGFORMER_REVISION], tag)
+def start_scale(items: list, gpu, tag: str):
+    return start_worker("scale", SCALE_WORKER_CODE, items, gpu, list(scale_assets), tag)
+t_p2 = time.perf_counter()
+harmonica_tasks = queue.Queue()
+harmonica_retry = []
+adt_retry = []
+Harmonica = None
+ADTTranscriber = None
+adt_repo_dir = None
+use_transkun = PIANO_ENGINE == "transkun"
+# Import in the main thread: concurrent first-time imports from two threads can fail
+if RUN_HARMONICA or OTHER_CHART == "harmonica":
+    try:
+        from harmonica import Harmonica
+        for job in active_jobs:
+            for stem_name in HARMONICA_STEMS:
+                wanted = RUN_HARMONICA or stem_name == "other"
+                if wanted and not (stem_name == "piano" and use_transkun):
+                    harmonica_tasks.put((job, stem_name))
+    except Exception as exc:
+        print(f"[harmonica import FAILED]: {exc}")
+        traceback.print_exc()
+if RUN_ADT_STR:
+    try:
+        adt_repo_dir = adt_repo_future.result()
+        if adt_repo_dir not in sys.path:
+            sys.path.insert(0, adt_repo_dir)
+        from adt_transcriber import ADTTranscriber
+    except Exception as exc:
+        print(f"[adt_str init FAILED]: {exc}")
+        traceback.print_exc()
+if RUN_ADTOF:
+    import adtof_pytorch
+def write_silent_stem(job: dict, stem_name: str):
+    out_mid = job["dir"] / f"{stem_name}.mid"
+    pretty_midi.PrettyMIDI().write(str(out_mid))
+    job["midiPaths"][stem_name] = out_mid
+    job["events"][stem_name] = []
+    job["engines"][stem_name] = "skipped-silent"
+def run_beats(dev: str):
+    """md_beat_this decides the beats; Beat This final0 runs too, as a quality check and as the fallback."""
+    t_b = time.perf_counter()
+    tracker = checker = None
+    precision_before = torch.get_float32_matmul_precision()
+    if md_beat_future is not None:
+        try:
+            from md_beat_this.inference import Audio2Beats as MaskedDiffusionBeats
+            ckpt = md_beat_future.result()
+            with LOAD_LOCK:
+                tracker = MaskedDiffusionBeats(checkpoint_path=ckpt, device=dev,
+                                               steps=MD_BEAT_STEPS, snippets=True)
+        except Exception as exc:
+            print(f"[md_beat_this init FAILED, using Beat This final0]: {exc}")
+            traceback.print_exc()
+    try:
+        from beat_this.inference import Audio2Beats
+        with LOAD_LOCK:
+            checker = Audio2Beats(checkpoint_path="final0", device=dev, dbn=False)
+    except Exception as exc:
+        print(f"[beat_this init FAILED]: {exc}")
+        traceback.print_exc()
+    for job in active_jobs:
+        results = {}
+        for engine, model in (("md-beat-this-run1", tracker), ("beat-this-final0", checker)):
+            if model is None:
+                continue
+            try:
+                beats, downbeats = model(np.load(str(job["mixMono"])), TARGET_SR)
+                results[engine] = ([round(float(t), 4) for t in beats], [round(float(t), 4) for t in downbeats])
+            except Exception as exc:
+                print(f"  [{engine} FAILED] {job['title']}: {exc}")
+                traceback.print_exc()
+        if not results:
+            continue
+        lead = next(iter(results))  # dict keeps insertion order: md_beat_this first when it worked
+        job["beats"], job["downbeats"] = results[lead]
+        job["bpm"], job["tempoStable"], job["beatsPerBar"] = tempo_summary(job["beats"], job["downbeats"])
+        job["modelsRun"].append(lead)
+        job["beatCheck"] = {"engine": lead}
+        if len(results) == 2:
+            (b1, d1), (b2, d2) = results["md-beat-this-run1"], results["beat-this-final0"]
+            # A low value flags a song whose pulse is ambiguous: worth a manual listen
+            job["beatCheck"].update({"beatAgreement": time_f_measure(b1, b2), "downbeatAgreement": time_f_measure(d1, d2)})
+        print(f"  [beats:{lead}] {job['title']}: bpm={job['bpm']} beats={len(job['beats'])} "
+              f"downbeats={len(job['downbeats'])} {job['beatsPerBar']}/bar {job['beatCheck']}")
+    torch.set_float32_matmul_precision(precision_before)  # md_beat_this changes this global; restore it
+    print(f"[beats total] {time.perf_counter() - t_b:.2f}s")
+def run_transkun(dev: str):
+    if not use_transkun:
+        return
+    t_k = time.perf_counter()
+    todo = []
+    for job in active_jobs:
+        if "piano" in job["silent"]:
+            write_silent_stem(job, "piano")
+        else:
+            todo.append(job)
+    if not todo:
+        return
+    try:
+        # Transkun decorates functions with torch.jit.script (only a speed-up); newer torch may not ship it
+        if not hasattr(torch.jit, "script"):
+            torch.jit.script = lambda fn, *args, **kwargs: fn
+        import moduleconf
+        import transkun
+        from transkun.Data import writeMidi
+        # The packaged 2.0 checkpoint is the augmented one WITHOUT pedal extension:
+        # note offsets are key releases, which is what a hold note in a rhythm game should be.
+        pretrained = Path(transkun.__file__).parent / "pretrained"
+        with LOAD_LOCK:
+            conf_manager = moduleconf.parseFromFile(str(pretrained / "2.0.conf"))
+            model = conf_manager["Model"].module.TransKun(conf=conf_manager["Model"].config).to(dev)
+            checkpoint = torch.load(str(pretrained / "2.0.pt"), map_location=dev, weights_only=False)
+            model.load_state_dict(checkpoint.get("best_state_dict", checkpoint.get("state_dict")), strict=False)
+            model.eval()
+    except Exception as exc:
+        print(f"[transkun init FAILED]: {exc}")
+        traceback.print_exc()
+        if RUN_HARMONICA:
+            print("  [transkun] Harmonica will transcribe the piano instead")
+            for job in todo:
+                harmonica_tasks.put((job, "piano"))
+        return
+    for job in todo:
+        try:
+            data, sr = sf.read(str(job["transcribePaths"]["piano"]), dtype="float32", always_2d=True)
+            x = torch.from_numpy(np.ascontiguousarray(data)).to(dev)  # [samples, channels] @ 44.1 kHz
+            with torch.inference_mode():
+                notes = model.transcribe(x, discardSecondHalf=False)
+            out_mid = job["dir"] / "piano.mid"
+            writeMidi(notes).write(str(out_mid))
+            job["midiPaths"]["piano"] = out_mid
+            job["events"]["piano"] = midi_to_events(out_mid)
+            job["engines"]["piano"] = "transkun-v2"
+            print(f"  [transkun] {job['title']}: {len(job['events']['piano'])} notes")
+        except Exception as exc:
+            print(f"  [transkun FAILED] {job['title']}: {exc}")
+            if RUN_HARMONICA:
+                harmonica_tasks.put((job, "piano"))
+    print(f"[transkun total] {time.perf_counter() - t_k:.2f}s")
+def run_game(dev: str):
+    """Lead-vocal notes with GAME. One CLI process for all songs: the model is loaded once."""
+    if not RUN_VOCALS:
+        return
+    todo = []
+    for job in active_jobs:
+        if "vocals" in job["silent"]:
+            write_silent_stem(job, "vocals")
+        else:
+            todo.append(job)
+    if not todo:
+        return
+    t_g = time.perf_counter()
+    in_dir, out_dir = OUT_DIR / "_game_in", OUT_DIR / "_game_out"
+    try:
+        game_dir, game_model = game_future.result()
+        in_dir.mkdir(parents=True, exist_ok=True)
+        for job in todo:
+            # GAME skips audio under -40 dB, so bring quiet separated vocals up to full level
+            data, sr = sf.read(str(job["transcribePaths"]["vocals"]), dtype="float32", always_2d=True)
+            mono = data.mean(axis=1)
+            sf.write(str(in_dir / f"{job['slug']}.wav"), mono * (0.95 / max(float(np.max(np.abs(mono))), 1e-9)),
+                     sr, subtype="FLOAT")
+        env = dict(os.environ)
+        if dev.startswith("cuda"):
+            env["CUDA_VISIBLE_DEVICES"] = dev.split(":")[1]
+        proc = subprocess.run(
+            [sys.executable, "infer.py", "extract", str(in_dir), "-m", game_model, "--output-dir", str(out_dir),
+             "--input-formats", "wav", "--output-formats", "mid", "--num-workers", "0",
+             "--precision", "32-true", "--nsteps", "8"],
+            cwd=game_dir, env=env, capture_output=True, text=True,
+        )
+        if proc.returncode != 0:
+            print(f"[game] exit={proc.returncode}:\n" + (proc.stdout + proc.stderr)[-3000:])
+        for job in todo:
+            found = out_dir / f"{job['slug']}.mid"
+            if not found.is_file():
+                print(f"  [game FAILED] {job['title']}: no output")
+                continue
+            job["events"]["vocals"] = midi_to_events(found)
+            out_mid = job["dir"] / "vocals.mid"
+            shutil.copyfile(found, out_mid)
+            job["midiPaths"]["vocals"] = out_mid
+            job["engines"]["vocals"] = "game-1.0-large"
+            print(f"  [game] {job['title']}: {len(job['events']['vocals'])} notes")
+    except Exception as exc:
+        print(f"[game FAILED]: {exc}")
+        traceback.print_exc()
+    finally:
+        shutil.rmtree(in_dir, ignore_errors=True)
+        shutil.rmtree(out_dir, ignore_errors=True)
+    print(f"[game total] {time.perf_counter() - t_g:.2f}s")
+def transcribe_pitched(h_model, job: dict, stem_name: str):
+    if stem_name in job["silent"]:
+        write_silent_stem(job, stem_name)
+        return
+    out_mid = job["dir"] / f"{stem_name}.mid"
+    data, sr = sf.read(str(job["transcribePaths"][stem_name]), dtype="float32")
+    mono = data.mean(axis=1).astype(np.float32) if data.ndim == 2 else data
+    notes_obj = h_model.transcribe(mono, sr)
+    if hasattr(notes_obj, "save_midi"):
+        notes_obj.save_midi(str(out_mid))
+        job["midiPaths"][stem_name] = out_mid
+    job["events"][stem_name] = harmonica_notes_to_events(notes_obj, out_mid)
+    job["engines"][stem_name] = f"harmonica-{HARMONICA_MODEL}"
+    print(f"  [harmonica] {job['title']}/{stem_name}: {len(job['events'][stem_name])} notes")
+def run_harmonica_queue(dev: str, batch_size: int = HARMONICA_BATCH_SIZE):
+    if harmonica_tasks.empty():
+        return
+    t_h = time.perf_counter()
+    with LOAD_LOCK:
+        h_model = Harmonica(model=HARMONICA_MODEL, device=dev, batch_size=batch_size)
+    print(f"[harmonica] loaded {HARMONICA_MODEL} on {dev} (batch_size={batch_size})")
+    while True:
+        try:
+            job, stem_name = harmonica_tasks.get_nowait()
+        except queue.Empty:
+            break
+        failed = False
+        try:
+            transcribe_pitched(h_model, job, stem_name)
+        except Exception as exc:
+            print(f"  [harmonica {dev}] {job['title']}/{stem_name} failed, will retry: {exc}")
+            harmonica_retry.append((job, stem_name))
+            failed = True
+        if failed and dev.startswith("cuda"):
+            free_cuda_memory()
+    print(f"[harmonica {dev}] {time.perf_counter() - t_h:.2f}s")
+def drum_input(job: dict) -> Path:
+    """Peak-normalised mono drum stem. ADTOF is NOT level invariant: in a synthetic test it found 10/10 kicks
+    at peak 0.5-1.0, 3/10 at 0.3 and none at 0.15, and separated stems are often that quiet."""
+    path = job["dir"] / "_drums_norm.wav"
+    if not path.is_file():
+        data, sr = sf.read(str(job["transcribePaths"]["drums"]), dtype="float32", always_2d=True)
+        mono = data.mean(axis=1)
+        sf.write(str(path), mono * (0.95 / max(float(np.max(np.abs(mono))), 1e-9)), sr, subtype="FLOAT")
+    return path
+def adt_pass(transcriber, params, audio: torch.Tensor, sr: int, shift_s: float, out_dir: Path) -> list:
+    """One ADT_STR run over the drum stem, with its 2.56 s windows moved by shift_s. GM classes."""
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    kwargs = {}
+    if "output_dir" in params:
+        kwargs["output_dir"] = str(out_dir)
+    if "batch_size" in params:
+        kwargs["batch_size"] = ADT_BATCH_SIZE
+    pad = int(round(shift_s * sr))
+    shifted = torch.cat([audio.new_zeros(pad), audio])
+    # Hand over a tensor: the path loader uses torchaudio.load, which needs torchcodec on newer torch
+    drum_out = transcriber.transcribe(shifted, sample_rate=sr, **kwargs)
+    src_mid = resolve_adt_midi_path(drum_out, out_dir)
+    if src_mid is None:
+        raise RuntimeError("ADT_STR produced no MIDI")
+    gm_mid = out_dir / "gm.mid"
+    write_gm_drum_midi(src_mid, gm_mid)
+    events = midi_to_events(gm_mid, is_drums=True)
+    for e in events:
+        e["onset"] = round(e["onset"] - pad / sr, 4)
+    shutil.rmtree(out_dir, ignore_errors=True)
+    return [{**e, "onset": max(0.0, e["onset"])} for e in events if e["onset"] > -0.03]
+def run_adt_str(dev: str, todo: list, retry_into: list):
+    todo = [j for j in todo if "drums" not in j["silent"]]
+    if ADTTranscriber is None or not todo:
+        return
+    t_d = time.perf_counter()
+    try:
+        print(f"[adt_str] loading {ADT_STR_REPO} ({ADT_STR_VARIANT}) on {dev} for {len(todo)} song(s)...")
+        # device= matters: ADTTranscriber has no .to(), and without it always lands on cuda:0
+        with LOAD_LOCK:
+            transcriber = ADTTranscriber.from_pretrained(adt_repo_dir, variant=ADT_STR_VARIANT, device=dev)
+        params = inspect.signature(transcriber.transcribe).parameters
+    except Exception as exc:
+        print(f"[adt_str init FAILED]: {exc}")
+        traceback.print_exc()
+        retry_into.extend(todo)
+        return
+    for j_idx, job in enumerate(todo, 1):
+        t_j = time.perf_counter()
+        adt_out_dir = job["dir"] / "adt_out"
+        try:
+            drum_audio, drum_sr = sf.read(str(drum_input(job)), dtype="float32")
+            drum_tensor = torch.from_numpy(drum_audio)
+            pass_a = adt_pass(transcriber, params, drum_tensor, drum_sr, 0.0, adt_out_dir)
+            pass_b = adt_pass(transcriber, params, drum_tensor, drum_sr, ADT_CHUNK_S / 2, adt_out_dir)
+            job["adtStrHits"] = stitch_half_shift(pass_a, pass_b)
+            print(f"  [adt_str {j_idx}/{len(todo)}] {job['title']}: {len(job['adtStrHits'])} hits "
+                  f"(passes {len(pass_a)}/{len(pass_b)}) in {time.perf_counter() - t_j:.2f}s")
+        except Exception as exc:
+            print(f"  [adt_str FAILED] {job['title']}: {exc}")
+            traceback.print_exc()
+            retry_into.append(job)
+        finally:
+            shutil.rmtree(adt_out_dir, ignore_errors=True)
+    print(f"[adt_str total] {time.perf_counter() - t_d:.2f}s")
+def run_adtof(dev: str):
+    todo = [j for j in active_jobs if "drums" not in j["silent"]]
+    if not RUN_ADTOF or not todo:
+        return
+    t_a = time.perf_counter()
+    try:
+        with LOAD_LOCK:
+            model = adtof_pytorch.create_frame_rnn_model(adtof_pytorch.calculate_n_bins()).eval()
+            # strict=True: the library's default (False) would silently leave layers randomly initialised
+            model = adtof_pytorch.load_pytorch_weights(
+                model, adtof_pytorch.get_default_weights_path(), strict=True).to(dev)
+        picker = adtof_pytorch.PeakPicker(thresholds=adtof_pytorch.FRAME_RNN_THRESHOLDS, fps=100)
+    except Exception as exc:
+        print(f"[adtof init FAILED]: {exc}")
+        traceback.print_exc()
+        return
+    for job in todo:
+        try:
+            x = adtof_pytorch.load_audio_for_model(str(drum_input(job))).to(dev)
+            with torch.inference_mode():
+                activations = model(x).float().cpu().numpy()
+            peaks = picker.pick(activations, labels=adtof_pytorch.LABELS_5, label_offset=0)[0]
+            job["adtofHits"] = sorted(
+                ({"onset": round(float(t), 4), "class": ADTOF_DEFAULT_GM[ADTOF_CLASS_FAMILY[label]], "velocity": 80}
+                 for label, times in peaks.items() for t in times),
+                key=lambda e: (e["onset"], e["class"]),
+            )
+            print(f"  [adtof] {job['title']}: {len(job['adtofHits'])} hits")
+        except Exception as exc:
+            print(f"  [adtof FAILED] {job['title']}: {exc}")
+            traceback.print_exc()
+    print(f"[adtof total] {time.perf_counter() - t_a:.2f}s")
+def finalize_drums(job: dict):
+    if not (RUN_ADT_STR or RUN_ADTOF):
+        return
+    if "drums" in job["silent"]:
+        write_silent_stem(job, "drums")
+        return
+    adt, adtof = job.get("adtStrHits"), job.get("adtofHits")
+    if adt is not None and adtof is not None:
+        events, job["candidates"]["drums"] = fuse_drums(adt, adtof)
+        engine = "fusion-adtof+adt-str-tau-0.8"
+        if DRUM_POLICY == "union":
+            events = dedupe_drum_hits(sorted(events + job["candidates"]["drums"], key=lambda e: (e["onset"], e["class"])))
+    elif adt is not None:
+        events, engine = [{**e, "agree": 1} for e in adt], "adt-str-tau-0.8"
+    elif adtof is not None:
+        events, engine = [{**e, "agree": 1} for e in adtof], "adtof-frame-rnn"
+    else:
+        return  # both failed: reported in failedStems
+    out_mid = job["dir"] / "drums.mid"
+    write_events_midi(events, out_mid, is_drums=True)
+    job["midiPaths"]["drums"] = out_mid
+    job["events"]["drums"] = events
+    job["engines"]["drums"] = engine
+# ---------------------------------------------------------------- MuScriptor (one queue, both GPUs)
+def muscriptor_notes(model, wav_path: Path, stem_name: str) -> list:
+    data, sr = sf.read(str(wav_path), dtype="float32", always_2d=True)
+    audio = torch.from_numpy(data.mean(axis=1))
+    notes = []
+    for ev in model.transcribe((audio, sr), instruments=MUSCRIPTOR_INSTRUMENTS[stem_name], cfg_coef=MUSCRIPTOR_CFG):
+        if hasattr(ev, "start_event"):  # NoteEndEvent carries both ends of the note
+            start = ev.start_event
+            notes.append({"onset": round(float(start.start_time), 4), "offset": round(float(ev.end_time), 4),
+                          "pitch": int(start.pitch), "velocity": 80})  # MuScriptor has no velocity
+    notes.sort(key=lambda e: (e["onset"], e["pitch"]))
+    out, last = [], {}
+    for n in notes:  # two instrument groups can report the same note
+        if n["pitch"] in last and n["onset"] - last[n["pitch"]] < 0.03:
+            continue
+        last[n["pitch"]] = n["onset"]
+        out.append(n)
+    return out
+muscriptor_tasks = queue.Queue()
+muscriptor_retry = []
+ms_model = None
+if NEED_MUSCRIPTOR:
+    try:
+        import muscriptor.modules.conditioners as ms_cond
+        import muscriptor.transcription_model as ms_model
+        # The library prints several lines for every 5 s of audio; keep the notebook log readable
+        ms_cond.print = ms_model.print = lambda *a, **k: None
+        for job in active_jobs:
+            for stem_name in VERIFY_STEMS:
+                if (RUN_MUSCRIPTOR or stem_name == "other") and stem_name not in job["silent"]:
+                    muscriptor_tasks.put((job, stem_name))
+    except Exception as exc:
+        print(f"[muscriptor import FAILED]: {exc}")
+        traceback.print_exc()
+# MuScriptor runs in its own process per GPU: a CUDA fault there cannot poison the pipeline's CUDA
+MS_WORKER_SRC = r'''
+import json
+import os
+import sys
+import traceback
+from pathlib import Path
+import soundfile as sf
+import torch
+import muscriptor.modules.conditioners as ms_cond
+import muscriptor.transcription_model as ms_model
+ms_cond.print = ms_model.print = lambda *a, **k: None
+def say(msg):
+    print("\n@@MS " + msg, flush=True)
+model_path, is_path, device = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
+model = ms_model.TranscriptionModel.load_model(Path(model_path) if is_path else model_path, device=device)
+say("ready")
+for line in sys.stdin:
+    try:
+        task = json.loads(line)
+        data, sr = sf.read(task["wav"], dtype="float32", always_2d=True)
+        audio = torch.from_numpy(data.mean(axis=1))
+        notes = []
+        for ev in model.transcribe((audio, sr), instruments=task["instruments"], cfg_coef=task["cfg"]):
+            if hasattr(ev, "start_event"):
+                start = ev.start_event
+                notes.append({"onset": round(float(start.start_time), 4), "offset": round(float(ev.end_time), 4),
+                              "pitch": int(start.pitch), "velocity": 80})
+        notes.sort(key=lambda e: (e["onset"], e["pitch"]))
+        out, last = [], {}
+        for n in notes:
+            if n["pitch"] in last and n["onset"] - last[n["pitch"]] < 0.03:
+                continue
+            last[n["pitch"]] = n["onset"]
+            out.append(n)
+        Path(task["out"]).write_text(json.dumps(out), encoding="utf-8")
+        say("ok")
+    except BaseException as exc:
+        traceback.print_exc()
+        sys.stderr.flush()
+        say("fail " + (str(exc).splitlines() or [type(exc).__name__])[0])
+        os._exit(1)  # this CUDA context may be corrupt: the parent starts a fresh process
+'''
+MS_LOAD_LOCK = threading.Lock()  # load one checkpoint at a time to limit host RAM
+class MuscriptorWorker:
+    def __init__(self, dev: str, work: Path):
+        self.work, self.buf, self.tail = work, "", deque(maxlen=40)
+        script = work / "worker.py"
+        script.write_text(MS_WORKER_SRC, encoding="utf-8")
+        env = dict(os.environ)
+        child_dev = dev
+        if dev.startswith("cuda"):
+            index = int(dev.split(":")[1])
+            visible = env.get("CUDA_VISIBLE_DEVICES")
+            env["CUDA_VISIBLE_DEVICES"] = visible.split(",")[index] if visible else str(index)
+            child_dev = "cuda:0"
+        log_path = work / f"worker_{time.time_ns()}.log"
+        with MS_LOAD_LOCK:
+            self.log = open(log_path, "w", encoding="utf-8")
+            self.reader = open(log_path, "r", encoding="utf-8", errors="replace")
+            self.proc = subprocess.Popen(
+                [sys.executable, "-u", str(script), str(muscriptor_path),
+                 "1" if isinstance(muscriptor_path, Path) else "0", child_dev],
+                stdin=subprocess.PIPE, stdout=self.log, stderr=subprocess.STDOUT, text=True, env=env,
+            )
+            try:
+                self._wait(900)
+            except BaseException:
+                self.close(kill=True)
+                raise
+    def _wait(self, timeout_s: float):
+        """Block until the worker reports; raise if it fails, dies or hangs."""
+        end = time.monotonic() + timeout_s
+        while True:
+            exited = self.proc.poll() is not None  # check BEFORE reading so no last message is lost
+            self.buf += self.reader.read()
+            while "\n" in self.buf:
+                line, self.buf = self.buf.split("\n", 1)
+                if line.startswith("@@MS "):
+                    msg = line[5:].strip()
+                    if msg.startswith("fail"):
+                        print("\n".join(self.tail))
+                        raise RuntimeError(msg[5:] or "worker failed")
+                    return
+                if line.strip():
+                    self.tail.append(line)
+            if exited:
+                print("\n".join(self.tail))
+                raise RuntimeError(f"worker process died (exit code {self.proc.returncode})")
+            if time.monotonic() > end:
+                raise RuntimeError(f"worker gave no answer for {timeout_s:.0f}s")
+            time.sleep(1)
+    def transcribe(self, job: dict, stem_name: str) -> list:
+        out = self.work / "notes.json"
+        out.unlink(missing_ok=True)
+        instruments = MUSCRIPTOR_INSTRUMENTS[stem_name]
+        if instruments is not None and not isinstance(instruments, str):
+            instruments = list(instruments)
+        task = {"wav": str(job["transcribePaths"][stem_name]), "instruments": instruments,
+                "cfg": MUSCRIPTOR_CFG, "out": str(out)}
+        self.proc.stdin.write(json.dumps(task) + "\n")
+        self.proc.stdin.flush()
+        self._wait(900 + 5 * float(job.get("duration") or 1200))
+        return json.loads(out.read_text(encoding="utf-8"))
+    def close(self, kill: bool = False):
+        try:
+            if kill:
+                self.proc.kill()
+            else:
+                self.proc.stdin.close()
+            self.proc.wait(timeout=60)
+        except Exception:
+            self.proc.kill()
+        finally:
+            self.log.close()
+            self.reader.close()
+def run_muscriptor(dev: str, failed: list):
+    if ms_model is None or muscriptor_tasks.empty():
+        return
+    t_m = time.perf_counter()
+    free_cuda_memory()  # hand cached VRAM back before another process uses this GPU
+    work = Path(tempfile.mkdtemp(prefix="ms_worker_"))
+    worker = None
+    try:
+        while True:
+            try:
+                job, stem_name = muscriptor_tasks.get_nowait()
+            except queue.Empty:
+                break
+            if time.perf_counter() - globals().get("T_SESSION", t_total) > MUSCRIPTOR_DEADLINE_HOURS * 3600:
+                print(f"  [muscriptor] deadline reached; {job['title']}/{stem_name} keeps the primary notes only")
+                continue
+            if worker is None:
+                try:
+                    worker = MuscriptorWorker(dev, work)
+                    print(f"[muscriptor] {MUSCRIPTOR_SIZE} on {dev} (separate process)")
+                except Exception as exc:
+                    print(f"[muscriptor {dev}] could not start: {exc}")
+                    failed.append((job, stem_name))
+                    break
+            t_s = time.perf_counter()
+            try:
+                notes = worker.transcribe(job, stem_name)
+                job["secondary"][stem_name] = notes
+                print(f"  [muscriptor {dev}] {job['title']}/{stem_name}: {len(notes)} notes in {time.perf_counter() - t_s:.0f}s")
+            except Exception as exc:
+                print(f"  [muscriptor FAILED] {job['title']}/{stem_name}: {exc}")
+                failed.append((job, stem_name))
+                worker.close(kill=True)
+                worker = None
+    finally:
+        if worker is not None:
+            worker.close()
+        shutil.rmtree(work, ignore_errors=True)
+    print(f"[muscriptor {dev} total] {time.perf_counter() - t_m:.2f}s")
+# ---------------------------------------------------------------- phase 2 lanes
+dev0 = "cuda:0" if torch.cuda.is_available() else "cpu"
+dual = num_gpus >= 2
+dev1 = "cuda:1" if dual else dev0
+if sf_repo_future is not None:
+    try:
+        sf_repo_future.result()
+    except Exception as exc:
+        print(f"[songformer] prefetch failed ({exc}); worker will retry the download")
+# The structure models only need the source mix, so they run alongside transcription on their own GPU
+sf_handle = start_songformer(sf_items, "1", "main") if RUN_SONGFORMER and sf_items and dual else None
+def gpu0_lane():
+    safe(run_beats, dev0)
+    safe(run_adt_str, dev0, active_jobs, adt_retry)
+    safe(run_adtof, dev0)
+    safe(run_transkun, dev0)
+    safe(run_game, dev0)
+    safe(run_harmonica_queue, dev0)
+    safe(run_muscriptor, dev0, muscriptor_retry)
+def gpu1_lane() -> tuple:
+    # Wait for each structure worker to EXIT before anything else touches GPU1
+    songformer, scale = {}, {}
+    try:
+        if sf_handle:
+            songformer = collect_worker(sf_handle)
+        if dual and scale_assets and sf_items:
+            scale = collect_worker(start_scale(sf_items, "1", "main"))
+    except Exception as exc:
+        print(f"[structure lane FAILED]: {exc}")
+        traceback.print_exc()
+    if dual:
+        safe(run_muscriptor, dev1, muscriptor_retry)
+    return songformer, scale
+try:
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        lane0 = ex.submit(gpu0_lane)
+        lane1 = ex.submit(gpu1_lane)
+        lane0.result()
+        sf_results, scale_results = lane1.result()
+finally:
+    free_cuda_memory()
+# Retries run with the GPUs otherwise idle, with a smaller Harmonica batch
+while not harmonica_tasks.empty():
+    harmonica_retry.append(harmonica_tasks.get())
+if harmonica_retry:
+    for task in harmonica_retry:
+        harmonica_tasks.put(task)
+    harmonica_retry.clear()
+    safe(run_harmonica_queue, dev0, batch_size=min(8, HARMONICA_BATCH_SIZE))
+    for job, stem_name in harmonica_retry:
+        print(f"  [harmonica FAILED] {job['title']}/{stem_name}")
+if adt_retry:
+    safe(run_adt_str, dev0, list(adt_retry), [])
+for task in muscriptor_retry:
+    muscriptor_tasks.put(task)
+muscriptor_retry.clear()
+safe(run_muscriptor, dev0, [])  # returns at once if nothing is left
+for job in active_jobs:
+    try:
+        finalize_drums(job)
+    except Exception as exc:
+        print(f"  [drum fusion FAILED] {job['title']}: {exc}")
+        traceback.print_exc()
+# Single-GPU runs do all structure work here; dual-GPU runs only retry failures
+def structure_missing(results: dict) -> list:
+    return [i for i in sf_items if not results.get(i["slug"], {}).get("ok")]
+if RUN_SONGFORMER and structure_missing(sf_results):
+    sf_results.update(collect_worker(start_songformer(structure_missing(sf_results), "1" if dual else None, "retry")))
+if scale_assets and structure_missing(scale_results):
+    scale_results.update(collect_worker(start_scale(structure_missing(scale_results), "1" if dual else None, "retry")))
+free_cuda_memory()
+def finalize_pitched(job: dict, stem_name: str):
+    if stem_name in job["silent"]:
+        if stem_name not in job["engines"]:
+            write_silent_stem(job, stem_name)
+        return
+    secondary = job["secondary"].get(stem_name)
+    if secondary is None:  # no second opinion: keep the schema the same
+        job["events"][stem_name] = [{**e, "agree": 1} for e in job["events"][stem_name]]
+        return
+    second_name = f"muscriptor-{MUSCRIPTOR_SIZE}"
+    if stem_name not in job["engines"]:  # no primary model for this stem (or it failed)
+        events, candidates, engine = [{**e, "agree": 1} for e in secondary], [], second_name
+    else:
+        events, candidates, lag = fuse_pitched(job["events"][stem_name], secondary, PITCHED_POLICY)
+        engine = f"{job['engines'][stem_name]} (checked by {second_name})"
+        agreed = sum(e["agree"] == 2 for e in events)
+        print(f"  [agreement] {job['title']}/{stem_name}: {agreed}/{len(events)} notes confirmed, "
+              f"{len(candidates)} MuScriptor-only | lag removed {lag * 1000:.0f} ms")
+    out_mid = job["dir"] / f"{stem_name}.mid"
+    write_events_midi(events, out_mid, is_drums=False)
+    job["midiPaths"][stem_name] = out_mid
+    job["events"][stem_name] = events
+    job["candidates"][stem_name] = candidates
+    job["engines"][stem_name] = engine
+for job in active_jobs:
+    for stem_name in ("bass", "guitar", "piano", "vocals", "other"):
+        if (stem_name == "other" and OTHER_CHART == "off") or (stem_name == "vocals" and not RUN_VOCALS):
+            job["engines"][stem_name] = "not-charted"
+            continue
+        try:
+            finalize_pitched(job, stem_name)
+        except Exception as exc:
+            print(f"  [note fusion FAILED] {job['title']}/{stem_name}: {exc}")
+            traceback.print_exc()
+for job in active_jobs:
+    job["modelsRun"] += sorted({e for e in job["engines"].values() if e not in ("skipped-silent", "not-charted")})
+    by_model = {}
+    for name, results in (("scale", scale_results), ("songformer", sf_results)):
+        res = results.get(job["slug"])
+        if res and res.get("ok"):
+            by_model[name] = normalize_songformer_sections(res.get("sections"), job["duration"])
+            job["modelsRun"].append(name)
+    job["sectionsByModel"] = by_model
+    job["sections"] = fuse_sections(by_model.get("scale", []), by_model.get("songformer", []), STRUCTURE_POLICY)
+    add_downbeat_starts(job["sections"], job["downbeats"], job["bpm"])
+    if job["sections"]:
+        print(f"  [structure] {job['title']}: {[s['label'] for s in job['sections']]}")
+    elif any(i["slug"] == job["slug"] for i in sf_items):
+        print(f"  [structure WARNING] {job['title']}: no sections (bundle will have an empty list)")
+for tmp_p in OUT_DIR.glob("_sf*"):
+    tmp_p.unlink(missing_ok=True)
+print(f"[phase2 total] {time.perf_counter() - t_p2:.2f}s")
+def song_warnings(job: dict) -> list:
+    """Things the game (or you) should know before trusting a chart."""
+    notes = []
+    if not job["beats"]:
+        notes.append("beat tracking failed: bpm is a placeholder")
+    elif job["beatCheck"].get("beatAgreement", 1.0) < 0.8:
+        notes.append("the two beat trackers disagree: check the beat grid by ear")
+    elif job["beatCheck"].get("downbeatAgreement", 1.0) < 0.6:
+        notes.append("the two beat trackers disagree on downbeats")
+    if not job["sections"]:
+        notes.append("no song sections")
+    for stem in ("drums", "bass", "guitar", "piano"):
+        if stem in job["silent"]:
+            notes.append(f"{stem}: absent or near-silent, no chart")
+    return notes
+# 4) Phase 3: write analysis.json and pack ONE ZIP_STORED archive (audio is already encoded by now)
+t_enc_all = time.perf_counter()
+manifest_songs = []
+final_jobs = []
+BUNDLE_ZIP.parent.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(BUNDLE_ZIP, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+    for job_idx, job in enumerate(active_jobs, 1):
+        try:
+            t_enc = time.perf_counter()
+            bundle_audio_paths = {s: job["encodeFutures"][s].result() for s in ALL_EXPORT_STEMS}
+            actual_fmt = bundle_audio_paths["drums"].suffix.lstrip(".")
+            job["stemEnergy"] = compute_stem_beat_energy(job["wavPaths"], job["beats"], job["duration"])
+            expected = {
+                "drums": RUN_ADT_STR or RUN_ADTOF,
+                "bass": RUN_HARMONICA or RUN_MUSCRIPTOR,
+                "guitar": RUN_HARMONICA or RUN_MUSCRIPTOR,
+                "piano": RUN_HARMONICA or use_transkun or RUN_MUSCRIPTOR,
+                "vocals": RUN_VOCALS,
+                "other": OTHER_CHART != "off",
+            }
+            missing = [s for s, wanted in expected.items() if wanted and s not in job["engines"]]
+            analysis = {
+                "version": 3,
+                "title": job["title"],
+                "duration": job["duration"],
+                "bpm": job["bpm"],
+                "tempoStable": job["tempoStable"],
+                "beatsPerBar": job["beatsPerBar"],
+                "beats": job["beats"],
+                "downbeats": job["downbeats"],
+                "beatCheck": job["beatCheck"],
+                "sections": job["sections"],
+                "sectionsByModel": job["sectionsByModel"],  # raw model outputs, for your own A/B
+                "stemEnergy": job["stemEnergy"],
+                "events": job["events"],
+                "candidates": job["candidates"],  # heard by one model only and left OUT of the chart (for your own A/B)
+                "chartStems": CHART_STEMS,
+                "backgroundStems": [s for s in ALL_EXPORT_STEMS if s not in CHART_STEMS],
+                "drumMap": "gm",          # drum classes above are General MIDI; the game must not convert them again
+                "presence": job["presence"],
+                "engines": job["engines"],
+                "failedStems": missing,   # empty events here mean "model failed", not "no notes"
+                "warnings": song_warnings(job),
+                "stemGain": job["stemGain"],
+                "stemsReady": True,
+                "vocalsIncluded": True,
+                "audioFormat": actual_fmt,
+                "modelsRun": job["modelsRun"],
+            }
+            json_path = job["dir"] / "analysis.json"
+            json_path.write_text(json.dumps(analysis), encoding="utf-8")
+            prefix = f"{job['slug']}/" if IS_BATCH_RUN else ""
+            for stem_name in ALL_EXPORT_STEMS:
+                p = bundle_audio_paths[stem_name]
+                zf.write(p, arcname=f"{prefix}{stem_name}{p.suffix}")
+            for stem_name, mid_p in job["midiPaths"].items():
+                if mid_p.is_file():
+                    zf.write(mid_p, arcname=f"{prefix}{stem_name}.mid")
+            zf.write(json_path, arcname=f"{prefix}analysis.json")
+            manifest_songs.append({
+                "slug": job["slug"], "title": job["title"], "sourceFile": job["sourceFile"],
+                "duration": job["duration"], "bpm": job["bpm"], "audioFormat": actual_fmt,
+                "modelsRun": job["modelsRun"],
+            })
+            job["analysis"] = analysis
+            final_jobs.append(job)
+            print(f"  [pack {job_idx}/{len(active_jobs)}] {job['title']} ({actual_fmt}) in {time.perf_counter() - t_enc:.2f}s")
+            if not (SHOW_AUDIO_PREVIEW and job_idx == 1):
+                shutil.rmtree(job["dir"], ignore_errors=True)
+        except Exception as exc:
+            print(f"  [pack FAILED] {job['title']}: {exc}")
+            traceback.print_exc()
+            failed_jobs.append({"sourceFile": job["sourceFile"], "title": job["title"], "error": str(exc)})
+    if IS_BATCH_RUN:
+        zf.writestr("manifest.json", json.dumps(
+            {"version": 3, "isBatch": True, "songs": manifest_songs, "failed": failed_jobs}, indent=2))
+for pool in (prefetch_pool, decode_pool, post_pool, encode_pool):
+    pool.shutdown()
+print(f"\n[encode+zip] {time.perf_counter() - t_enc_all:.2f}s | {BUNDLE_ZIP.stat().st_size / 1e6:.1f} MB -> {BUNDLE_ZIP}")
+print(f"[TOTAL] {time.perf_counter() - t_total:.2f}s for {len(final_jobs)} succeeded / {len(failed_jobs)} failed")
+if final_jobs:
+    audio_min = sum(j["duration"] for j in final_jobs) / 60
+    session_s = time.perf_counter() - globals().get("T_SESSION", t_total)
+    print(f"[quota] ~{session_s / 60:.1f} session min | {session_s / len(final_jobs):.0f}s per song | {session_s / max(audio_min, 0.01):.1f}s per audio minute")
+########################################################################
+# Cell 4: Lightweight summary
+import os
+from IPython.display import FileLink, display
+print(f"Output archive: {BUNDLE_ZIP.name} ({BUNDLE_ZIP.stat().st_size / 1e6:.1f} MB) | Mode: {'BATCH' if IS_BATCH_RUN else 'SINGLE'}")
+for idx, job in enumerate(final_jobs, 1):
+    a = job["analysis"]
+    ev_counts = {k: len(a["events"][k]) for k in a["chartStems"]}
+    confirmed = {k: f"{sum(e.get('agree') == 2 for e in v) / len(v):.0%}" for k, v in a["events"].items() if v}
+    print(f"  {idx}. {job['title']} | {a['duration']}s | {a['bpm']} BPM | beats={len(a['beats'])} sec={len(a['sections'])} | events={ev_counts}")
+    print(f"     confirmed by two models: {confirmed} | beat check: {a['beatCheck']}")
+    if a["failedStems"]:
+        print(f"     WARNING: transcription failed for {a['failedStems']}")
+    for warning in a["warnings"]:
+        print(f"     note: {warning}")
+if failed_jobs:
+    print(f"\nSkipped / failed ({len(failed_jobs)}):")
+    for f in failed_jobs:
+        print(f"  - {f['sourceFile']}: {f['error']}")
+try:
+    rel_zip = os.path.relpath(BUNDLE_ZIP, Path.cwd())
+    if not rel_zip.startswith(".."):
+        display(FileLink(rel_zip))
+except Exception:
+    pass
+if SHOW_AUDIO_PREVIEW and final_jobs:
+    from IPython.display import Audio
+    first = final_jobs[0]
+    for name in ALL_EXPORT_STEMS:
+        wp = first["wavPaths"].get(name)
+        if wp and wp.is_file():
+            clip, _ = librosa.load(str(wp), sr=16000, mono=True, duration=PREVIEW_SECONDS)
+            print(f"--- {first['title']} / {name.upper()} (first {PREVIEW_SECONDS}s mono preview) ---")
+            display(Audio(clip, rate=16000))
+
+
+Cell 2:
+# Run Stemline in its own Python process. This notebook kernel never touches CUDA.
+import os, signal, subprocess, sys
+from pathlib import Path
+from IPython.display import FileLink, display
+
+SCRIPT = "/tmp/stemline.py"
+LOG = Path("/tmp/stemline_run.log")
+DEBUG_CUDA = False   # True = much slower, but a CUDA error is reported on the line that really caused it
+
+# A broken kernel can still hold GPU memory, which only a restart releases
+used = subprocess.check_output(
+    ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"], text=True).split()
+if any(int(mb) > 1024 for mb in used):
+    raise RuntimeError(f"GPU memory is already in use ({used} MiB). Use Run -> Restart session, then run again.")
+
+env = dict(os.environ, PYTHONUNBUFFERED="1", MPLBACKEND="Agg",
+           PYTORCH_CUDA_ALLOC_CONF="expandable_segments:False")
+if not env.get("HF_TOKEN"):
+    try:
+        from kaggle_secrets import UserSecretsClient
+        env["HF_TOKEN"] = UserSecretsClient().get_secret("HF_TOKEN")
+    except Exception:
+        pass  # the script reports a missing token itself
+if DEBUG_CUDA:
+    env["CUDA_LAUNCH_BLOCKING"] = "1"
+
+# exec() instead of "python stemline.py": helper processes can then never re-run the whole script
+LAUNCH = "import sys; p = sys.argv[1]; exec(compile(open(p, encoding='utf-8').read(), p, 'exec'))"
+first_cuda_error = None
+proc = subprocess.Popen(
+    [sys.executable, "-u", "-c", LAUNCH, SCRIPT], env=env, stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
+)
+try:
+    with open(LOG, "w", encoding="utf-8") as log:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            log.write(line)
+            if first_cuda_error is None and ("CUDA error" in line or "AcceleratorError" in line):
+                first_cuda_error = line.strip()
+    proc.wait()
+finally:
+    if proc.poll() is None:  # the cell was interrupted: stop the pipeline and its workers
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+if first_cuda_error:
+    print(f"\n[run] first CUDA error seen: {first_cuda_error}\n[run] full log: {LOG}")
+if proc.returncode != 0:
+    raise RuntimeError(f"Stemline stopped (exit code {proc.returncode}). Read the FIRST error above, or in {LOG}.")
+for name in ("stemline_bundle.zip", "stemline_batch.zip"):
+    if Path("/kaggle/working", name).is_file():
+        display(FileLink(name))
+

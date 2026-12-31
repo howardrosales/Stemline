@@ -11,10 +11,6 @@ export function useScreenState(session: GameSession) {
   const view = useSyncExternalStore(session.subscribe, session.getView);
   const [menuTab, setMenuTab] = useState<MenuTab>('mine');
 
-  const [showBackendFiles, setShowBackendFiles] = useState<boolean>(false);
-  const showBackendFilesRef = useRef<boolean>(false);
-  showBackendFilesRef.current = showBackendFiles;
-
   const [playerOpen, setPlayerOpen] = useState<boolean>(false);
   const playerOpenRef = useRef<boolean>(false);
   playerOpenRef.current = playerOpen;
@@ -29,9 +25,6 @@ export function useScreenState(session: GameSession) {
     ...view,
     menuTab,
     setMenuTab,
-    showBackendFiles,
-    setShowBackendFiles,
-    showBackendFilesRef,
     playerOpen,
     setPlayerOpen,
     playerOpenRef,

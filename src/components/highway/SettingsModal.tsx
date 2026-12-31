@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import { X } from 'lucide-react';
 import { ScrollPrefs, forgetSongSpeed } from '../../game/meta/scrollSpeed';
 import type { EngineState, GamePhase, LaneCount } from '../../game/types';
+import { KaggleNotebookSection } from './KaggleNotebookSection';
 
 interface SettingsModalProps {
   phase: GamePhase;
@@ -23,7 +24,6 @@ interface SettingsModalProps {
   onToggleLatencySync: () => void;
   onToggleVenueMotion: () => void;
   onToggleSectionFlow: () => void;
-  onOpenScripts: () => void;
   onSongMenu: () => void;
   onClose: () => void;
 }
@@ -49,7 +49,6 @@ export function SettingsModal({
   onToggleLatencySync,
   onToggleVenueMotion,
   onToggleSectionFlow,
-  onOpenScripts,
   onSongMenu,
   onClose,
 }: SettingsModalProps) {
@@ -269,15 +268,7 @@ export function SettingsModal({
           >
             Done
           </button>
-          {phase === 'title' && (
-            <button
-              type="button"
-              onClick={onOpenScripts}
-              className="flex min-h-[42px] w-full items-center justify-center rounded-lg bg-[#1D222B] px-3 py-2 text-xs font-semibold text-[#F4F2ED]/85 hover:bg-[#252C37] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-            >
-              Stem separator scripts
-            </button>
-          )}
+          {phase === 'title' && <KaggleNotebookSection />}
           {phase !== 'title' && (
             <button
               type="button"

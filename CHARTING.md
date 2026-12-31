@@ -279,7 +279,7 @@ Tuning constants are at the top of `src/audio/engine/mixer.ts`.
 ## Stem separation issue (not fixed here)
 In the supplied "I Love Rock N Roll" bundle `bass.mp3` is silent and `drums.mp3`
 is nearly silent, so bass gets no highway and drums only a handful of notes.
-No charter can fix that; check the separation step in `kaggle/stemline_kaggle.py`.
+No charter can fix that; check the separation step in `kaggle/stemline_kaggle.ipynb`.
 
 
 ## Two-thumb pass (`src/game/twoThumbs.ts`)

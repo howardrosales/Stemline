@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import { defaultScrollSpeed } from '../game/meta/scrollSpeed';
 import { setGameplayActive } from '../background/pacing';
 import { STEM_THEMES } from '../game/rendering/atmosphere';
-import { BackendFilesModal } from './BackendFilesModal';
 import { Finale } from './Finale';
 import { PlayerChip, PlayerSheet } from './PlayerCard';
 import { DrillCleared } from './PracticeHud';
@@ -95,8 +94,6 @@ export function HighwayGame() {
     previewPaused,
     finale,
     settingsOpen,
-    showBackendFiles,
-    setShowBackendFiles,
     playerOpen,
     setPlayerOpen,
     statsSongId,
@@ -145,10 +142,8 @@ export function HighwayGame() {
   useKeyboardControls({
     session,
     bundleRef,
-    showBackendFilesRef: screen.showBackendFilesRef,
     playerOpenRef: screen.playerOpenRef,
     statsOpenRef: screen.statsOpenRef,
-    setShowBackendFiles,
     setPlayerOpen,
     setStatsSongId,
     closeSettings,
@@ -358,16 +353,10 @@ export function HighwayGame() {
           onToggleLatencySync={toggleLatencySync}
           onToggleVenueMotion={toggleVenueMotion}
           onToggleSectionFlow={toggleSectionFlow}
-          onOpenScripts={() => {
-            session.dismissSettings();
-            setShowBackendFiles(true);
-          }}
           onSongMenu={goToMenu}
           onClose={closeSettings}
         />
       )}
-
-      {showBackendFiles && <BackendFilesModal onClose={() => setShowBackendFiles(false)} />}
     </div>
   );
 }

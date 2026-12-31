@@ -1,4 +1,4 @@
-/** The optional root manifest.json written by stemline_kaggle.py in batch mode. */
+/** The optional root manifest.json written by stemline_kaggle.ipynb in batch mode. */
 import { decodeUtf8 } from './binary';
 import { extractEntryBytes } from './entries';
 import { getBaseName, normalizePath } from './paths';

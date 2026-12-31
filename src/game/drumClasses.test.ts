@@ -6,7 +6,7 @@ import { ADT_TO_GM, normalizeDrumClasses } from './drumClasses';
 
 function parseKaggleDrumMap(pySource: string): Record<number, number> {
   const block = pySource.match(/ADT_TO_GM\s*=\s*\{([\s\S]*?)\}/);
-  assert.ok(block, 'Expected ADT_TO_GM dict in kaggle/stemline_kaggle.py');
+  assert.ok(block, 'Expected ADT_TO_GM dict in kaggle/stemline_kaggle.ipynb');
   const map: Record<number, number> = {};
   for (const [, k, v] of block[1].matchAll(/(\d+)\s*:\s*(\d+)/g)) {
     map[Number(k)] = Number(v);
@@ -14,9 +14,13 @@ function parseKaggleDrumMap(pySource: string): Record<number, number> {
   return map;
 }
 
-test('ADT_TO_GM matches kaggle/stemline_kaggle.py exactly', () => {
-  const kagglePath = path.resolve(import.meta.dirname, '../../kaggle/stemline_kaggle.py');
-  const pySource = fs.readFileSync(kagglePath, 'utf8');
+test('ADT_TO_GM matches kaggle/stemline_kaggle.ipynb exactly', () => {
+  const kagglePath = path.resolve(import.meta.dirname, '../../kaggle/stemline_kaggle.ipynb');
+  const notebook = JSON.parse(fs.readFileSync(kagglePath, 'utf8')) as {
+    cells: Array<{ source: string | string[] }>;
+  };
+  const source = notebook.cells[0].source;
+  const pySource = Array.isArray(source) ? source.join('') : source;
   assert.deepEqual(parseKaggleDrumMap(pySource), { ...ADT_TO_GM });
 });
 
