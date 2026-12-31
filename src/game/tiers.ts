@@ -26,6 +26,7 @@ import { DRUM_LIMITS, drumThumbs } from './charter/drumPlayability';
 import type { SourceEvent } from './charter/common';
 import { STROKE_SEC } from './charter/guitar';
 import { melodyNote } from './charter/piano';
+import { gridLines, swingOf } from './charter/feel';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, SongSection, StemId } from './types';
 
@@ -107,13 +108,16 @@ function buildGrid(song: HighwaySong): Grid {
   const beatSec = 60 / Math.max(40, song.bpm || 120);
   const downbeats = [...song.downbeats].sort((a, b) => a - b);
   const lines: Line[] = [];
+  // The same feel Standard was charted on, read back from its own notes, so a
+  // note added to a shuffle lands on the swung "and" rather than the straight one.
+  const swing = swingOf(SPATIAL_STEM_ORDER.flatMap((s) => song.stems[s].map((n) => n.spotTime)), beats);
+  const times = gridLines(beats, beatSec, swing);
   let d = 0;
   for (let i = 0; i < beats.length; i++) {
-    const span = i + 1 < beats.length ? beats[i + 1] - beats[i] : beatSec;
     while (d < downbeats.length && downbeats[d] < beats[i] - 0.06) d++;
     const downbeat = d < downbeats.length && Math.abs(downbeats[d] - beats[i]) <= 0.06;
     for (let sub = 0; sub < 4; sub++) {
-      lines.push({ t: beats[i] + (span * sub) / 4, sub, downbeat: downbeat && sub === 0 });
+      lines.push({ t: times[i * 4 + sub], sub, downbeat: downbeat && sub === 0 });
     }
   }
   const barStarts = downbeats.length ? downbeats : beats.filter((_, i) => i % 4 === 0);

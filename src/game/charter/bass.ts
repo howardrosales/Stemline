@@ -195,6 +195,8 @@ export function limitSpeed(
   phase: number,
   patterns?: PatternBars,
   limits: SpeedLimits = BASS_LIMITS,
+  /** Seconds per beat of each passage (`localPeriods`): a tempo change needs its own thinning. */
+  tempo: readonly number[] = [],
 ): void {
   const length = patterns?.length ?? 16;
   const starts = patterns?.starts ?? [];
@@ -213,7 +215,7 @@ export function limitSpeed(
     const bar = slots.slice(start, start + length);
     const on = bar.flatMap((s, k) => (s.on ? [k] : []));
     if (!on.length || bar.length < length) continue;
-    const key = on.map((k) => `${k}:${bar[k].root}`).join(' ');
+    const key = `${tempo[start >> 2] ?? ''}|${on.map((k) => `${k}:${bar[k].root}`).join(' ')}`;
     let keep = decided.get(key);
     if (!keep) {
       keep = new Set<number>();

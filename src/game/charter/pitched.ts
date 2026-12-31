@@ -25,6 +25,7 @@ import { BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes,
 import type { SpeedLimits } from './bass';
 import { Voicing, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
+import { localPeriods } from './feel';
 import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes, pianoStrokes } from './piano';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano';
@@ -550,11 +551,12 @@ export function finishPitched(
     if (s.root < 0 && !events.length) s.root = estimatePitch(pcm, s.t);
   }
   if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
+  const tempo = localPeriods(grid.beats, grid.period);
   if (profile.mono) {
-    limitSpeed(slots, phase, patterns);
+    limitSpeed(slots, phase, patterns, BASS_LIMITS, tempo);
     hits = hits.filter((s) => s.on);
   } else if (profile.limits) {
-    limitSpeed(slots, phase, patterns, profile.limits);
+    limitSpeed(slots, phase, patterns, profile.limits, tempo);
     hits = hits.filter((s) => s.on);
   }
   // Guitar chords are voiced on the notes that survived: a pickup that was
@@ -569,9 +571,10 @@ export function finishPitched(
         ? pianoLanes(hits, laneCount, phase, homeLane(hits.map((h) => ({ ...h, chord: false })), laneCount, true), patterns)
         : assignLanes(hits, laneCount, profile.centredLanes);
   if (profile.keys) breakLaneRuns(hits, lanes, laneCount, profile.limits!);
-  const { period } = grid;
 
   return hits.map((s, k) => {
+    // Sustains are measured in beats of the passage they sit in.
+    const period = tempo[s.i >> 2] ?? grid.period;
     const next = hits[k + 1]?.t ?? s.t + 16 * period;
     const gap = next - s.t;
     let len = 0;

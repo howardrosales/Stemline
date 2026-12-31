@@ -204,7 +204,8 @@ export function cleanBeats(raw: readonly number[], downbeats: readonly number[],
     beats = everyOther(beats, downbeats, period);
     period *= 2;
   }
-  while (period > 60 / 70) {
+  // Quantised beat times put a song at exactly 70 a hair either side of it.
+  while (period > (60 / 70) * 1.01) {
     beats = beats.flatMap((t, i) => (i + 1 < beats.length ? [t, (t + beats[i + 1]) / 2] : [t]));
     period /= 2;
   }

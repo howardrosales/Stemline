@@ -5,6 +5,7 @@ import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitch
 import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
 import { alignBeats, placeOnAttacks } from './timing';
+import { gridLines, swingOf } from './feel';
 import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './modelGrid';
 import { enforceTwoThumbs } from '../twoThumbs';
 import { SongBounds, analyseBounds, mixDown } from '../songBounds';
@@ -32,6 +33,8 @@ export interface SongChartInput {
 export interface SongChartResult {
   /** Where the beat grid came from. */
   grid?: 'model' | 'audio';
+  /** Where the off-beat 8th sits in the beat: 0.5 straight, about 0.67 shuffled. */
+  swing?: number;
   /** Present for every stem that had audio (empty = the stem is effectively silent). */
   stems: Partial<Record<StemId, ChartNote[]>>;
   beats: number[];
@@ -42,41 +45,52 @@ export interface SongChartResult {
 
 const DRUM_BAND = { lo: 30, hi: 10000, pick: 2500 };
 
-function sixteenths(beats: number[], period: number): number[] {
-  const out: number[] = [];
-  for (let b = 0; b < beats.length; b++) {
-    const span = b + 1 < beats.length ? beats[b + 1] - beats[b] : period;
-    for (let k = 0; k < 4; k++) out.push(beats[b] + (span * k) / 4);
-  }
-  return out;
-}
-
-/** Remove the constant latency between a grid's beats and the attack peaks. */
-function onPeaks(flux: Float32Array, { beats, period }: CleanBeats): Grid {
-  const lines = sixteenths(beats, period);
+/** The usual distance from grid lines to the attack peaks beside them (s). */
+function latency(flux: Float32Array, lines: readonly number[], every: number): number {
   const offsets: number[] = [];
-  for (let i = 0; i < lines.length; i += 2) {
+  for (let i = 0; i < lines.length; i += every) {
     const c = Math.round(lines[i] * FPS);
     const p = maxIn(flux, c - 6, c + 6);
     if (p.v > 2) offsets.push(p.i / FPS - lines[i]);
   }
-  const shift = median(offsets);
-  return { beats: beats.map((b) => b + shift), lines: lines.map((t) => t + shift), period };
+  return median(offsets);
 }
 
-/** Share (by strength) of the clear attacks that land on a grid's 16th lines. */
-function gridFit(flux: Float32Array, { lines, period }: Grid): number {
+/**
+ * The beat grid with its 16th lines: bent to the song's swing, and with the
+ * constant latency between the beats and the attack peaks removed.
+ */
+function onPeaks(
+  flux: Float32Array,
+  { beats, period }: CleanBeats,
+  onsets: readonly number[],
+): Grid & { swing: number } {
+  // Feel comes first: a swung "and" is close enough to the straight one to be
+  // taken for it below, and would drag the whole grid late.
+  const swing = swingOf(onsets, beats);
+  const lines = gridLines(beats, period, swing);
+  // Beats and "ands".
+  const shift = latency(flux, lines, 2);
+  return { beats: beats.map((b) => b + shift), lines: lines.map((t) => t + shift), period, swing };
+}
+
+/** The clear attacks of a part, judged against its own loud ones. */
+function clearPeaks(flux: Float32Array): number[] {
   const peaks: number[] = [];
   for (let i = 3; i + 3 < flux.length; i++) if (flux[i] > 0 && maxIn(flux, i - 3, i + 3).i === i) peaks.push(i);
   // Judged against this stem's own loud attacks: a fixed level can miss them all.
   const clear = percentile(peaks.map((i) => flux[i]), 0.95) * 0.35;
+  return peaks.filter((i) => flux[i] >= clear);
+}
+
+/** Share (by strength) of the clear attacks that land on a grid's 16th lines. */
+function gridFit(flux: Float32Array, { lines, period }: Grid): number {
   const reach = Math.min(0.035, period / 16);
   let on = 0;
   let all = 0;
   let line = 0;
-  for (const i of peaks) {
+  for (const i of clearPeaks(flux)) {
     const v = flux[i];
-    if (v < clear) continue;
     const t = i / FPS;
     while (line + 1 < lines.length && Math.abs(lines[line + 1] - t) <= Math.abs(lines[line] - t)) line++;
     all += v;
@@ -95,7 +109,12 @@ const FIT_MARGIN = 0.05;
  * A steadily playing guitar is the best clock on its own; otherwise every
  * audible stem contributes.
  */
-function sharedGrid(features: Array<[StemId, Features]>, input: SongChartInput): Grid & { fromModel: boolean } {
+function sharedGrid(
+  features: Array<[StemId, Features]>,
+  input: SongChartInput,
+): Grid & { fromModel: boolean; swing: number } {
+  // Feel is the whole band's: each part's clear attacks count, not only the clock's.
+  const onsets = features.flatMap(([, f]) => clearPeaks(f.flux).filter((i) => f.rms[i] > SILENCE_RMS).map((i) => i / FPS));
   const guitar = features.find(([stem, f]) => stem === 'guitar' && f.activity > 0.35);
   if (guitar) features = [guitar];
   const n = Math.max(...features.map(([, f]) => f.flux.length));
@@ -105,10 +124,10 @@ function sharedGrid(features: Array<[StemId, Features]>, input: SongChartInput):
     for (let i = 0; i < f.flux.length; i++) if (guitar || f.rms[i] > SILENCE_RMS) flux[i] += guitar ? f.flux[i] : weight * f.flux[i];
   }
   const failed = input.beats?.length === 0 && input.bpm === 120;
-  const tracked = onPeaks(flux, trackBeats(flux, input.bpm, failed));
+  const tracked = onPeaks(flux, trackBeats(flux, input.bpm, failed), onsets);
   const clean = input.beats?.length ? cleanBeats(input.beats, input.downbeats, n / FPS) : null;
   if (clean) {
-    const model = onPeaks(flux, clean);
+    const model = onPeaks(flux, clean, onsets);
     if (gridFit(flux, model) >= gridFit(flux, tracked) - FIT_MARGIN) return { ...model, fromModel: true };
   }
   return { ...tracked, fromModel: false };
@@ -228,6 +247,6 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
     : beats.filter((_, i) => (i + first - phase) % 4 === 0);
   return {
     stems, beats, downbeats, bpm: Number((60 / grid.period).toFixed(2)), bounds,
-    grid: grid.fromModel ? 'model' : 'audio',
+    grid: grid.fromModel ? 'model' : 'audio', swing: Number(grid.swing.toFixed(3)),
   };
 }

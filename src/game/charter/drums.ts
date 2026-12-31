@@ -12,6 +12,7 @@ import { Features, FPS, HOP, SILENCE_RMS, SR, fft, loudReference } from './dsp';
 import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, percentile } from './common';
 import { barOfLine, drumBarStarts } from './drumBars';
 import { easeRolls, thinDrumStrikes } from './drumPlayability';
+import { localPeriods, steadyTimes } from './feel';
 import { applyTranscription } from './drumTranscription';
 
 /** Lane layout. With 4 lanes toms and crashes share the right lane. */
@@ -184,7 +185,8 @@ export function chartDrums(
 
   const lanes = drumLanes(laneCount);
   const priority: Kind[] = ['crash', 'snare', 'kick', 'tom', 'hat'];
-  const fast = grid.period < 60 / HAT_EIGHTHS_MAX_BPM - 1e-3;
+  const tempo = localPeriods(grid.beats, grid.period);
+  const steady = steadyTimes(grid.beats, grid.lines, grid.period);
   const out: Array<Strike & { weight: number; at: number; sixteenth: boolean; slot?: string }> = [];
   for (const h of hits) {
     if (!h.on) continue;
@@ -194,22 +196,24 @@ export function chartDrums(
     // Hats fill the gaps on 8ths (quarters when fast); they never stack on the
     // backbone. In a shuffle the swung note takes the straight 8th's place.
     const offbeat = swung ? swung.has(h.i) : pos % 2 === 0;
+    const fast = tempo[h.i >> 2] < 60 / HAT_EIGHTHS_MAX_BPM - 1e-3;
     if (backbone || !(pos % 4 === 0 || (!fast && offbeat))) h.kinds.delete('hat');
     const chosen = [...new Set(priority.filter((k) => h.kinds.has(k)).slice(0, 2).map((k) => lanes[k]))].sort();
     if (!chosen.length) continue;
     // A stroke well off its 16th line (swing, triplets) is timed from where it was heard.
     const late = h.onset === undefined || pos % 4 === 0 ? 0 : h.onset - h.t;
     const off = Math.abs(late) > OFF_GRID_SEC ? late : 0;
-    // Speed limits are judged at the song's steady tempo: beat-tracker jitter of a
-    // few milliseconds must not decide which repeat of a groove gets thinned.
-    const at = (h.i * grid.period) / 4 + off;
+    // Speed limits are judged at the passage's steady tempo: beat-tracker jitter of
+    // a few milliseconds must not decide which repeat of a groove gets thinned.
+    const at = steady[h.i] + off;
     const groove = grooved.get(bar);
     out.push({
       t: at, at: h.t + off, lanes: chosen, len: 0, chord: false,
       weight: weigh(h, pos, groove !== undefined),
       // Between the 8ths: the notes a roll gives up.
       sixteenth: pos % 2 !== 0,
-      slot: groove === undefined ? undefined : `${groove}:${pos}:${chosen.join()}`,
+      // The same groove at another tempo has its own limits, so its own cuts.
+      slot: groove === undefined ? undefined : `${groove}:${tempo[h.i >> 2]}:${pos}:${chosen.join()}`,
     });
   }
   const eased = easeRolls(out);

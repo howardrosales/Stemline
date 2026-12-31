@@ -10,6 +10,7 @@ fallback when a stem has no audio or cannot be decoded.
 |---|---|
 | `src/game/charter/index.ts` | Shared beat grid, silent-stem detection, engine dispatch |
 | `src/game/charter/modelGrid.ts` | Beat This output to beat grid and bar lines |
+| `src/game/charter/feel.ts` | Straight or swung off-beats, and the tempo of each passage |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano (one pipeline, one profile each) |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
@@ -25,7 +26,8 @@ fallback when a stem has no audio or cannot be decoded.
 The tempo map comes first, as in a hand-made chart. Beat This's `beats` are tidied:
 fitted over neighbours (they arrive on a 20 ms frame grid), double and half-time
 stretches put back on the main pulse, missed beats filled, tempo folded into 70-170 BPM,
-and the pulse run out to both ends of the song.
+and the pulse run out to both ends of the song. (The 70 BPM floor has 1% of slack, so quantised beat times
+cannot turn a 70 BPM song into a 140 one.)
 
 What the model tends to get wrong, and how it is handled:
 
@@ -52,8 +54,26 @@ phase. An odd bar is kept when the next downbeat confirms it. These bars are wha
 "repeated bars look identical" compares, and they are the chart's saved `downbeats`
 (practice sections, lane re-layout, "On the one").
 
-Not covered: triplet grids (6/8 and 12/8 parts are still placed on 16ths, then moved
-onto the attack).
+Not covered: 16th-note swing (half-time shuffle), a feel that changes partway through a
+song, and light swing under 0.6.
+
+## Feel and passage tempo (`charter/feel.ts`)
+**What the chart uses from the Kaggle output:** `bpm` (the audio tracker's starting hint),
+`beats` and `downbeats` (grid and bar lines) and `events` (notes). Section and stem-energy
+data do not decide Standard notes; `sections` only helps find where the song starts and ends.
+
+**Feel.** Every stem's clear attacks are measured against the beats. The song is swung when
+at least 40% of the off-beat attacks sit 0.60-0.73 through the beat, 75% sit there or at
+the triplet middle (0.27-0.40), and there are enough of them (16, and one per five beats).
+The four lines of each beat then move to `0, s/2, s, (1+s)/2`, where `s` is the measured
+position (about 0.67 for a shuffle). Line numbers keep their meaning, so the swung note is
+the "and" (line 2) for detection, thinning, hi-hats and chords, and speed limits see its
+real distance to the next beat. A straight song keeps exact 16ths. Encore and Virtuoso
+read the same feel back from the Standard notes.
+
+**Passage tempo.** Drum speed limits and hi-hat density, sustain lengths, and the "identical
+repeats get identical cuts" rules use the tempo around each note, not the song's usual one.
+Within 8% of the usual tempo it counts as the usual one, so tracker jitter changes nothing.
 
 ## Analysis-only fallback (`charter/analysis/`)
 Each stem runs through these in order (`stem.ts`):
@@ -222,8 +242,8 @@ decides the exact time.
   quarters above.
 - **Fills stay as played:** groove unification never adds a kick or snare onto a tom the
   model heard, or a snare onto a crash.
-- **Shuffles:** when most off-beat hi-hats sit two thirds through the beat, the swung note
-  takes the straight 8th's place. Strokes well off the 16th grid are timed from their onset.
+- **Shuffles:** the grid itself swings (see *Feel*). Where only the hi-hats swing and the
+  grid stays straight, the swung hat still takes the straight 8th's place. Strokes well off the 16th grid are timed from their onset.
 - A bar the model missed (no events, or it explains under 40% of the attacks) is read from
   the audio as before. If that is true of the whole song, the transcription only adds pieces.
 - Repeated grooves are still unified, but a transcribed fill or variation is never erased.
