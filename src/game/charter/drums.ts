@@ -72,6 +72,8 @@ export interface DrumHit {
   trusted: boolean;
   /** Transcribed onset of the loudest stroke here (s). */
   onset?: number;
+  /** A piece here was heard by both drum models. */
+  confirmed?: boolean;
 }
 type Hit = DrumHit;
 
@@ -107,6 +109,8 @@ export function chartDrums(
   phase: number,
   laneCount: number,
   downbeats: readonly number[] = [],
+  /** Per grid line: true in a calm section (`calmLines`). */
+  calm?: readonly boolean[],
 ): Strike[] {
   const env = bandEnvelopes(pcm);
   const novelty = f.flux.map((v, i) => 0.6 * v + 0.4 * f.attack[i]);
@@ -187,7 +191,7 @@ export function chartDrums(
   const priority: Kind[] = ['crash', 'snare', 'kick', 'tom', 'hat'];
   const tempo = localPeriods(grid.beats, grid.period);
   const steady = steadyTimes(grid.beats, grid.lines, grid.period);
-  const out: Array<Strike & { weight: number; at: number; sixteenth: boolean; slot?: string }> = [];
+  const out: Array<Strike & { weight: number; at: number; sixteenth: boolean; slot?: string; calm?: boolean }> = [];
   for (const h of hits) {
     if (!h.on) continue;
     const bar = barOfLine(starts, h.i);
@@ -210,10 +214,11 @@ export function chartDrums(
     out.push({
       t: at, at: h.t + off, lanes: chosen, len: 0, chord: false,
       weight: weigh(h, pos, groove !== undefined),
+      calm: calm?.[h.i],
       // Between the 8ths: the notes a roll gives up.
       sixteenth: pos % 2 !== 0,
       // The same groove at another tempo has its own limits, so its own cuts.
-      slot: groove === undefined ? undefined : `${groove}:${tempo[h.i >> 2]}:${pos}:${chosen.join()}`,
+      slot: groove === undefined ? undefined : `${groove}:${tempo[h.i >> 2]}:${calm?.[h.i] ? 'c' : ''}${pos}:${chosen.join()}`,
     });
   }
   const eased = easeRolls(out);
@@ -253,7 +258,9 @@ function weigh(h: Hit, pos: number, repeated: boolean): number {
   const metric = pos === 0 ? 4 : pos % 4 === 0 ? 3 : pos % 2 === 0 ? 2 : 0;
   const piece = h.kinds.has('crash') ? 4 : h.kinds.has('snare') ? 1.5 : h.kinds.has('kick') ? 1 : h.kinds.has('tom') ? 0.8 : 0;
   const order = POSITION_ORDER.indexOf(pos % 16);
-  return metric + piece + (repeated ? 0 : h.strength * 0.5) - (order < 0 ? 16 : order) * 0.001;
+  // Between two equal notes, the one both models heard stays.
+  const sure = h.confirmed ? 0.25 : 0;
+  return metric + piece + sure + (repeated ? 0 : h.strength * 0.5) - (order < 0 ? 16 : order) * 0.001;
 }
 
 /**

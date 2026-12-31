@@ -7,6 +7,8 @@
  * already inside the limits come through untouched.
  */
 
+import { CALM_RUN } from './handRules';
+
 export const DRUM_LIMITS = {
   /** Closest two strikes may come (s). */
   minGap: 0.11,
@@ -31,6 +33,8 @@ export interface DrumStrike {
   lanes: number[];
   /** Higher survives thinning. */
   weight: number;
+  /** In a calm section: fast runs stay short (`handRules.ts`). */
+  calm?: boolean;
 }
 
 export const LEFT_THUMB = 1;
@@ -106,7 +110,7 @@ export function thinDrumStrikes<T extends DrumStrike>(strikes: readonly T[]): T[
       const gap = Math.abs(n.t - s.t);
       if (gap < (sharesThumb(n, s) ? sameThumbGap : minGap) - 1e-6) return false;
     }
-    if (runLength(at, () => true) > maxRun) return false;
+    if (runLength(at, () => true) > (s.calm ? CALM_RUN : maxRun)) return false;
     if (tooMany(kept, at, 1, burst) || tooMany(kept, at, 4, Math.floor(sustained * 4))) return false;
     for (const thumb of [LEFT_THUMB, RIGHT_THUMB]) {
       const uses = (n: T) => (drumThumbs(n.lanes) & thumb) !== 0;

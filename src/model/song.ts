@@ -33,6 +33,8 @@ export interface SongSection {
     | 'inst'
     | 'silence'
     | 'outro';
+  /** `start` moved onto a downbeat when one is within a beat (Kaggle script). */
+  downbeatStart?: number;
 }
 
 export interface HighwaySong {

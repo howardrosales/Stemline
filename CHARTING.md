@@ -11,6 +11,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/index.ts` | Shared beat grid, silent-stem detection, engine dispatch |
 | `src/game/charter/modelGrid.ts` | Beat This output to beat grid and bar lines |
 | `src/game/charter/feel.ts` | Straight or swung off-beats, and the tempo of each passage |
+| `src/game/charter/handRules.ts` | Calm sections, second opinion, chord streams |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano (one pipeline, one profile each) |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
@@ -59,8 +60,10 @@ song, and light swing under 0.6.
 
 ## Feel and passage tempo (`charter/feel.ts`)
 **What the chart uses from the Kaggle output:** `bpm` (the audio tracker's starting hint),
-`beats` and `downbeats` (grid and bar lines) and `events` (notes). Section and stem-energy
-data do not decide Standard notes; `sections` only helps find where the song starts and ends.
+`beats` and `downbeats` (grid and bar lines), `events` (notes, with `velocity` and `agree`)
+and `sections` (with `downbeatStart`; see **Hand-charter rules**, and where the song starts
+and ends). Not used: `stemEnergy` (the audio charter measures the stems itself),
+`beatCheck`, `sectionsByModel`, `presence` and each section's `agree`.
 
 **Feel.** Every stem's clear attacks are measured against the beats. The song is swung when
 at least 40% of the off-beat attacks sit 0.60-0.73 through the beat, 75% sit there or at
@@ -74,6 +77,36 @@ read the same feel back from the Standard notes.
 **Passage tempo.** Drum speed limits and hi-hat density, sustain lengths, and the "identical
 repeats get identical cuts" rules use the tempo around each note, not the song's usual one.
 Within 8% of the usual tempo it counts as the usual one, so tracker jitter changes nothing.
+
+## Hand-charter rules (`charter/handRules.ts`)
+Three habits of human charters, for Standard only. All of them only take notes or thumbs
+away; none adds, moves or invents a note. Guitar chords, drums, bass and piano keep every
+other rule below.
+
+**1. Calm sections breathe.** In an intro, verse, bridge or outro, at most 3 notes in a row
+closer than 170 ms (elsewhere 5): a five-note 16th run becomes three 16ths and an 8th.
+- Chorus, instrumental/solo and pre-chorus keep the full allowance.
+- So does the last bar of a calm section that leads into another: the fill stays.
+- Only when the song has both a calm section and a chorus or instrumental. No sections, or
+  one label all through, changes nothing.
+- Each repeat of a bar loses the same notes. The same riff in a chorus keeps them.
+- It matters between about 88 and 136 BPM: below that 16ths are 170 ms or more apart,
+  above it Standard has no 16ths.
+
+**2. A doubtful note is left out.** The Kaggle script marks each note `agree: 2` (both
+models) or `1` (one). Used only when at least 40% of a stem's notes are `2`, because `1`
+also means "no second model ran".
+- Bass and guitar: a `1` on an off-16th with no clear attack in the audio is dropped. A
+  riff that repeats can still vote it back.
+- Drums: the same for a kick with no attack at all. Toms and snare rolls are left alone.
+- Piano: nothing is dropped (Transkun is the specialist).
+- Every part: when a fast line is thinned, a note both models heard outlasts an equal one.
+
+**3. Fast chord streams are chugged (guitar).** A chord less than 0.25 s after the last one
+(8ths above 120 BPM) takes both thumbs only on a beat or when accented. The others become
+one note on the chord's lower lane. Piano already had this rule (0.3 s).
+
+Not measured yet on real Kaggle output: check calm sections and `agree` by ear.
 
 ## Analysis-only fallback (`charter/analysis/`)
 Each stem runs through these in order (`stem.ts`):
@@ -197,6 +230,7 @@ the other parts are not affected.
   within 35 ms). A chord is two or more pitches that are not just octaves. Each root's
   strokes are judged together, so a dropped or invented string does not flip a chord.
   With no transcription, the old "low, spaced stroke = power chord" guess is used.
+- **Chugged chord streams:** see **Hand-charter rules**.
 - **No chords inside 16th runs,** and none opening one. Chords are voiced after the speed
   limits, so a pickup that was thinned away does not turn the stab after it into a single
   note. The same repeated stroke is voiced the same way.
@@ -257,7 +291,8 @@ pad of five counts as right), so a chart still plays when shown at the other lan
 **Long rolls** (`easeRolls`): more than 5 strikes on one pad, each under 200 ms after the
 last, become steady 8ths.
 
-**Speed limits** (`DRUM_LIMITS`, both cases): strikes 110 ms apart (140 ms for the same
+**Speed limits** (`DRUM_LIMITS`, both cases; shorter runs in calm sections, see
+**Hand-charter rules**): strikes 110 ms apart (140 ms for the same
 thumb), 7 in any second, 5.5 per second over 4 s, runs of at most 5 strikes under 170 ms
 apart. One thumb: at most 3 in such a run and 5 in any second. Too-fast passages lose
 their weakest strikes: the bar line, beats, crashes and backbeat go last. A repeated

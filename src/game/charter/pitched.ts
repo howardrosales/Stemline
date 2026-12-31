@@ -26,7 +26,8 @@ import type { SpeedLimits } from './bass';
 import { Voicing, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
-import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes, pianoStrokes } from './piano';
+import { easeChordStreams, hasSecondOpinion, opinionAt } from './handRules';
+import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes } from './piano';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano';
 
@@ -122,6 +123,10 @@ export interface Slot {
   written?: boolean;
   /** Guitar: pitch classes of the transcribed stroke. */
   classes?: number[];
+  /** Both transcription models heard the note here. */
+  confirmed?: boolean;
+  /** In an intro, verse, bridge or outro, clear of its fill (`handRules.ts`). */
+  calm?: boolean;
 }
 
 /** What is sounding at time t according to the transcription. */
@@ -238,12 +243,33 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     return slot;
   });
 
+  if (hasSecondOpinion(sorted)) applySecondOpinion(slots, sorted, novelty, profile);
   if (profile.mono) applyBassDynamics(slots, sorted);
   if (profile.fretted) markAccents(slots, sorted);
   // Piano: the struck keys are the notes, so none of them is a "ringing" misread.
   if (profile.keys && sorted.length) pianoStrikes(slots, sorted, grid.period, profile.gate);
   else muteRinging(slots, novelty, f, profile);
   return slots;
+}
+
+/**
+ * Marks the notes both models heard, and drops doubtful off-16ths (bass and
+ * guitar). Piano keeps every struck key: Transkun is the specialist there, and a
+ * soft pedalled note is exactly what the second model misses.
+ */
+function applySecondOpinion(slots: Slot[], sorted: SourceEvent[], novelty: Float32Array, profile: Profile): void {
+  for (const s of slots) {
+    if (!s.on) continue;
+    const opinion = opinionAt(sorted, s.t);
+    s.confirmed = opinion === 'confirmed';
+    if (opinion !== 'doubtful' || profile.keys || s.i % 2 === 0) continue;
+    const c = Math.round(s.t * FPS);
+    // A clear pick or pluck is evidence enough on its own.
+    if (maxIn(novelty, c - 4, c + 4).v >= profile.ringStrength) continue;
+    // Still "heard": a riff that repeats can vote it back.
+    s.on = s.backed = false;
+    s.written = false;
+  }
 }
 
 /** Accents outlast their neighbours when a fast guitar line is thinned. */
@@ -533,7 +559,10 @@ export function finishPitched(
   phase: number,
   laneCount: number,
   patterns?: PatternBars,
+  /** Per grid line: true in a calm section (`calmLines`). */
+  calm?: readonly boolean[],
 ): Strike[] {
+  if (calm) for (const s of slots) s.calm = calm[s.i];
   unifyRepeats(slots, phase, profile, patterns);
 
   let last = -99;
@@ -561,7 +590,10 @@ export function finishPitched(
   }
   // Guitar chords are voiced on the notes that survived: a pickup that was
   // thinned away must not cost the stab after it its chord.
-  if (profile.chords === 'power') decideVoicedChords(hits, lowStabs(hits));
+  if (profile.chords === 'power') {
+    decideVoicedChords(hits, lowStabs(hits));
+    easeChordStreams(hits);
+  }
   if (profile.keys) decidePianoChords(hits, phase, patterns);
   const lanes = profile.mono
     ? bassLanes(hits, laneCount, phase, homeLane(hits, laneCount, true), patterns)

@@ -6,6 +6,7 @@ import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
 import { alignBeats, placeOnAttacks } from './timing';
 import { gridLines, swingOf } from './feel';
+import { calmLines } from './handRules';
 import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './modelGrid';
 import { enforceTwoThumbs } from '../twoThumbs';
 import { SongBounds, analyseBounds, mixDown } from '../songBounds';
@@ -24,7 +25,10 @@ export interface SongChartInput {
   laneCount: LaneCount;
   /** Backing PCM: never charted, but it counts as music when finding the start and end. */
   backing?: BackingTracks<Float32Array>;
-  /** SongFormer structure, a second witness for where the song starts and ends. */
+  /**
+   * Song structure (SCALE + SongFormer): calm sections keep fast runs short, and
+   * it is a second witness for where the song starts and ends.
+   */
   sections?: SongSection[];
   /** Only find the start and end (for tracks charted before that was measured). */
   measureOnly?: boolean;
@@ -217,6 +221,8 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const bars: Bars | null = barsFromDownbeats(grid.beats, grid.period, input.downbeats);
   const phase = bars ? bars.starts[0] % 4 : barPhase(grid.beats, lead?.slots ?? [], input.downbeats);
   const patterns = bars ? patternBars(bars, grid.lines.length) : undefined;
+  const barTimes = bars ? bars.starts.map((i) => grid.lines[i]) : input.downbeats;
+  const calm = calmLines(input.sections, grid.lines, barTimes, grid.period);
 
   // Charted on the grid, then each strike is moved onto the attack it stands for.
   const placed = new Map<StemId, { from: Strike[]; to: Strike[] }>();
@@ -227,13 +233,13 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   };
   for (const d of detected) {
     place(d.stem, finishPitched(
-      d.slots, d.f, input.pcm[d.stem]!, events[d.stem] ?? [], grid, PROFILES[d.stem], phase, input.laneCount, patterns,
+      d.slots, d.f, input.pcm[d.stem]!, events[d.stem] ?? [], grid, PROFILES[d.stem], phase, input.laneCount, patterns, calm,
     ));
   }
   const drums = playing.find(([stem]) => stem === 'drums');
   if (drums) {
     place('drums', chartDrums(
-      input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, input.laneCount, input.downbeats,
+      input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, input.laneCount, input.downbeats, calm,
     ));
   }
 

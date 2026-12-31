@@ -5,6 +5,8 @@ export interface RawDrumEvent {
   onset: number;
   class: number;
   velocity?: number;
+  /** 2 = two transcription models found it, 1 = one only (or no second model ran). */
+  agree?: number;
 }
 
 export interface RawPitchedEvent {
@@ -12,6 +14,7 @@ export interface RawPitchedEvent {
   offset: number;
   pitch: number;
   velocity?: number;
+  agree?: number;
 }
 
 export interface AnalysisJson {

@@ -7,6 +7,8 @@ export interface SourceEvent {
   pitch?: number;
   class?: number;
   velocity?: number;
+  /** 2 = two transcription models found this note, 1 = only one did. */
+  agree?: number;
 }
 
 export interface Strike {

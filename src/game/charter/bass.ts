@@ -9,6 +9,7 @@
  *     neck is always to the right.
  */
 import type { PatternBars, SourceEvent } from './common';
+import { CALM_RUN } from './handRules';
 import type { Slot } from './pitched';
 
 /** Standard bass: the same ceilings a thumb gets on Standard drums. */
@@ -137,11 +138,14 @@ export function applyBassDynamics(slots: Slot[], events: readonly SourceEvent[])
 interface Timed {
   t: number;
   root: number;
+  /** In a calm section: fast runs stay short. */
+  calm?: boolean;
 }
 
 /** Can `add` join the sorted, already playable `kept`? */
 function playable(kept: readonly Timed[], add: Timed, limits: SpeedLimits): boolean {
-  const { minGap, burst, sustained, fastGap, maxRun, maxRepeat } = limits;
+  const { minGap, burst, sustained, fastGap, maxRepeat } = limits;
+  const maxRun = add.calm ? Math.min(CALM_RUN, limits.maxRun) : limits.maxRun;
   let at = 0;
   while (at < kept.length && kept[at].t < add.t) at++;
   const prev = kept[at - 1];
@@ -179,10 +183,10 @@ function insert(list: Timed[], item: Timed): void {
 }
 
 /** The pulse stays first: bar line, beats, 8ths, then 16ths; a new note or an accent beats a repeat. */
-function weight(inBar: number, changed: boolean, accent?: boolean): number {
+function weight(inBar: number, changed: boolean, accent?: boolean, confirmed?: boolean): number {
   const metric = inBar === 0 ? 8 : inBar % 4 === 0 ? 6 : inBar % 2 === 0 ? 4 : 2;
-  // Both bonuses together stay under one metric step: a beat still outlasts an off-beat.
-  return metric + (changed ? 1 : 0) + (accent ? 0.7 : 0);
+  // All bonuses together stay under one metric step: a beat still outlasts an off-beat.
+  return metric + (changed ? 1 : 0) + (accent ? 0.7 : 0) + (confirmed ? 0.2 : 0);
 }
 
 /**
@@ -215,7 +219,8 @@ export function limitSpeed(
     const bar = slots.slice(start, start + length);
     const on = bar.flatMap((s, k) => (s.on ? [k] : []));
     if (!on.length || bar.length < length) continue;
-    const key = `${tempo[start >> 2] ?? ''}|${on.map((k) => `${k}:${bar[k].root}`).join(' ')}`;
+    // The same riff in a verse and in a chorus has its own limits, so its own cuts.
+    const key = `${tempo[start >> 2] ?? ''}|${on.map((k) => `${k}:${bar[k].root}${bar[k].calm ? 'c' : ''}`).join(' ')}`;
     let keep = decided.get(key);
     if (!keep) {
       keep = new Set<number>();
@@ -223,13 +228,13 @@ export function limitSpeed(
       // Enough copies either side to fill the longest window.
       const reps = Math.ceil(4 / span);
       const loop: Timed[] = [];
-      const rank = (k: number) => weight(k, changed.has(bar[k]), bar[k].accent);
+      const rank = (k: number) => weight(k, changed.has(bar[k]), bar[k].accent, bar[k].confirmed);
       const order = [...on].sort((a, b) => rank(b) - rank(a) || a - b);
       for (const k of order) {
         const trial = [...loop];
         let fits = true;
         for (let r = -reps; fits && r <= reps; r++) {
-          const note = { t: bar[k].t - bar[0].t + r * span, root: bar[k].root };
+          const note = { t: bar[k].t - bar[0].t + r * span, root: bar[k].root, calm: bar[k].calm };
           fits = playable(trial, note, limits);
           if (fits) insert(trial, note);
         }
@@ -244,11 +249,11 @@ export function limitSpeed(
 
   const kept: Timed[] = [];
   const rest = slots
-    .map((s, i) => ({ s, w: weight((i - (starts[0] ?? 0) + length * 4) % length, changed.has(s), s.accent) }))
+    .map((s, i) => ({ s, w: weight((i - (starts[0] ?? 0) + length * 4) % length, changed.has(s), s.accent, s.confirmed) }))
     .filter(({ s }) => s.on)
     .sort((a, b) => b.w - a.w || a.s.t - b.s.t);
   for (const { s } of rest) {
-    if (playable(kept, s, limits)) insert(kept, { t: s.t, root: s.root });
+    if (playable(kept, s, limits)) insert(kept, { t: s.t, root: s.root, calm: s.calm });
     else s.on = false;
   }
 }

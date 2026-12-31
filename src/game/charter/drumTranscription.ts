@@ -10,6 +10,7 @@
  */
 import { SourceEvent, percentile } from './common';
 import { barOfLine } from './drumBars';
+import { hasSecondOpinion } from './handRules';
 import type { DrumHit, DrumKind } from './drums';
 import { eventKind } from './drums';
 
@@ -107,6 +108,7 @@ export function applyTranscription(
   if (!events.length || !hits.length) return;
   const reach = Math.min(MAX_SNAP_SEC, period / 8 + 0.001);
   const loudHit = loudHitNear(events, period * GHOST_WINDOW_BEATS);
+  const checked = hasSecondOpinion(events);
   /** Loudest event seen on each line: its onset stands for the stroke. */
   const leading = new Map<number, number>();
 
@@ -120,6 +122,10 @@ export function applyTranscription(
     spoken.add(i);
     const kind = eventKind(e.class);
     if (!kind) continue;
+    if (checked && (e.agree ?? 0) >= 2) h.confirmed = true;
+    // A kick on an off-16th that one model heard and the audio shows no attack
+    // for. Only kicks: toms and snare rolls are where the models differ most.
+    else if (checked && e.agree === 1 && kind === 'kick' && i % 2 === 1 && !h.attack) continue;
     const loud = loudHit(kind, e.onset);
     const ghost = GHOSTABLE.has(kind) && e.velocity !== undefined && e.velocity < loud * GHOST_RATIO;
     if (ghost) h.ghosts.add(kind);
