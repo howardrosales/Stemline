@@ -57,7 +57,7 @@ export function drumThumbs(lanes: readonly number[]): number {
  * strikes in a row on one pad than a thumb makes in a second, each coming
  * sooner than that thumb can keep up. Short bursts are left for the thinning.
  */
-export function easeRolls<T extends DrumStrike & { sixteenth: boolean }>(strikes: readonly T[]): T[] {
+export function easeRolls<T extends DrumStrike & { sixteenth: boolean; tom?: boolean }>(strikes: readonly T[]): T[] {
   const { thumbBurst } = DRUM_LIMITS;
   const sorted = [...strikes].sort((a, b) => a.t - b.t);
   const dropped = new Set<T>();
@@ -68,7 +68,8 @@ export function easeRolls<T extends DrumStrike & { sixteenth: boolean }>(strikes
       next &&
       prev.lanes.length === 1 &&
       next.lanes.length === 1 &&
-      next.lanes[0] === prev.lanes[0] &&
+      // A roll down the toms is one hand's roll, though it changes lane.
+      (next.lanes[0] === prev.lanes[0] || (prev.tom === true && next.tom === true)) &&
       next.t - prev.t < 1 / thumbBurst - 1e-6;
     if (rolls) continue;
     if (to - from > thumbBurst) {

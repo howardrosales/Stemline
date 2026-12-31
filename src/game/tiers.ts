@@ -21,6 +21,8 @@
  */
 import { getEffectiveLane } from './engine';
 import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
+import { HAND_DRUMS_REVISION } from './charter/charterVersion';
+import { highTomTest } from './charter/drumHands';
 import { drumLanes, eventKind } from './charter/drums';
 import { DRUM_LIMITS, drumThumbs } from './charter/drumPlayability';
 import type { SourceEvent } from './charter/common';
@@ -303,9 +305,11 @@ function lowestString(events: readonly SourceEvent[], onset: number): number | u
 
 /* ---------------------------------- lanes ---------------------------------- */
 
-function drumLane(cls: number, native: LaneCount): number | null {
+function drumLane(cls: number, native: LaneCount, isHighTom: (cls: number) => boolean): number | null {
   const kind = eventKind(cls);
-  return kind ? drumLanes(native)[kind] : null;
+  if (!kind) return null;
+  // A high tom sits on the hi-hat's pad, as in Standard.
+  return drumLanes(native)[kind === 'tom' && isHighTom(cls) ? 'hat' : kind];
 }
 
 /**
@@ -320,7 +324,8 @@ function pickLane(
   blocked: ReadonlySet<number>,
   native: LaneCount,
   pitchRank: (pitch: number) => number,
-  fillerDrum: boolean
+  fillerDrum: boolean,
+  isHighTom: (cls: number) => boolean
 ): number | null {
   const at = firstFrom(onsets, c.t);
   const prev = onsets[at - 1];
@@ -354,7 +359,7 @@ function pickLane(
   if (stem === 'drums') {
     // A drum keeps its lane: take the piece that was hit, or nothing.
     const order: Array<number> = c.classes.flatMap((cls) => {
-      const lane = drumLane(cls, native);
+      const lane = drumLane(cls, native, isHighTom);
       return lane === null ? [] : [lane];
     });
     if (!order.length && fillerDrum) order.push(drumLanes(native).hat);
@@ -458,6 +463,9 @@ function arrangeStem(
   const fretted = stem === 'guitar';
   const keys = stem === 'piano';
   const candidates = candidatesFor(played, grid, fretted ? 'low' : keys ? 'top' : undefined);
+  // Read the kit the way this song's Standard drum chart was made.
+  const handDrums = (song.chartRevision ?? 0) >= HAND_DRUMS_REVISION;
+  const isHighTom = stem === 'drums' && handDrums ? highTomTest(played) : () => false;
   const byLine = new Map(candidates.map((c) => [c.line, c]));
 
   const notes = previous.map((n) => ({ ...n }));
@@ -601,9 +609,10 @@ function arrangeStem(
       if (stem === 'drums') {
         // Only a second drum that was really hit, preferably for the other thumb.
         const others = (c?.classes ?? [])
-          .map((cls) => drumLane(cls, native))
+          .map((cls) => drumLane(cls, native, isHighTom))
           .filter((l): l is number => l !== null && shownLane(stem, l, native) !== shownLane(stem, own, native));
-        lane = others.find((l) => drumThumbs([l]) !== drumThumbs([own])) ?? others[0] ?? null;
+        // Hand-charted drums never put both pads of a hit on one side.
+        lane = others.find((l) => drumThumbs([l]) !== drumThumbs([own])) ?? (handDrums ? null : others[0]) ?? null;
       }
       if (lane === null) continue;
       const added = makeNote(o.notes[0].spotTime, lane);
@@ -674,7 +683,7 @@ function arrangeStem(
       const hand = c.pitch !== null && (stem === 'bass' || ((fretted || keys) && anchors.has(bar)));
       const lane = hand
         ? bassLane(c, c.pitch!, anchors.get(bar) ?? [], onsets, blocked, native)
-        : pickLane(c, stem, onsets, blocked, native, pitchRank, false);
+        : pickLane(c, stem, onsets, blocked, native, pitchRank, false, isHighTom);
       if (lane === null) continue;
       const added = makeNote(c.t, lane);
       notes.push(added);

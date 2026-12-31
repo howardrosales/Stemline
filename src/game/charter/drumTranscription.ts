@@ -123,14 +123,16 @@ export function applyTranscription(
     const kind = eventKind(e.class);
     if (!kind) continue;
     if (checked && (e.agree ?? 0) >= 2) h.confirmed = true;
-    // A kick on an off-16th that one model heard and the audio shows no attack
-    // for. Only kicks: toms and snare rolls are where the models differ most.
-    else if (checked && e.agree === 1 && kind === 'kick' && i % 2 === 1 && !h.attack) continue;
+    // A kick or crash on an off-16th that one model heard and the audio shows no
+    // attack for. Not toms or snare rolls: the models differ most there.
+    else if (checked && e.agree === 1 && (kind === 'kick' || kind === 'crash') && i % 2 === 1 && !h.attack) continue;
     const loud = loudHit(kind, e.onset);
     const ghost = GHOSTABLE.has(kind) && e.velocity !== undefined && e.velocity < loud * GHOST_RATIO;
     if (ghost) h.ghosts.add(kind);
     else {
       h.said.add(kind);
+      // General MIDI numbers toms from the floor up: the smallest is the lowest.
+      if (kind === 'tom') h.tom = Math.min(h.tom ?? e.class, e.class);
       h.strength = Math.max(h.strength, e.velocity === undefined ? 1 : Math.min(1, e.velocity / (loud || 1)));
       if ((e.velocity ?? 0) >= (leading.get(i) ?? 0)) {
         leading.set(i, e.velocity ?? 0);

@@ -5,12 +5,14 @@
  * (`drumTranscription.ts`). Without one, kick, snare and cymbals are told apart
  * by which frequency band jumps at each attack. Either way the result is
  * simplified the way a human charts drums for two thumbs: backbone first,
- * hi-hats only where they don't crowd kick/snare, repeated grooves identical,
- * and nothing faster than two thumbs can play (`drumPlayability.ts`).
+ * hi-hats only where they don't crowd kick/snare, one pad per thumb and fills
+ * one note at a time (`drumHands.ts`), repeated grooves identical, and nothing
+ * faster than two thumbs can play (`drumPlayability.ts`).
  */
 import { Features, FPS, HOP, SILENCE_RMS, SR, fft, loudReference } from './dsp';
 import { Grid, SourceEvent, Strike, clusterBars, localThreshold, maxIn, percentile } from './common';
 import { barOfLine, drumBarStarts } from './drumBars';
+import { highTomTest, padsFor, ridingCrashLines, singleNoteFills } from './drumHands';
 import { easeRolls, thinDrumStrikes } from './drumPlayability';
 import { localPeriods, steadyTimes } from './feel';
 import { applyTranscription } from './drumTranscription';
@@ -74,6 +76,8 @@ export interface DrumHit {
   onset?: number;
   /** A piece here was heard by both drum models. */
   confirmed?: boolean;
+  /** General MIDI class of the lowest tom heard here. */
+  tom?: number;
 }
 type Hit = DrumHit;
 
@@ -188,21 +192,39 @@ export function chartDrums(
   const swung = swungHits(hits, starts, grid.period);
 
   const lanes = drumLanes(laneCount);
-  const priority: Kind[] = ['crash', 'snare', 'kick', 'tom', 'hat'];
+  const isHighTom = highTomTest(events);
+  const riding = ridingCrashLines(hits);
   const tempo = localPeriods(grid.beats, grid.period);
   const steady = steadyTimes(grid.beats, grid.lines, grid.period);
-  const out: Array<Strike & { weight: number; at: number; sixteenth: boolean; slot?: string; calm?: boolean }> = [];
+  type Drafted = Strike & {
+    weight: number; at: number; sixteenth: boolean; calm?: boolean;
+    /** Lane a chord falls back to inside a fill; set on tom hits without a crash. */
+    fillLane?: number;
+    /** A single tom note: all toms are one hand's roll, whatever their lane. */
+    tom?: boolean;
+    groove?: string;
+    slot?: string;
+  };
+  const drafted: Drafted[] = [];
   for (const h of hits) {
     if (!h.on) continue;
     const bar = barOfLine(starts, h.i);
     const pos = h.i - starts[bar];
-    const backbone = h.kinds.has('kick') || h.kinds.has('snare') || h.kinds.has('tom') || h.kinds.has('crash');
     // Hats fill the gaps on 8ths (quarters when fast); they never stack on the
     // backbone. In a shuffle the swung note takes the straight 8th's place.
     const offbeat = swung ? swung.has(h.i) : pos % 2 === 0;
     const fast = tempo[h.i >> 2] < 60 / HAT_EIGHTHS_MAX_BPM - 1e-3;
-    if (backbone || !(pos % 4 === 0 || (!fast && offbeat))) h.kinds.delete('hat');
-    const chosen = [...new Set(priority.filter((k) => h.kinds.has(k)).slice(0, 2).map((k) => lanes[k]))].sort();
+    const keepsTime = pos % 4 === 0 || (!fast && offbeat);
+    // A crash that is being ridden keeps time the same way, on its own pad. Only
+    // the bar line is still an accent worth both thumbs.
+    const ridden = riding.has(h.i) && pos !== 0;
+    if (ridden && (h.kinds.has('kick') || h.kinds.has('snare') || h.kinds.has('tom') || !keepsTime)) {
+      h.kinds.delete('crash');
+    }
+    const backbone = h.kinds.has('kick') || h.kinds.has('snare') || h.kinds.has('tom') || h.kinds.has('crash');
+    if (backbone || !keepsTime) h.kinds.delete('hat');
+    const highTom = h.tom !== undefined && isHighTom(h.tom);
+    const chosen = padsFor(h.kinds, lanes, highTom);
     if (!chosen.length) continue;
     // A stroke well off its 16th line (swing, triplets) is timed from where it was heard.
     const late = h.onset === undefined || pos % 4 === 0 ? 0 : h.onset - h.t;
@@ -211,16 +233,23 @@ export function chartDrums(
     // a few milliseconds must not decide which repeat of a groove gets thinned.
     const at = steady[h.i] + off;
     const groove = grooved.get(bar);
-    out.push({
+    const tom = h.kinds.has('tom') && !h.kinds.has('crash');
+    drafted.push({
       t: at, at: h.t + off, lanes: chosen, len: 0, chord: false,
-      weight: weigh(h, pos, groove !== undefined),
+      fillLane: tom ? (highTom ? lanes.hat : lanes.tom) : undefined,
+      weight: weigh(h, pos, groove !== undefined, ridden),
       calm: calm?.[h.i],
       // Between the 8ths: the notes a roll gives up.
       sixteenth: pos % 2 !== 0,
       // The same groove at another tempo has its own limits, so its own cuts.
-      slot: groove === undefined ? undefined : `${groove}:${tempo[h.i >> 2]}:${calm?.[h.i] ? 'c' : ''}${pos}:${chosen.join()}`,
+      groove: groove === undefined ? undefined : `${groove}:${tempo[h.i >> 2]}:${calm?.[h.i] ? 'c' : ''}${pos}`,
     });
   }
+  const out = singleNoteFills(drafted).map((s): Drafted => ({
+    ...s,
+    tom: s.fillLane !== undefined && s.lanes.length === 1 && s.lanes[0] === s.fillLane,
+    slot: s.groove === undefined ? undefined : `${s.groove}:${s.lanes.join()}`,
+  }));
   const eased = easeRolls(out);
   return evenRepeats(eased, thinDrumStrikes(eased)).map(({ at, lanes, len, chord }) => ({ t: at, lanes, len, chord }));
 }
@@ -254,9 +283,10 @@ const POSITION_ORDER = [0, 8, 4, 12, 2, 10, 6, 14, 3, 11, 7, 15, 1, 9, 5, 13];
  * groove only the pattern counts, so every repeat loses the same notes; in a
  * fill or one-off bar the harder hits are kept.
  */
-function weigh(h: Hit, pos: number, repeated: boolean): number {
+function weigh(h: Hit, pos: number, repeated: boolean, ridden: boolean): number {
   const metric = pos === 0 ? 4 : pos % 4 === 0 ? 3 : pos % 2 === 0 ? 2 : 0;
-  const piece = h.kinds.has('crash') ? 4 : h.kinds.has('snare') ? 1.5 : h.kinds.has('kick') ? 1 : h.kinds.has('tom') ? 0.8 : 0;
+  // A ridden crash is no accent: it gives way like a hi-hat.
+  const piece = h.kinds.has('crash') ? (ridden ? 0 : 4) : h.kinds.has('snare') ? 1.5 : h.kinds.has('kick') ? 1 : h.kinds.has('tom') ? 0.8 : 0;
   const order = POSITION_ORDER.indexOf(pos % 16);
   // Between two equal notes, the one both models heard stays.
   const sure = h.confirmed ? 0.25 : 0;

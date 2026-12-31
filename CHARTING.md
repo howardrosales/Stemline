@@ -18,6 +18,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
+| `src/game/charter/drumHands.ts` | Two-thumb drum habits: pads, toms, ridden crash, fills |
 | `src/game/charter/drumPlayability.ts` | Two-thumb speed limits for Standard drums |
 | `src/game/charter/dsp.ts`, `common.ts` | FFT, onset features, beat tracking, helpers |
 | `src/game/charter/worker.ts` | Runs charting off the main thread |
@@ -98,7 +99,7 @@ models) or `1` (one). Used only when at least 40% of a stem's notes are `2`, bec
 also means "no second model ran".
 - Bass and guitar: a `1` on an off-16th with no clear attack in the audio is dropped. A
   riff that repeats can still vote it back.
-- Drums: the same for a kick with no attack at all. Toms and snare rolls are left alone.
+- Drums: the same for a kick or crash with no attack at all. Toms and snare rolls are left alone.
 - Piano: nothing is dropped (Transkun is the specialist).
 - Every part: when a fast line is thinned, a note both models heard outlasts an equal one.
 
@@ -284,6 +285,18 @@ decides the exact time.
 
 **Without a transcription** the three-band audio detector is used.
 
+**Hand-charter drum habits** (`charter/drumHands.ts`, revision 18)
+
+| Habit | Rule |
+|---|---|
+| One pad per thumb | A two-pad hit is kick or snare (left) plus crash, tom or hi-hat (right). Kick + snare together is one snare; tom + crash is one crash |
+| Toms step across lanes | When the song uses two or more tom heights (4+ hits for the lowest), the higher ones take the hi-hat's lane and the lowest stays on the tom lane. The same on 4 and 5 lanes |
+| Fills are single notes | A tom chord with another strike under 170 ms away becomes the tom alone. A crash keeps its chord |
+| Fill rolls stay even | A long run down the toms is eased to steady 8ths like a roll on one pad |
+| A ridden crash keeps time | 4+ crashes a beat or less apart, with kick and snare under them: a chord on the bar line only. Elsewhere kick and snare win and the crash fills the gaps, placed like a hi-hat |
+
+Not changed by these: the analysis-only fallback and the built-in demo songs.
+
 **Two thumbs** (`drumThumbs`): kick and snare are the left thumb; hi-hat, tom and crash
 the right; a two-pad hit takes both. The same split applies to 4 and 5 lanes (the middle
 pad of five counts as right), so a chart still plays when shown at the other lane count.
@@ -299,7 +312,10 @@ their weakest strikes: the bar line, beats, crashes and backbeat go last. A repe
 groove loses the same notes every time; only in fills does loudness decide.
 
 **Harder tiers** add a drum accent only where the transcription has a second piece, and
-no added drum note may ask one thumb for two strikes under 140 ms apart.
+no added drum note may ask one thumb for two strikes under 140 ms apart. On charts of
+revision 18 or later (`HAND_DRUMS_REVISION`) the accent must be for the other thumb, and
+high toms use the same lane as in Standard. Older saved charts keep their old
+arrangements until "Update chart" is pressed.
 
 These are tuned on synthesized drums with known notes, not on real separated stems.
 
@@ -356,7 +372,7 @@ hand-made reduction instead of merging lane numbers. Times, ids and note count n
   moves as possible go flat. A bar that uses four frets or fewer keeps every move.
 - 4 to 5: each bar spreads out so the middle lane is used, keeping the contour.
 - Chords keep a fixed shape: `[0,2] [1,3] [2,4]` on 5 lanes is `[0,1] [1,2] [2,3]` on 4.
-- Drums keep a fixed lane per piece (crash joins tom on 4 lanes).
+- Drums keep a fixed lane per piece (crash joins the low tom on 4 lanes; high toms share the hi-hat's lane).
 - Repeated bars always look identical.
 
 A shared song's chart is now used at either lane count, so everyone plays the sharer's notes.
