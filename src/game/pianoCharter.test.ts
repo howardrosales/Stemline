@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { chartSongFromAudio } from './charter';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
-import { PIANO_LIMITS, melodyNote, pianoHarmony, pianoStrokes } from './charter/piano';
+import { PIANO_LIMITS, melodyNote, pianoHarmony, pianoHold, pianoStrikes, pianoStrokes } from './charter/piano';
+import type { Slot } from './charter/pitched';
 import { getEffectiveLane } from './engine';
 import { arrangements } from './tiers';
 import type { ChartNote, HighwaySong, LaneCount } from './types';
@@ -238,5 +239,84 @@ test('off-beat chords thin the same way every bar, at exactly the pumping distan
   for (const x of touches(notes)) {
     const eighth = Math.round((x.t - START) / (beat / 2));
     assert.equal(x.lanes.length, eighth % 2 ? 1 : 2, `8th ${eighth}`);
+  }
+});
+
+for (const lanes of [4, 5] as const) {
+  test(`quarter-note piano chords are taps, not back-to-back sustains, on ${lanes} lanes`, () => {
+    const quarters = () => [0, 1, 2, 3].flatMap((b) => [48, 60, 64, 67].map((p) => ({ b, len: 0.9, p })));
+    const { notes } = play(100, quarters, lanes);
+    assert.ok(touches(notes).length >= BARS * 4);
+    assert.equal(notes.filter((n) => n.type === 'hold').length, 0);
+  });
+
+  test(`held piano chords are sustained and let go in time on ${lanes} lanes`, () => {
+    const halves = () => [0, 2].flatMap((b) => [48, 64, 67].map((p) => ({ b, len: 1.9, p })));
+    const { notes, beat } = play(90, halves, lanes);
+    const list = [...notes].sort((a, b) => a.spotTime - b.spotTime);
+    const holds = list.filter((n) => n.type === 'hold');
+    assert.ok(holds.length >= BARS * 3, `${holds.length} holds`);
+    for (const n of holds) {
+      const next = list.find((m) => m.spotTime > n.spotTime + 0.01);
+      // Half a beat to get both thumbs back, less the few ms a note may move.
+      if (next) assert.ok(next.spotTime - (n.spotTime + n.length) >= beat * 0.45, `release before ${next.spotTime}`);
+    }
+  });
+}
+
+test('a released key is a tap even while another hand keeps the stem ringing', () => {
+  const part = () => [{ b: 0, len: 3.8, p: 36 }, { b: 0, len: 0.2, p: 72 }, { b: 2, len: 0.2, p: 76 }];
+  const { notes } = play(90, part, 5);
+  assert.ok(notes.length >= BARS * 2);
+  assert.equal(notes.filter((n) => n.type === 'hold').length, 0);
+});
+
+test('piano sustain length needs a held key, room to let go and a ringing stem', () => {
+  assert.equal(pianoHold(0.9, 3, 4, 1, false), 0, 'a quarter is a tap');
+  assert.equal(pianoHold(2, 3, 4, 1, false), 2, 'no longer than the key');
+  assert.equal(pianoHold(3, 1.5, 4, 1, false), 1.5, 'no longer than it is heard');
+  assert.equal(pianoHold(3, 3, 2, 1, false), 1.75);
+  assert.equal(pianoHold(3, 3, 2, 1, true), 1.5, 'a chord lets go earlier');
+  assert.equal(pianoHold(3, 3, 1, 1, true), 0, 'too short to be worth holding');
+});
+
+test('a chord with its bass note doubled on top is read by the top key', () => {
+  assert.equal(melodyNote([57, 60, 64, 69]), 69);
+  assert.equal(melodyNote([57, 60, 64, 69], false), 64, 'older charts keep their reading');
+  assert.equal(melodyNote([60, 72]), 60, 'a bare octave is one note');
+});
+
+test('a soft attack both models heard still counts as confirmed', () => {
+  // No audio peak anywhere: the keys switch the notes on.
+  const slots: Slot[] = [0, 1].map((i) => ({
+    i, t: 1 + i * 0.5, strength: 0, level: 1, on: false, chord: false, root: -1, heard: false,
+  }));
+  pianoStrikes(slots, [
+    { onset: 1, offset: 1.4, pitch: 60, velocity: 80, agree: 2 },
+    { onset: 1.5, offset: 1.9, pitch: 62, velocity: 80, agree: 1 },
+  ], 0.5, 0.25);
+  assert.deepEqual(slots.map((s) => [s.on, s.confirmed]), [[true, true], [true, false]]);
+});
+
+test('harder tiers still build on both older and new piano charts', () => {
+  const beat = 0.6;
+  // A C E A on every beat, with the 8th between them free for a harder tier.
+  const events: SourceEvent[] = Array.from({ length: BARS * 8 }, (_, i) => START + (i * beat) / 2).flatMap(
+    (onset) => [57, 60, 64, 69].map((pitch) => ({ onset, offset: onset + 0.2, pitch, velocity: 80 })),
+  );
+  const notes: ChartNote[] = Array.from({ length: BARS * 4 }, (_, i) => ({
+    id: `s${i}`, stem: 'piano', spotTime: START + i * beat, lane: 3, type: 'tap', length: 0,
+  }));
+  for (const chartRevision of [20, 21]) {
+    const song = {
+      id: `voicing${chartRevision}`, title: 't', artist: 'a', bpm: 100, duration: START + BARS * 4 * beat + 1,
+      sections: [], nativeLaneCount: 5, chartRevision,
+      beats: Array.from({ length: BARS * 4 + 1 }, (_, i) => START + i * beat),
+      downbeats: Array.from({ length: BARS }, (_, i) => START + i * 4 * beat),
+      stems: { drums: [], bass: [], guitar: [], piano: notes },
+    } as HighwaySong;
+    const encore = arrangements(song, () => ({ piano: events })).songs[2];
+    assert.ok(encore, `there is a harder tier at revision ${chartRevision}`);
+    assert.ok(notes.every((n) => encore.stems.piano.some((m) => m.id === n.id)));
   }
 });

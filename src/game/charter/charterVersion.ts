@@ -5,7 +5,7 @@ export const CHARTER_VERSION = 2;
  * Smaller improvements to the engines (timing, drum pieces, note detection). Saved tracks are
  * NOT re-charted for these, so their best scores stay; the song card offers it.
  */
-export const CHART_REVISION = 20;
+export const CHART_REVISION = 21;
 /**
  * First revision with the two-thumb drum habits (`drumHands.ts`). Harder tiers
  * follow them only on charts made with them, so older tracks and their tier
@@ -24,3 +24,9 @@ export const BASS_HANDS_REVISION = 19;
  * on charts made with them, for the same reason as above.
  */
 export const GUITAR_CHORDS_REVISION = 20;
+/**
+ * First revision where a piano chord voicing with its root doubled on top is
+ * read by that top key, and sustains follow the key release. The harder tiers
+ * read the keys the new way only on charts made with it.
+ */
+export const PIANO_KEYS_REVISION = 21;

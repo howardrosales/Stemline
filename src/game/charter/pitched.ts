@@ -18,7 +18,7 @@
  *
  * The bass profile is also `mono`, and adds the rules in `bass.ts`. The piano
  * profile is `keys`, and adds the rules in `piano.ts`: its transcription decides
- * which notes exist.
+ * which notes exist, and its key releases decide the sustains.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
 import {
@@ -29,7 +29,7 @@ import { Voicing, chordShapeMap, decideVoicedChords, isLegato, strokeAt, voicing
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
 import { easeChordStreams, hasSecondOpinion, opinionAt } from './handRules';
-import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes } from './piano';
+import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoHold, pianoLanes, pianoStrikes } from './piano';
 
 export type PitchedStem = 'guitar' | 'bass' | 'piano';
 
@@ -94,7 +94,7 @@ export const PROFILES: Record<PitchedStem, Profile> = {
     threshold: 0.1, minAttack: 1.2, attackMix: 0.4, sixteenthPenalty: 0.6, sixteenthFloor: 0.4,
     ringStrength: 2.2, gate: 0.25, consensus: 0.4,
     chords: 'poly', voice: 'high', eventAssist: true, minSlotGap: 1,
-    holdMinBeats: 0.9, holdGapBeats: 1, ringFloor: 0.2, centredLanes: true, keys: true, limits: PIANO_LIMITS,
+    holdMinBeats: 0.9, holdGapBeats: 1.5, ringFloor: 0.2, centredLanes: true, keys: true, limits: PIANO_LIMITS,
   },
 };
 
@@ -109,6 +109,10 @@ export interface Slot {
   dyad?: boolean;
   /** Piano: how many different notes this bar struck here. */
   keys?: number;
+  /** Piano: how long the melody key stays down (s). */
+  keySec?: number;
+  /** Piano: how long the chord stays down, melody and bottom key together (s). */
+  chordSec?: number;
   /** midi pitch, -1 unknown */
   root: number;
   /** This very bar has some sign of a note here (transcribed, or a clear peak). */
@@ -608,6 +612,13 @@ export function finishPitched(
         if (quiet > 5) break;
       }
       const ring = (j - quiet) / FPS - s.t;
+      // Piano: the released key ends the note, however long the pedal or another
+      // hand keeps the stem ringing.
+      if (profile.keys && events.length) {
+        const chord = lanes[k].length > 1;
+        const held = (chord ? s.chordSec : s.keySec) ?? 0;
+        return { t: s.t, lanes: lanes[k], len: pianoHold(held, ring, gap, period, chord), chord };
+      }
       const room = gap - period * 0.25;
       const fillsGap = ring >= Math.min(gap * 0.85, period * 6);
       if (fillsGap && ring >= period * profile.holdMinBeats) len = Math.min(ring, room, 11 * period);

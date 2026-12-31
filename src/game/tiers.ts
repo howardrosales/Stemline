@@ -21,7 +21,7 @@
  */
 import { getEffectiveLane } from './engine';
 import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
-import { BASS_HANDS_REVISION, HAND_DRUMS_REVISION } from './charter/charterVersion';
+import { BASS_HANDS_REVISION, HAND_DRUMS_REVISION, PIANO_KEYS_REVISION } from './charter/charterVersion';
 import { highTomTest } from './charter/drumHands';
 import { drumLanes, eventKind } from './charter/drums';
 import { DRUM_LIMITS, drumThumbs } from './charter/drumPlayability';
@@ -238,7 +238,12 @@ interface Candidate {
  * is the loudest note's; 'low' takes the lowest string of that stroke and 'top'
  * the melody key (what a guitar or piano note's lane is laid out by).
  */
-function candidatesFor(events: readonly SourceEvent[], grid: Grid, voice?: 'low' | 'top'): Candidate[] {
+function candidatesFor(
+  events: readonly SourceEvent[],
+  grid: Grid,
+  voice?: 'low' | 'top',
+  voiced = true
+): Candidate[] {
   if (!events.length || !grid.lines.length) return [];
   const { lineTimes } = grid;
   const reach = Math.min(SNAP_SEC, (grid.beatSec / 4) * 0.45);
@@ -280,7 +285,7 @@ function candidatesFor(events: readonly SourceEvent[], grid: Grid, voice?: 'low'
           (voice === 'low'
             ? lowestString(list, loudest.onset)
             : voice === 'top'
-              ? topKey(list, loudest.onset)
+              ? topKey(list, loudest.onset, voiced)
               : loudest.pitch) ?? null,
         classes,
       };
@@ -288,11 +293,11 @@ function candidatesFor(events: readonly SourceEvent[], grid: Grid, voice?: 'low'
 }
 
 /** Melody key struck with the note at `onset`. */
-function topKey(events: readonly SourceEvent[], onset: number): number | undefined {
+function topKey(events: readonly SourceEvent[], onset: number, voiced: boolean): number | undefined {
   const pitches = events.flatMap((e) =>
     e.pitch !== undefined && Math.abs(e.onset - onset) <= STROKE_SEC ? [e.pitch] : []
   );
-  return pitches.length ? melodyNote(pitches) : undefined;
+  return pitches.length ? melodyNote(pitches, voiced) : undefined;
 }
 
 /** Lowest pitch struck with the note at `onset`. */
@@ -463,7 +468,9 @@ function arrangeStem(
   const played = stem === 'bass' ? dropBassOvertones(cleanBassEvents(events, trust)) : events;
   const fretted = stem === 'guitar';
   const keys = stem === 'piano';
-  const candidates = candidatesFor(played, grid, fretted ? 'low' : keys ? 'top' : undefined);
+  // Read piano voicings the way this song's Standard chart was made.
+  const voiced = (song.chartRevision ?? 0) >= PIANO_KEYS_REVISION;
+  const candidates = candidatesFor(played, grid, fretted ? 'low' : keys ? 'top' : undefined, voiced);
   // Read the kit the way this song's Standard drum chart was made.
   const handDrums = (song.chartRevision ?? 0) >= HAND_DRUMS_REVISION;
   const isHighTom = stem === 'drums' && handDrums ? highTomTest(played) : () => false;
@@ -559,7 +566,7 @@ function arrangeStem(
         .sort((a, b) => Math.abs(a.onset - o.t) - Math.abs(b.onset - o.t))[0];
       if (!e) continue;
       if (fretted) addAnchor(o.t, lowestString(pitched, e.onset)!, o.notes[0].lane);
-      else if (keys) addAnchor(o.t, topKey(pitched, e.onset)!, o.notes[0].lane);
+      else if (keys) addAnchor(o.t, topKey(pitched, e.onset, voiced)!, o.notes[0].lane);
       else for (const n of o.notes) addAnchor(n.spotTime, e.pitch!, n.lane);
     }
   }

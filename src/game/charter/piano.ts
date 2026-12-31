@@ -7,6 +7,7 @@
  *   - the two hands merely coinciding is a two-thumb hit only on the strong
  *     beats (or when it is hit hard), so chords stay an event;
  *   - quiet accompaniment is left off the off-16ths, accents survive thinning;
+ *   - a sustain is a key that was really held down, never just a ringing stem;
  *   - chords use one thumb each side; single notes are hand positions, shared
  *     with bass and guitar (`bass.ts`), as are the two-thumb speed limits.
  */
@@ -22,11 +23,47 @@ export const PIANO_LIMITS: SpeedLimits = { ...BASS_LIMITS };
 /** Off-beat chords closer than this to another chord become single notes (s). */
 const CHORD_PUMP_SEC = 0.3;
 
-/** The note that carries the tune: the highest, ignoring an octave doubling or ghost. */
-export function melodyNote(pitches: readonly number[]): number {
+/** A sustain needs the key held at least this long (beats). */
+const HOLD_KEY_BEATS = 1.2;
+/** A sustain that would end up shorter than this is a tap (beats). */
+const HOLD_MIN_BEATS = 0.9;
+/** Rest between letting go and the next note (beats). A chord lifts both thumbs. */
+const RELEASE_BEATS = { single: 0.25, chord: 0.5 } as const;
+
+/**
+ * The note that carries the tune: the highest. A bare octave on top (nothing
+ * struck between the two) is a doubling or a ghost and is ignored. With other
+ * keys between them it is the top of a chord voicing (A C E A), and it counts.
+ * `voiced: false` is the older reading, for charts made before
+ * `PIANO_KEYS_REVISION`.
+ */
+export function melodyNote(pitches: readonly number[], voiced = true): number {
   const sorted = [...pitches].sort((a, b) => a - b);
-  for (let k = sorted.length - 1; k >= 0; k--) if (!sorted.includes(sorted[k] - 12)) return sorted[k];
+  for (let k = sorted.length - 1; k >= 0; k--) {
+    const top = sorted[k];
+    const doubled = sorted.includes(top - 12) && !(voiced && sorted.some((p) => p > top - 12 && p < top));
+    if (!doubled) return top;
+  }
   return sorted[sorted.length - 1] ?? -1;
+}
+
+/** How long the longest key of this pitch stays down (s); 0 when unknown. */
+function keyDown(keys: readonly SourceEvent[], pitch: number): number {
+  let longest = 0;
+  for (const e of keys) if (e.pitch === pitch) longest = Math.max(longest, (e.offset ?? e.onset) - e.onset);
+  return longest;
+}
+
+/**
+ * Sustain length (s) for a struck note or chord, 0 for a tap. All times in
+ * seconds: `held` is how long the key stays down, `ring` how long the stem is
+ * heard, `gap` the time to the next note.
+ */
+export function pianoHold(held: number, ring: number, gap: number, period: number, chord: boolean): number {
+  if (held < period * HOLD_KEY_BEATS) return 0;
+  const room = gap - period * (chord ? RELEASE_BEATS.chord : RELEASE_BEATS.single);
+  const len = Math.min(held, ring, room, 11 * period);
+  return len >= period * HOLD_MIN_BEATS ? len : 0;
 }
 
 /** Keys this close to the loudest one of a grid line are struck with it (s). */
@@ -131,6 +168,12 @@ export function pianoStrikes(
     s.accent = s.on && mark === 'accent';
     s.root = s.on ? melodyNote(pitches) : -1;
     s.keys = s.on ? noteCount(pitches) : 0;
+    // Both models heard a key of this stroke: it outlasts an unsure one when thinning.
+    s.confirmed = s.on && keys.some((e) => (e.agree ?? 0) >= 2);
+    // A single note is held as long as its melody key; a chord only while the
+    // bottom key is down too.
+    s.keySec = s.on ? keyDown(keys, s.root) : 0;
+    s.chordSec = s.on ? Math.min(s.keySec, keyDown(keys, Math.min(...pitches))) : 0;
     const shape = s.on ? shapeOfKeys(pitches) : { chord: false, dyad: false };
     s.chord = shape.chord;
     s.dyad = shape.dyad;

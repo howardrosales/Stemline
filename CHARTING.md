@@ -170,8 +170,17 @@ checkpoint does not extend offsets by the sustain pedal.
   top note alone. No chord sits inside or opens a 16th run, and an off-beat chord within
   0.3 s of another chord becomes a single (measured in whole 16ths, so every bar thins the
   same way).
-- **Melody on top:** the highest key names the lane; an octave doubling or ghost on top
-  is ignored.
+- **Melody on top:** the highest key names the lane. A bare octave on top (nothing struck
+  between the two) is a doubling or ghost and is ignored; with keys between them it is the
+  top of a voicing (`A C E A`) and counts.
+- **Sustains are held keys.** A note is held only when its key stays down at least 1.2 beats
+  (the melody key; for a chord, the bottom key too), the stem is still heard, and the next
+  note is at least 1.5 beats away. You let go 1/4 beat before the next note, 1/2 beat after
+  a chord. A ringing pedal or another hand never makes one, so quarter-note playing is all
+  taps. A sustain that would be under 0.9 beat is a tap. Without a transcription the
+  audio's ring decides.
+- **Both models agree:** a stroke with an `agree: 2` key outlasts an unsure one when a fast
+  line is thinned, soft attacks included.
 - **Dynamics:** as bass (quiet notes leave the off-16ths, accents outlast neighbours),
   judged per stroke so a soft inner voice does not mark its chord.
 - **Speed limits** (`PIANO_LIMITS`): the same as bass. Above about 136 BPM, 16ths are too
@@ -185,6 +194,11 @@ checkpoint does not extend offsets by the sustain pedal.
   a key in one repeat (two different notes left).
 - **Harder tiers** keep hand positions: an added note takes the lane its pitch already
   has in that bar, or is left out.
+- **Kaggle data used:** `events.piano` (onset, offset, pitch, velocity, `agree`), `beats`,
+  `downbeats`, `bpm` and `sections`. Not used: `candidates`, `stemEnergy`, `beatCheck`,
+  `presence`.
+- **Saved charts** get these rules only through "Update chart"; their harder tiers keep the
+  older top-key reading until then (`PIANO_KEYS_REVISION`).
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.
 
 ## Backing audio (never charted)
