@@ -207,7 +207,7 @@ const MAX_SUSTAIN_BEATS = 11;
 const PLACE_SLACK_SEC = 0.06;
 
 /** Release room before the next strike: more when a thumb has to land again. */
-function releaseRoom(lanes: readonly number[], next: readonly number[] | undefined, period: number): number {
+export function releaseRoom(lanes: readonly number[], next: readonly number[] | undefined, period: number): number {
   const busy = lanes.length > 1 || (next !== undefined && (next.length > 1 || next.includes(lanes[0])));
   return Math.max(period * 0.25, busy ? BUSY_RELEASE_SEC : RELEASE_SEC);
 }
@@ -267,7 +267,7 @@ export function guitarSustains(hits: readonly Slot[], lanes: readonly number[][]
 }
 
 /** The sustain ends on the 16th line nearest its release, inside `room`. */
-function onLine(lines: readonly number[], s: Slot, len: number, room: number): number {
+export function onLine(lines: readonly number[], s: Slot, len: number, room: number): number {
   let j = s.i;
   while (j + 1 < lines.length && lines[j + 1] - s.t <= Math.min(room, len + (lines[j + 1] - lines[j]) * 0.5) + 0.005) j++;
   const snapped = lines[j] - s.t;
@@ -275,7 +275,7 @@ function onLine(lines: readonly number[], s: Slot, len: number, room: number): n
   return snapped >= len * 0.8 ? snapped : len;
 }
 
-interface Planned {
+export interface Planned {
   len: number;
   heard: number;
   room: number;
@@ -287,11 +287,11 @@ interface Planned {
  * the copies do. A copy is only lent a sustain it can nearly be heard playing,
  * so a palm-muted verse of an open chorus riff stays taps.
  */
-function alikeInRepeats(
+export function alikeInRepeats(
   hits: readonly Slot[],
   lanes: readonly number[][],
   plan: Planned[],
-  { phase, patterns }: SustainContext,
+  { phase, patterns }: Pick<SustainContext, 'phase' | 'patterns'>,
 ): void {
   const length = patterns?.length ?? 16;
   const origin = patterns?.starts[0] ?? phase * 4;

@@ -229,8 +229,8 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const placed = new Map<StemId, { from: Strike[]; to: Strike[] }>();
   const place = (stem: StemId, strikes: Strike[]) => {
     let to = placeOnAttacks(strikes, input.pcm[stem]!, events[stem] ?? [], grid);
-    // Guitar: moving onto the attacks must not eat the room to let go.
-    if (stem === 'guitar') to = guitarReleases(to, grid.period);
+    // Guitar and bass: moving onto the attacks must not eat the room to let go.
+    if (stem === 'guitar' || stem === 'bass') to = guitarReleases(to, grid.period);
     placed.set(stem, { from: strikes, to });
     stems[stem] = toNotes(stem, to, input.duration, input.laneCount);
   };

@@ -13,6 +13,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/feel.ts` | Straight or swung off-beats, and the tempo of each passage |
 | `src/game/charter/handRules.ts` | Calm sections, second opinion, chord streams |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano (one pipeline, one profile each) |
+| `src/game/charter/bass.ts`, `bassSustains.ts` | Bass cleanup, speed limits, hand positions; bass sustains |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
@@ -146,7 +147,7 @@ Bass and piano (`eventAssist` in `charter/pitched.ts`) also use it to:
 - keep a new pitch played over a level that never drops (otherwise read as ringing);
   bass adds the rules in the next section;
 - hold a long written note that is heard ringing, even when a rest follows
-  (at least 1.2 beats);
+  (at least 1.2 beats; bass has its own rules under **Bass rules**);
 - stop repeated bars from adding a note this bar shows no sign of.
 
 Without a transcription these parts chart from the audio, as before.
@@ -259,6 +260,22 @@ Bass only; the other parts have their own rules.
   five counts for either thumb. Slower lines are not moved.
 - **No hidden jacks:** a third fast strike on one lane steps to the lane beside it, the way
   its pitch went. This also holds when a chart is viewed on the other lane count.
+- **Sustains** (revision 24, `bassSustains.ts`). A hold needs the next note at least 1.4
+  beats away.
+  - *Two witnesses.* A written note of 1.2 beats or more is held while the stem is still
+    heard, down to 10% of its attack, so a fading whole note is not cut off early. A ring
+    that fills the gap also makes a hold. A written offset alone never does.
+  - *No transcription for the note:* it is held when the ring stays over 25% of its attack
+    for 1.2 beats.
+  - *One string.* The hold ends where the next written note starts, including one Standard
+    leaves out (a ghost or a thinned 16th). A long note reported in joined same-pitch
+    pieces with no new pluck counts as one; an overlapping note with no audible attack is
+    ignored.
+  - *Muted plucks* (written under half a beat) stay taps, whatever rings behind them.
+  - *Time to let go, no stubs, grid, repeats:* as guitar, but with a slightly lower
+    minimum. A 16th and at least 0.12 s before the next note (0.18 s when the same lane
+    is next); at least 0.4 s and 0.65 beat; the end sits on a 16th line; identical bars hold alike.
+- **Saved charts** get these sustains only through "Update chart" (`CHART_REVISION` 24).
 - **Saved charts** made before revision 19 keep their other-lane-count view and harder
   tiers until "Update chart" is used (`BASS_HANDS_REVISION`).
 - **Kaggle data used:** `events.bass` (onset, offset, pitch, velocity, `agree`), `beats`,

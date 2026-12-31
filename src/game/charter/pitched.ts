@@ -16,7 +16,8 @@
  * act as a second witness: it confirms quiet notes, new pitches under a ringing
  * one and written sustains, and repeated bars may not gain an unheard note.
  *
- * The bass profile is also `mono`, and adds the rules in `bass.ts`. The piano
+ * The bass profile is also `mono`, and adds the rules in `bass.ts` and the
+ * sustains in `bassSustains.ts`. The piano
  * profile is `keys`, and adds the rules in `piano.ts`: its transcription decides
  * which notes exist, and its key releases decide the sustains.
  */
@@ -25,6 +26,8 @@ import {
   BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed, stepAside,
 } from './bass';
 import type { SpeedLimits } from './bass';
+import { dropBassOvertones } from './bass';
+import { bassSustains } from './bassSustains';
 import {
   QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, strokeAt, voicingOf,
 } from './guitar';
@@ -654,6 +657,30 @@ export function finishPitched(
       period: (k) => periodAt(hits[k]),
       ring: (k, gap, floor = profile.ringFloor) => ringOf(hits[k], gap, periodAt(hits[k]), floor),
       written: (k) => writtenLength(sorted, hits[k].t),
+    });
+  }
+
+  // Bass: the sustain is the note as played (`bassSustains.ts`).
+  if (profile.mono) {
+    const struck = (t: number) => {
+      const c = Math.round(t * FPS);
+      let peak = 0;
+      for (let i = Math.max(0, c - 4); i <= Math.min(f.flux.length - 1, c + 4); i++) {
+        peak = Math.max(peak, (1 - profile.attackMix) * f.flux[i] + profile.attackMix * f.attack[i]);
+      }
+      return peak > profile.minAttack;
+    };
+    return bassSustains(hits, lanes, {
+      lines: grid.lines,
+      phase,
+      patterns,
+      holdGapBeats: profile.holdGapBeats,
+      holdMinBeats: profile.holdMinBeats,
+      ringFloor: profile.ringFloor,
+      period: (k) => periodAt(hits[k]),
+      ring: (k, gap, floor) => ringOf(hits[k], gap, periodAt(hits[k]), floor),
+      events: dropBassOvertones(sorted),
+      struck,
     });
   }
 
