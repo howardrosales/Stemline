@@ -55,6 +55,15 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+function isServerBundle(urlPath: string): boolean {
+  try {
+    const file = path.posix.basename(path.posix.normalize(decodeURIComponent(urlPath)));
+    return file.toLowerCase().startsWith('server.cjs');
+  } catch {
+    return true; // not a readable path, so nothing to serve
+  }
+}
+
 async function start() {
   if (process.env.NODE_ENV !== 'production' && !process.argv[1]?.endsWith('server.cjs')) {
     const { createServer } = await import('vite');
@@ -63,7 +72,8 @@ async function start() {
   } else {
     const dist = path.resolve(process.cwd(), 'dist');
     // The bundled server sits in dist/ too; never hand it out.
-    app.use((req, res, next) => (req.path.startsWith('/server.cjs') ? res.sendStatus(404) : next()));
+    // Judged on the file the path resolves to: /%73erver.cjs and //server.cjs are it too.
+    app.use((req, res, next) => (isServerBundle(req.path) ? res.sendStatus(404) : next()));
     app.use(express.static(dist));
     app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
   }
