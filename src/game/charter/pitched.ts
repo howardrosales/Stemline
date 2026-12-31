@@ -21,7 +21,9 @@
  * which notes exist.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
-import { BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed } from './bass';
+import {
+  BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed, stepAside,
+} from './bass';
 import type { SpeedLimits } from './bass';
 import { Voicing, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
@@ -396,7 +398,10 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
           // A transcribed bass, guitar or lead note keeps its own pitch (that is the
           // chord change or turnaround); only a transcriber slip is corrected.
           const own = ownNote && m.root >= 0;
-          if (top && top[1] * 2 >= onCount && (!own || isSlip(m, top[0]))) m.root = top[0];
+          // Bass: a pitch both models heard in this very bar is no slip. It is
+          // the octave pop or turnaround the player is listening for.
+          const sure = profile.mono && own && m.confirmed;
+          if (top && top[1] * 2 >= onCount && !sure && (!own || isSlip(m, top[0]))) m.root = top[0];
         }
       }
     }
@@ -541,6 +546,13 @@ function breakLaneRuns(hits: Slot[], lanes: number[][], laneCount: number, limit
   }
 }
 
+/** Bass lanes: hand positions laid out for two thumbs, with no hidden jacks. */
+function monoLanes(hits: Slot[], laneCount: number, phase: number, patterns?: PatternBars): number[][] {
+  const home = homeLane(hits, laneCount, true);
+  const placed = bassLanes(hits, laneCount, phase, home, patterns, BASS_LIMITS, true).map(([lane]) => lane);
+  return stepAside(hits, placed, laneCount, (k) => hits[k].root >= hits[k - 1].root).map((lane) => [lane]);
+}
+
 /** Longest transcribed note starting at t, 0 when there is none. */
 function writtenLength(events: SourceEvent[], t: number): number {
   let longest = 0;
@@ -596,7 +608,7 @@ export function finishPitched(
   }
   if (profile.keys) decidePianoChords(hits, phase, patterns);
   const lanes = profile.mono
-    ? bassLanes(hits, laneCount, phase, homeLane(hits, laneCount, true), patterns)
+    ? monoLanes(hits, laneCount, phase, patterns)
     : profile.fretted
       ? frettedLanes(hits, laneCount, phase, profile.limits!, patterns)
       : profile.keys

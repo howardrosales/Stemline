@@ -21,7 +21,7 @@
  */
 import { getEffectiveLane } from './engine';
 import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
-import { HAND_DRUMS_REVISION } from './charter/charterVersion';
+import { BASS_HANDS_REVISION, HAND_DRUMS_REVISION } from './charter/charterVersion';
 import { highTomTest } from './charter/drumHands';
 import { drumLanes, eventKind } from './charter/drums';
 import { DRUM_LIMITS, drumThumbs } from './charter/drumPlayability';
@@ -459,7 +459,8 @@ function arrangeStem(
   const rules = TIER_RULES[tier];
   const native = song.nativeLaneCount ?? 5;
   // A bass line is one note at a time: overtones are neither notes nor accents.
-  const played = stem === 'bass' ? dropBassOvertones(cleanBassEvents(events)) : events;
+  const trust = (song.chartRevision ?? 0) >= BASS_HANDS_REVISION;
+  const played = stem === 'bass' ? dropBassOvertones(cleanBassEvents(events, trust)) : events;
   const fretted = stem === 'guitar';
   const keys = stem === 'piano';
   const candidates = candidatesFor(played, grid, fretted ? 'low' : keys ? 'top' : undefined);

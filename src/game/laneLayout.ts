@@ -10,6 +10,8 @@
  * No note is added, removed or moved in time, and ids are unchanged. Repeated
  * bars always come out identical, because a bar's layout depends only on itself.
  */
+import { stepAside } from './charter/bass';
+import { BASS_HANDS_REVISION } from './charter/charterVersion';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from './types';
 
@@ -109,7 +111,9 @@ export function relaneNotes(
   from: LaneCount,
   to: LaneCount,
   stem: StemId,
-  downbeats: readonly number[]
+  downbeats: readonly number[],
+  /** Bass: break up fast runs that only exist because two lanes merged. */
+  noJacks = false
 ): ChartNote[] {
   const inRange = notes.map((n) => ({ ...n, lane: Math.max(0, Math.min(from - 1, n.lane)) }));
   const drums = stem === 'drums';
@@ -149,6 +153,17 @@ export function relaneNotes(
       });
     }
   }
+  if (noJacks && stem === 'bass') {
+    // `out` is in time order, one note per line: a bass line is monophonic.
+    const before = new Map(inRange.map((n) => [n.id, n.lane]));
+    const lanes = stepAside(
+      out.map((n) => ({ t: n.spotTime })),
+      out.map((n) => n.lane),
+      to,
+      (k) => before.get(out[k].id)! >= before.get(out[k - 1].id)!
+    );
+    lanes.forEach((lane, k) => (out[k].lane = lane));
+  }
   return enforceTwoThumbs(out, to);
 }
 
@@ -166,8 +181,9 @@ export function laneView(song: HighwaySong, laneCount: LaneCount): HighwaySong {
   let view = views.get(source);
   if (!view) {
     const stems = { ...source.stems };
+    const noJacks = (source.chartRevision ?? 0) >= BASS_HANDS_REVISION;
     for (const stem of SPATIAL_STEM_ORDER) {
-      stems[stem] = relaneNotes(source.stems[stem], native, laneCount, stem, source.downbeats);
+      stems[stem] = relaneNotes(source.stems[stem], native, laneCount, stem, source.downbeats, noJacks);
     }
     view = { ...source, nativeLaneCount: laneCount, stems };
     views.set(source, view);

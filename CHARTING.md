@@ -197,12 +197,14 @@ of the beat grid. Older `analysis.json` files that list `events.other` are read 
 ## Bass rules (`charter/bass.ts`, the `mono` profile)
 Bass only; the other parts have their own rules.
 
-- **One note at a time:** overlapping transcribed notes are cleaned first (loudest wins,
-  the lower pitch on a tie), and the nearest onset names the pitch.
+- **One note at a time:** overlapping transcribed notes are cleaned first (a note both
+  models heard wins, then the loudest, then the lower pitch), and the nearest onset names
+  the pitch.
 - **Hammer-ons and slides:** a transcribed move to a new pitch on an audible stem is a
   note, even with no audio peak. An octave over a ringing note is treated as an overtone.
 - **Fills and chord changes survive repeats:** a transcribed note a bar really plays is
-  never voted away, and keeps its own pitch (only an octave slip is corrected).
+  never voted away, and keeps its own pitch. Only an octave slip is corrected, and an
+  octave both models heard is not a slip: it is played up the neck, to the right.
 - **Ghost notes** (transcribed velocity under 45% of the loud notes both before and after,
   3 s each way) are left off the off-16ths, and a repeated bar cannot vote them back.
   A change of section level marks nothing; equal velocities mark nothing.
@@ -216,7 +218,19 @@ Bass only; the other parts have their own rules.
 - **Hand positions:** within a bar, the same note is the same lane and a higher note is
   further right. The same set of notes gets the same lanes all song. A bar with one or two
   notes too many lets notes a whole step or less apart share a lane (so the root does not
-  move, mostly on 4 lanes); otherwise it is split.
+  move, mostly on 4 lanes); otherwise it is split. Melodic motion comes before lane
+  consistency, so a turnaround that climbs higher may move that whole bar down.
+- **Two thumbs:** two different notes played less than 170 ms apart straddle the middle of
+  the highway where the pitch order allows (root left, fifth right). The middle lane of
+  five counts for either thumb. Slower lines are not moved.
+- **No hidden jacks:** a third fast strike on one lane steps to the lane beside it, the way
+  its pitch went. This also holds when a chart is viewed on the other lane count.
+- **Saved charts** made before revision 19 keep their other-lane-count view and harder
+  tiers until "Update chart" is used (`BASS_HANDS_REVISION`).
+- **Kaggle data used:** `events.bass` (onset, offset, pitch, velocity, `agree`), `beats`,
+  `downbeats`, `bpm` and `sections`. Not used on purpose: `candidates` (notes only the
+  second model heard) and `stemEnergy` (the stem is measured directly). A transcribed
+  offset alone never makes a sustain: the ring must also be heard.
 - **Harder tiers** (`game/tiers.ts`) read the same cleaned events, without overtones. An
   added single note takes the lane its pitch already has in that bar, or is left out; no
   fast run on one lane is longer than in Standard. Two-thumb accents still use a second lane.

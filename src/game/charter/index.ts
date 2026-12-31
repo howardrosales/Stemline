@@ -206,7 +206,7 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
 
   const grid = sharedGrid(playing, input);
   const events: SongChartInput['events'] = { ...input.events };
-  if (events.bass) events.bass = cleanBassEvents(events.bass);
+  if (events.bass) events.bass = cleanBassEvents(events.bass, true);
   const detected = playing
     .filter(([stem]) => stem !== 'drums')
     .map(([stem, f]) => ({

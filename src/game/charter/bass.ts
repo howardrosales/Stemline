@@ -42,8 +42,12 @@ const SAME_ONSET_SEC = 0.045;
  * A bass line sounds one note at a time. Where the transcription reports
  * several at once, the extras are overtones or ghosts: the loudest is kept, the
  * lower one on a tie (the fundamental).
+ *
+ * With `trustAgreement`, a note both transcription models heard (same pitch,
+ * `agree: 2`) is kept over a louder one that only one model heard.
  */
-export function cleanBassEvents(events: readonly SourceEvent[]): SourceEvent[] {
+export function cleanBassEvents(events: readonly SourceEvent[], trustAgreement = false): SourceEvent[] {
+  const both = (e: SourceEvent) => (trustAgreement && (e.agree ?? 0) >= 2 ? 1 : 0);
   const sorted = events
     .filter((e) => Number.isFinite(e.onset))
     .sort((a, b) => a.onset - b.onset || (a.pitch ?? 0) - (b.pitch ?? 0));
@@ -57,7 +61,9 @@ export function cleanBassEvents(events: readonly SourceEvent[]): SourceEvent[] {
     }
     const kept = out[out.length - 1];
     const louder = (e.velocity ?? 80) - (kept.velocity ?? 80);
-    if (louder > 0 || (louder === 0 && (e.pitch ?? 0) < (kept.pitch ?? 0))) out[out.length - 1] = e;
+    const surer = both(e) - both(kept);
+    const wins = surer ? surer > 0 : louder > 0 || (louder === 0 && (e.pitch ?? 0) < (kept.pitch ?? 0));
+    if (wins) out[out.length - 1] = e;
   }
   return out;
 }
@@ -315,6 +321,43 @@ function shareLanes(
   return groups;
 }
 
+/** Which thumb plays a lane: 0 left, 1 right, undefined for the middle of five. */
+function thumbOf(lane: number, laneCount: number): 0 | 1 | undefined {
+  if (laneCount % 2 && lane === (laneCount - 1) / 2) return undefined;
+  return lane < laneCount / 2 ? 0 : 1;
+}
+
+/** Cost of a fast pair of different notes that one thumb would have to play alone. */
+const ONE_THUMB_COST = 0.6;
+
+/**
+ * Bass: a note that would be a third fast strike on one lane steps to the lane
+ * beside it, the way its pitch went. Two hand positions meeting mid-run can
+ * otherwise put different pitches on one lane, and it reads (and plays) as a
+ * repeat of one note.
+ */
+export function stepAside<T extends { t: number }>(
+  hits: readonly T[],
+  lanes: readonly number[],
+  laneCount: number,
+  /** True when note `k` is at least as high as the one before it. */
+  rises: (k: number) => boolean,
+  limits: SpeedLimits = BASS_LIMITS,
+): number[] {
+  const out = [...lanes];
+  let run = 1;
+  for (let k = 1; k < hits.length; k++) {
+    const same = hits[k].t - hits[k - 1].t < limits.fastGap && out[k] === out[k - 1];
+    run = same ? run + 1 : 1;
+    if (run <= limits.maxRepeat) continue;
+    const lane = out[k];
+    const step = rises(k) ? 1 : -1;
+    out[k] = lane + step >= 0 && lane + step < laneCount ? lane + step : lane - step;
+    run = 1;
+  }
+  return out;
+}
+
 /**
  * Lanes for a bass line, bar by bar. All the notes of a bar share one hand
  * position (higher note, further right; same note, same lane), and the same set
@@ -329,6 +372,8 @@ export function bassLanes(
   home: (pitch: number) => number,
   patterns?: PatternBars,
   limits: SpeedLimits = BASS_LIMITS,
+  /** Bass only: fast pairs straddle the two thumbs where the contour allows. */
+  twoThumbs = false,
 ): number[][] {
   const length = patterns?.length ?? 16;
   const origin = patterns?.starts[0] ?? phase * 4;
@@ -353,6 +398,13 @@ export function bassLanes(
     const key = groups.map((g) => g.join('+')).join(',');
     let map = chosen.get(key);
     if (map) return map;
+    // Each different pair of notes this bar plays back to back, fast.
+    const pairs = new Map<string, [number, number]>();
+    for (let k = from + 1; twoThumbs && k < hits.length && barOf(hits[k].i) === barOf(hits[from].i); k++) {
+      const [a, b] = [pitches[k - 1], pitches[k]];
+      if (a === b || !set.includes(a) || !set.includes(b) || hits[k].t - hits[k - 1].t >= limits.fastGap) continue;
+      pairs.set(a < b ? `${a}:${b}` : `${b}:${a}`, [a, b]);
+    }
     let best: number[] = [];
     let bestCost = Infinity;
     for (const spots of positions(groups.length, laneCount)) {
@@ -369,6 +421,11 @@ export function bassLanes(
           if (wide !== lanes[i] - lanes[i - 1] > 1) cost += 0.6;
         }
       });
+      for (const [a, b] of pairs.values()) {
+        const [x, y] = [lanes[set.indexOf(a)], lanes[set.indexOf(b)]];
+        const thumb = thumbOf(x, laneCount);
+        if (x !== y && thumb !== undefined && thumb === thumbOf(y, laneCount)) cost += ONE_THUMB_COST;
+      }
       cost /= Math.sqrt(set.length);
       // The move into this position must go the way the pitch goes.
       const first = pitches[from];
