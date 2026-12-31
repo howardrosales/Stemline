@@ -28,7 +28,7 @@ function playing(notes: ChartNote[]): EngineState {
     beats: [],
     downbeats: [0, 2, 4],
     sections: [{ start: 0, end: 20, label: 'verse' }],
-    stems: { drums: [], bass: [], guitar: notes, piano: [], other: [] },
+    stems: { drums: [], bass: [], guitar: notes, piano: [] },
   };
   return { ...createInitialState(song, 5, 1), phase: 'playing' };
 }

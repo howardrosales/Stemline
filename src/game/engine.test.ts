@@ -63,7 +63,6 @@ function makeFixtureSong(): HighwaySong {
         { id: 'g4', stem: 'guitar', spotTime: 2.0, lane: 4, type: 'hold', length: 0.8, chordId: 'c2' },
       ],
       piano: [],
-      other: [],
     },
   };
 }
@@ -351,7 +350,6 @@ test('hasVisibleNotesForCountdown checks pending and active notes at resume time
         { id: 'far1', stem: 'guitar', spotTime: 10.0, lane: 2, type: 'tap', length: 0 },
       ],
       piano: [],
-      other: [],
     },
   };
 
@@ -467,7 +465,7 @@ test('start countdown holds the highway with a run-up for charts that open at 0:
       beats: [],
       downbeats: [],
       sections: [],
-      stems: { drums: notes('drums', drums), bass: notes('bass', bass), guitar: [], piano: [], other: [] },
+      stems: { drums: notes('drums', drums), bass: notes('bass', bass), guitar: [], piano: [] },
     });
   };
   assert.equal(at([0]), START_RUNWAY_SEC);

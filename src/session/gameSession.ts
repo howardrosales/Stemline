@@ -164,7 +164,7 @@ export interface LaunchOptions {
 export function hasAudioToDecode(bundle: PlayableSongBundle): bundle is RealStemSongBundle {
   return (
     'audioBuffers' in bundle &&
-    (Object.keys(bundle.audioBuffers).length > 0 || Boolean(bundle.backingAudio))
+    (Object.keys(bundle.audioBuffers).length > 0 || Object.keys(bundle.backingTracks ?? {}).length > 0)
   );
 }
 

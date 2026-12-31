@@ -44,7 +44,7 @@ export function savedTrackEntry(bundle: RealStemSongBundle): ZipBatchSongEntry {
     title: shareTitle(bundle.song.title),
     analysis: { ...(bundle.analysis ?? rebuildAnalysis(bundle)), ...(chart ? { chart } : {}) },
     stemAudio: bundle.audioBuffers,
-    backingAudio: bundle.backingAudio,
+    backingTracks: bundle.backingTracks,
   };
 }
 
@@ -81,7 +81,7 @@ export async function buildShareZip(entry: ZipBatchSongEntry, title: string): Pr
   ];
   const audio: Array<[string, AudioSourceData | undefined]> = [
     ...Object.entries(entry.stemAudio),
-    ['vocals', entry.backingAudio],
+    ...Object.entries(entry.backingTracks ?? {}),
   ];
   for (const [name, source] of audio) {
     if (!source) continue;

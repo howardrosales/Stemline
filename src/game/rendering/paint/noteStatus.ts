@@ -11,7 +11,6 @@ function perStem(make: (stem: StemId) => Uint8Array): Record<StemId, Uint8Array>
     bass: make('bass'),
     guitar: make('guitar'),
     piano: make('piano'),
-    other: make('other'),
   };
 }
 

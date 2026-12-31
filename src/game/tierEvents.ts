@@ -14,6 +14,7 @@ const DRUM_CLASS: Record<NonNullable<SynthEvent['drumKind']>, number> = {
 export function demoEvents(synth: DemoSongBundle['synthEvents']): TierEvents {
   const out: TierEvents = {};
   for (const e of synth) {
+    if (e.stem === 'backing') continue;
     const event: SourceEvent = {
       onset: e.time,
       offset: e.time + e.duration,

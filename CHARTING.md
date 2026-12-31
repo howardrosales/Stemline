@@ -10,10 +10,9 @@ fallback when a stem has no audio or cannot be decoded.
 |---|---|
 | `src/game/charter/index.ts` | Shared beat grid, silent-stem detection, engine dispatch |
 | `src/game/charter/modelGrid.ts` | Beat This output to beat grid and bar lines |
-| `src/game/charter/pitched.ts` | Guitar, bass, piano, other (one pipeline, one profile each) |
+| `src/game/charter/pitched.ts` | Guitar, bass, piano (one pipeline, one profile each) |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
-| `src/game/charter/other.ts` | Synth / string / pad lead-line rules |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
@@ -82,13 +81,12 @@ Built-in demo songs keep their hand-written charts.
 ## Note timing (`charter/timing.ts`)
 The 16th-note grid decides which notes exist. The audio decides when: each strike moves
 onto the attack next to its grid line (at most 45 ms), falling back to the transcribed
-onset, then to the grid. Soft parts ("other") ask the transcription first. Beat lines
-follow the notes on them.
+onset, then to the grid. Beat lines follow the notes on them.
 
-## Bass, piano and other: the transcription as second witness
+## Bass and piano: the transcription as second witness
 Guitar finds its notes in the audio; how the transcription shapes them is under
 **Guitar rules**.
-Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
+Bass and piano (`eventAssist` in `charter/pitched.ts`) also use it to:
 
 - keep a transcribed note in a quiet passage (half the usual loudness gate);
 - keep a new pitch played over a level that never drops (otherwise read as ringing);
@@ -96,8 +94,6 @@ Bass, piano and other (`eventAssist` in `charter/pitched.ts`) also use it to:
 - hold a long written note that is heard ringing, even when a rest follows
   (at least 1.2 beats);
 - stop repeated bars from adding a note this bar shows no sign of.
-
-What "other" adds on top is under **Other rules**.
 
 Without a transcription these parts chart from the audio, as before.
 
@@ -137,48 +133,12 @@ checkpoint does not extend offsets by the sustain pedal.
   has in that bar, or is left out.
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.
 
-## Other rules (`charter/other.ts`, the `lead` profile)
-Synths, strings, pads, winds and anything the separator could not name, charted as one
-lead line. It reads the Harmonica notes of the separator's own `other` stem; the audio
-is the exported residual (mix minus the five named stems), so it also holds bleed.
-
-- **Only transcribed notes** are charted. With no transcription at all the part is charted
-  by ear. If the transcriber ran and found nothing, or judged the stem silent
-  (`engines.other` in `analysis.json`, no events), it gets no highway: what is left is bleed.
-  A failed transcription has no `engines` entry and is charted by ear.
-- **Clean-up:** the same pitch reported twice is one note (keeping the louder velocity and
-  the later end); a note under 40% of the loudest velocity struck with it is a ghost or
-  bleed and is dropped, so it cannot steer the lane from on top; an octave, twelfth or
-  double octave struck together with a lower note is its overtone. One note always remains,
-  so clean-up never removes a moment from the chart.
-- **Constant lag:** soft attacks can leave the whole transcription 30-100 ms behind (or
-  ahead of) the grid. When the notes near the 8th lines agree on one offset (at least 8 of
-  them, 60% within 25 ms) it is removed before notes are placed. Swing does not agree and
-  is left alone. Note timing still asks for the onsets as heard.
-- **Re-strikes:** a written note with a clear attack of its own is kept even when the level
-  never drops (a synth pulse over a pad). A held note that the transcriber merely splits has
-  no attack and stays one note.
-- **Dynamics:** as piano, per stroke: ghost notes are left off the off-16ths and accents
-  outlast their neighbours when a line is thinned.
-- **Density follows seconds:** 16ths are kept where one lasts 0.17 s or more (88 BPM and
-  slower), otherwise notes are at least an 8th apart. Where two notes are too close, the
-  bar line wins, then the beat, then the 8th, so a pickup never removes a downbeat.
-  Standard also obeys `BASS_LIMITS`.
-- **Fills survive repeats:** a transcribed note a bar really plays is never voted away
-  and keeps its own pitch (only an octave slip is corrected).
-- **Lanes:** hand positions, as piano (`pianoLanes`): within a bar the same note is the
-  same lane and a higher note is further right; repeated bars get identical lanes.
-- **Chord stabs:** three or more different notes with 0.3 s clear on both sides, struck on
-  a bar line or accented on a beat, are one hit for each thumb. Every other stroke is a
-  single note (its top). Repeated bars agree on which strokes are accents.
-- **Sustains** end at most half a beat after the transcribed note does (pieces of one long
-  note are joined), however long the stem keeps sounding. A note written shorter than
-  three quarters of a beat is a tap, whatever the reverb does.
-- **Harder tiers** keep hand positions, as piano does.
-- **Not measured yet:** checked on synthesized tones, not on real separated `other` stems
-  or real Harmonica output.
-- **Velocity** is relative only. The `x-large` checkpoint the script uses has a velocity
-  head; a checkpoint without one writes the same value everywhere, which marks nothing.
+## Backing audio (never charted)
+`vocals.*` and `other.*` (synths, strings and whatever else the separator could not name)
+play behind the highway at the backing level. They have no notes, no chip and no venue.
+They still count as music when finding where a song starts and ends, and `other` still
+sets the loudness scale used to tell a real stem from separation bleed. Neither is part
+of the beat grid. Older `analysis.json` files that list `events.other` are read without it.
 
 ## Bass rules (`charter/bass.ts`, the `mono` profile)
 Bass only; the other parts have their own rules.
@@ -294,7 +254,7 @@ changes bump `CHART_REVISION` instead: the song card offers "Update chart" per s
 
 ## Miss and recovery feel (Guitar Hero style)
 - Missed note or dropped sustain: the part you are playing is cut completely.
-  No filter, no added sound. Backing and other stems carry on.
+  No filter, no added sound. Backing and the remaining stems carry on.
 - Bad strum (tap with no note): a short clank, and the part is cut.
   Not counted as a miss. Ignored during the countdown, while holding a sustain,
   and for an extra finger on a note or chord just hit.
@@ -308,11 +268,11 @@ Tuning constants are at the top of `src/audio/engine/mixer.ts`.
 ## What has been validated
 - Guitar: the earlier "382/382 identical on I Love Rock N Roll" check no longer applies.
   The guitar rules above intentionally change chords, lanes and density (revision 9).
-- Bass, piano, other, drums: measured on 14 Slakh2100 multitrack songs
+- Bass, piano, drums: measured on 14 Slakh2100 multitrack songs
   (sample-library renders with exact MIDI), with exact, degraded and no
   transcription. Not yet tuned against real separated stems or real Harmonica
   output, so judge them by ear on your own songs.
-- Drum charts are unchanged by the bass / piano / other rules above.
+- Drum charts are unchanged by the bass / piano rules above.
 - The bass rules were checked on synthesized bass lines with known notes (speed limits,
   lane consistency, legato, ghost notes), not yet on real separated stems.
 

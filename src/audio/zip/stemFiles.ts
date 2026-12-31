@@ -1,5 +1,6 @@
-/** Picks the stem and vocal audio out of a song's files. */
+/** Picks the stem and backing audio out of a song's files. */
 import { SPATIAL_STEM_ORDER, StemId } from '../../game/types';
+import { BACKING_IDS, BackingTracks } from '../../model/bundle';
 import { getBaseName } from './paths';
 import type { ZipEntry } from './types';
 
@@ -13,16 +14,20 @@ function findStemEntry(entries: ZipEntry[], stemName: string): ZipEntry | undefi
   return undefined;
 }
 
-/** Reads every stem present, one at a time, then the vocals as backing audio. */
+/** Reads every stem present, one at a time, then the backing audio. */
 export async function readStemAudio<T>(
   entries: ZipEntry[],
   read: (entry: ZipEntry) => Promise<T>
-): Promise<{ stems: Partial<Record<StemId, T>>; backing: T | undefined }> {
+): Promise<{ stems: Partial<Record<StemId, T>>; backing: BackingTracks<T> | undefined }> {
   const stems: Partial<Record<StemId, T>> = {};
   for (const stem of SPATIAL_STEM_ORDER) {
     const entry = findStemEntry(entries, stem);
     if (entry) stems[stem] = await read(entry);
   }
-  const vocals = findStemEntry(entries, 'vocals');
-  return { stems, backing: vocals ? await read(vocals) : undefined };
+  const backing: BackingTracks<T> = {};
+  for (const id of BACKING_IDS) {
+    const entry = findStemEntry(entries, id);
+    if (entry) backing[id] = await read(entry);
+  }
+  return { stems, backing: Object.keys(backing).length ? backing : undefined };
 }

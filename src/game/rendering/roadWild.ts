@@ -31,7 +31,7 @@ const MAX_TRUNK_TILT = 0.34;
 const SIDES = [-1, 1] as const;
 
 /** Each venue's material bends differently: iron and ivory stay straight. */
-const SUPPLENESS: Record<StemId, number> = { drums: 0.15, bass: 1, guitar: 0.55, piano: 0.3, other: 1 };
+const SUPPLENESS: Record<StemId, number> = { drums: 0.15, bass: 1, guitar: 0.55, piano: 0.3 };
 
 export interface WildFrame {
   songTime: number;

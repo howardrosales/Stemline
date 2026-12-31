@@ -1,4 +1,4 @@
-# Stemline Backend v3.1 — Kaggle (Dual T4 · Single OR Batch · 6 Stems w/ Vocals · Compact Bundle)
+# Stemline Backend v3.2 — Kaggle (Dual T4 · Single OR Batch · 4 Playable Stems + Backing · Compact Bundle)
 # Setup: Settings -> Accelerator: GPU T4 x2 | Internet: ON | Upload 1 or many songs via Add Input / Upload
 # Run unattended with "Save Version -> Save & Run All" so no idle time is billed.
 #
@@ -7,7 +7,8 @@
 #   Beats      : Beat This! final0, official package (official mel + post-processing)
 #   Drums      : ADT_STR setting-tau-0.8 (exported as General MIDI)
 #   Piano      : Transkun V2 (piano specialist)
-#   Bass/Gtr/Other : Harmonica x-large
+#   Bass/Gtr   : Harmonica x-large
+#   Backing    : vocals + "other" are exported as audio only (played in-game, never charted)
 #   Structure  : SongFormer
 
 ########################################################################
@@ -92,8 +93,8 @@ BATCH_LIMIT = 0            # 0 = process ALL discovered songs; set e.g. 2 for a 
 MAX_SECONDS = 0            # 0 = full song; set e.g. 30 for quick tests
 
 SEPARATION_OVERLAP = 2     # 2 = the checkpoint's own setting; 4 = slightly smoother, ~2x separation time
-OTHER_AS_RESIDUAL = True   # exported other = mix - the other 5 stems, so muting/unmuting in-game sums back to the song
-RUN_HARMONICA = True       # Pitched transcription (bass, guitar, other; piano if PIANO_ENGINE="harmonica")
+OTHER_AS_RESIDUAL = True   # backing "other" = mix - the other 5 stems, so the in-game mix sums back to the song
+RUN_HARMONICA = True       # Pitched transcription (bass, guitar; piano if PIANO_ENGINE="harmonica")
 PIANO_ENGINE = "transkun"  # "transkun" (piano specialist) or "harmonica"
 RUN_ADT_STR = True         # Drum transcription (Pierfrancesco/adt-str setting-tau-0.8)
 RUN_SONGFORMER = True      # Macro song structure (ASLP-lab/SongFormer -> intro/verse/chorus/bridge/etc.)
@@ -179,7 +180,7 @@ from huggingface_hub import hf_hub_download, snapshot_download
 
 ROFORMER_STEM_ORDER = ["bass", "drums", "other", "vocals", "guitar", "piano"]
 ALL_EXPORT_STEMS = ("drums", "bass", "guitar", "piano", "other", "vocals")
-PITCHED_STEMS = ("bass", "guitar", "piano", "other")
+PITCHED_STEMS = ("bass", "guitar", "piano")
 
 # The SW checkpoint's original uploader deleted the account, so try several mirrors and verify hashes.
 # You can also attach BS-Rofo-SW-Fixed.ckpt as a Kaggle input to be independent of all of them.
@@ -511,7 +512,7 @@ def compute_stem_beat_energy(wav_paths: dict, beats: list, duration_s: float) ->
         if len(diffs) > 0:
             med_beat = float(np.median(diffs))
     out = {}
-    for stem_name in ("drums", "bass", "guitar", "piano", "other"):
+    for stem_name in ("drums", "bass", "guitar", "piano"):
         data, _sr = sf.read(str(wav_paths[stem_name]), dtype="float32")
         mono = data.mean(axis=1) if data.ndim == 2 else data
         n_samp = len(mono)
@@ -583,7 +584,7 @@ for sp in target_songs:
         "slug": slug, "title": title, "sourceFile": p.name, "sourcePath": str(p), "dir": song_dir,
         "duration": 0.0, "bpm": 120.0, "tempoStable": False, "beatsPerBar": 4,
         "beats": [], "downbeats": [], "sections": [], "stemEnergy": {},
-        "events": {"drums": [], "bass": [], "guitar": [], "piano": [], "other": []},
+        "events": {"drums": [], "bass": [], "guitar": [], "piano": []},
         "wavPaths": {}, "transcribePaths": {}, "midiPaths": {}, "engines": {}, "presence": {},
         "modelsRun": [], "silent": set(), "encodeFutures": {}, "stemGain": 1.0,
     })
@@ -641,19 +642,17 @@ def save_songformer_input(job: dict, mono_24k: np.ndarray):
 
 def postprocess_song(job: dict, mix: np.ndarray, sources: np.ndarray, t_song: float):
     stems = {name: sources[i] for i, name in enumerate(ROFORMER_STEM_ORDER)}
-    model_other = stems["other"]
     if OTHER_AS_RESIDUAL:
         stems["other"] = mix - (stems["drums"] + stems["bass"] + stems["guitar"] + stems["piano"] + stems["vocals"])
 
     # ONE shared gain keeps the stem balance intact (per-stem scaling would change the in-game mix)
-    peak = max(float(np.max(np.abs(a))) for a in [*stems.values(), model_other])
+    peak = max(float(np.max(np.abs(a))) for a in stems.values())
     gain = min(1.0, 0.99 / max(peak, 1e-9))
     job["stemGain"] = round(gain, 5)
 
     mix_db = loud_level_db(mix)
     for name in ALL_EXPORT_STEMS:
-        # Judge presence on what the model itself heard, not on the residual
-        level = loud_level_db(model_other if name == "other" else stems[name])
+        level = loud_level_db(stems[name])
         silent = bool(level < SILENCE_DBFS or level - mix_db < SILENCE_REL_DB)
         if silent and SKIP_SILENT_STEMS:
             job["silent"].add(name)
@@ -666,11 +665,6 @@ def postprocess_song(job: dict, mix: np.ndarray, sources: np.ndarray, t_song: fl
         job["encodeFutures"][name] = encode_pool.submit(
             encode_bundle_audio, name, out_wav, AUDIO_FORMAT, AUDIO_BITRATE
         )
-
-    if OTHER_AS_RESIDUAL:
-        other_in = job["dir"] / "_other_model.wav"
-        sf.write(str(other_in), (model_other * gain).T, TARGET_SR, subtype="PCM_16")
-        job["transcribePaths"]["other"] = other_in
 
     mix_mono = job["dir"] / "_mix_mono.npy"
     np.save(str(mix_mono), mix.mean(axis=0).astype(np.float32))
@@ -1054,7 +1048,7 @@ def gpu0_lane():
 def gpu1_lane() -> dict:
     # Wait for SongFormer to EXIT before anything else touches GPU1
     results = collect_songformer(sf_handle) if sf_handle else {}
-    if dual and RUN_HARMONICA and harmonica_tasks.qsize() >= 3:
+    if dual and RUN_HARMONICA and harmonica_tasks.qsize() >= 2:
         try:
             run_harmonica_queue(dev1)
         except Exception as exc:
@@ -1123,7 +1117,6 @@ with zipfile.ZipFile(BUNDLE_ZIP, "w", compression=zipfile.ZIP_STORED, allowZip64
                 "bass": RUN_HARMONICA,
                 "guitar": RUN_HARMONICA,
                 "piano": RUN_HARMONICA or use_transkun,
-                "other": RUN_HARMONICA,
             }
             missing = [s for s, wanted in expected.items() if wanted and s not in job["engines"]]
             analysis = {

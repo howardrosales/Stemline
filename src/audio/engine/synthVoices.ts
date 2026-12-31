@@ -286,7 +286,7 @@ export function playSynthEvent(
       return pluck(ctx, dest, GUITAR, freq, when, duration, gain);
     case 'piano':
       return pianoKey(ctx, dest, freq, when, duration, gain);
-    case 'other':
+    case 'backing':
       return padNote(ctx, dest, freq, when, duration, gain);
   }
 }

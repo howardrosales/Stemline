@@ -100,7 +100,8 @@ export async function validateBundle(size: number, read: ReadRange): Promise<Bun
       throw new BundleError(`${entry.name} is not a real audio file.`);
     }
   }
-  const stemCount = audio.filter((e) => !e.name.startsWith('vocals.')).length;
+  // Vocals and the accompaniment are backing audio, not parts anyone plays.
+  const stemCount = audio.filter((e) => !/^(vocals|other)\./.test(e.name)).length;
   if (stemCount === 0) throw new BundleError('Bundle has no playable stems.');
 
   return {

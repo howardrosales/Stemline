@@ -4,12 +4,12 @@ import { Grid, SourceEvent, Strike, maxIn, median, percentile } from './common';
 import { PROFILES, PitchedStem, Slot, detectSlots, finishPitched } from './pitched';
 import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
-import { alignOtherEvents, cleanOtherEvents } from './other';
 import { alignBeats, placeOnAttacks } from './timing';
 import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './modelGrid';
 import { enforceTwoThumbs } from '../twoThumbs';
 import { SongBounds, analyseBounds, mixDown } from '../songBounds';
 import type { ChartNote, LaneCount, SongSection, StemId } from '../types';
+import type { BackingTracks } from '../../model/bundle';
 
 export interface SongChartInput {
   /** Mono PCM at 22 050 Hz for every stem that has audio. */
@@ -21,10 +21,8 @@ export interface SongChartInput {
   downbeats: number[];
   duration: number;
   laneCount: LaneCount;
-  /** Stems the transcriber ran on (or judged silent): no events there means no notes. */
-  transcribed?: StemId[];
-  /** Vocals PCM: never charted, but it counts as music when finding the start and end. */
-  backing?: Float32Array;
+  /** Backing PCM: never charted, but it counts as music when finding the start and end. */
+  backing?: BackingTracks<Float32Array>;
   /** SongFormer structure, a second witness for where the song starts and ends. */
   sections?: SongSection[];
   /** Only find the start and end (for tracks charted before that was measured). */
@@ -157,21 +155,23 @@ function toNotes(stem: StemId, strikes: Strike[], duration: number, laneCount: L
 
 export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId) => void): SongChartResult {
   const bounds = analyseBounds(
-    mixDown([...Object.values(input.pcm), input.backing]),
+    mixDown([...Object.values(input.pcm), ...Object.values(input.backing ?? {})]),
     SR,
     input.sections ?? [],
     input.duration,
   );
   if (input.measureOnly) return { stems: {}, beats: [], downbeats: [], bpm: input.bpm, bounds };
   const stems: Partial<Record<StemId, ChartNote[]>> = {};
-  const order: StemId[] = ['guitar', 'bass', 'drums', 'piano', 'other'];
+  const order: StemId[] = ['guitar', 'bass', 'drums', 'piano'];
   const levels = order.map((stem) => {
     const pcm = input.pcm[stem];
     if (pcm) stems[stem] = [];
     return { stem, loud: pcm ? quickLoudness(pcm) : 0 };
   });
   // A stem far quieter than the loudest one is bleed from the separation model.
-  const loudest = Math.max(0, ...levels.map((l) => l.loud));
+  // The accompaniment is a separated part too, so it still sets that scale.
+  const accompaniment = input.backing?.other ? quickLoudness(input.backing.other) : 0;
+  const loudest = Math.max(accompaniment, ...levels.map((l) => l.loud));
   const playing: Array<[StemId, Features]> = [];
   for (const { stem, loud } of levels) {
     if (loud <= Math.max(SILENCE_RMS * 1.5, loudest * 0.05)) continue;
@@ -184,16 +184,8 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const grid = sharedGrid(playing, input);
   const events: SongChartInput['events'] = { ...input.events };
   if (events.bass) events.bass = cleanBassEvents(events.bass);
-  if (events.other) events.other = cleanOtherEvents(events.other);
-  // Notes are read with the transcriber's constant lag taken out; timing below
-  // still asks for the onsets as they were heard.
-  const heardOther = events.other;
-  if (events.other) events.other = alignOtherEvents(events.other, grid.lines, grid.period);
-  // "Other" is what is left of the mix. When the transcriber heard nothing in it,
-  // what the stem still holds is bleed, and charting it would invent notes.
-  const unplayed = (stem: StemId) => stem === 'other' && !events.other?.length && input.transcribed?.includes('other');
   const detected = playing
-    .filter(([stem]) => stem !== 'drums' && !unplayed(stem))
+    .filter(([stem]) => stem !== 'drums')
     .map(([stem, f]) => ({
       stem: stem as PitchedStem,
       f,
@@ -210,9 +202,7 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   // Charted on the grid, then each strike is moved onto the attack it stands for.
   const placed = new Map<StemId, { from: Strike[]; to: Strike[] }>();
   const place = (stem: StemId, strikes: Strike[]) => {
-    const soft = stem !== 'drums' && Boolean(PROFILES[stem as PitchedStem].requireEvent);
-    const onsets = stem === 'other' ? heardOther : events[stem];
-    const to = placeOnAttacks(strikes, input.pcm[stem]!, onsets ?? [], grid, soft);
+    const to = placeOnAttacks(strikes, input.pcm[stem]!, events[stem] ?? [], grid);
     placed.set(stem, { from: strikes, to });
     stems[stem] = toNotes(stem, to, input.duration, input.laneCount);
   };
@@ -229,7 +219,7 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   }
 
   // Beat lines follow the clearest clocks first.
-  const clocks = (['drums', 'guitar', 'bass', 'piano', 'other'] as const).flatMap((s) => placed.get(s) ?? []);
+  const clocks = (['drums', 'guitar', 'bass', 'piano'] as const).flatMap((s) => placed.get(s) ?? []);
   const aligned = alignBeats(grid.beats, clocks);
   const beats = aligned.filter((b) => b >= 0 && b <= input.duration);
   const first = aligned.findIndex((b) => b >= 0);

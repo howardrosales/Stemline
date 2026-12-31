@@ -11,7 +11,7 @@ import type { AnalysisJson, PitchBounds } from './types';
 /** One pitch -> lane scale shared by all pitched stems. */
 export function computeGlobalPitchBounds(analysis: AnalysisJson): PitchBounds {
   const pitches: number[] = [];
-  for (const stem of ['bass', 'guitar', 'piano', 'other'] as const) {
+  for (const stem of ['bass', 'guitar', 'piano'] as const) {
     for (const ev of analysis.events[stem] ?? []) {
       if (Number.isFinite(ev.pitch)) pitches.push(ev.pitch);
     }

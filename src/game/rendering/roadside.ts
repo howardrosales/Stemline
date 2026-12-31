@@ -72,7 +72,6 @@ const MATERIALS: Record<StemId, Materials> = {
   bass: { kerb: ['#8B7CFF', '#1E1A4A'], wall: '#17133C', trim: '#8FE4FF', dusk: [35, 10, 120], dawn: [20, 200, 235] },
   guitar: { kerb: ['#E8503A', '#F6DFB4'], wall: '#3B2028', trim: '#FFD27A', dusk: [120, 25, 120], dawn: [255, 175, 55] },
   piano: { kerb: ['#EAF0F7', '#121820'], wall: '#1D2837', trim: '#CFE4FA', dusk: [50, 40, 125], dawn: [255, 170, 165] },
-  other: { kerb: ['#4FE3B0', '#DDFBF2'], wall: '#0E2C29', trim: '#A8FFE2', dusk: [10, 75, 105], dawn: [150, 105, 255] },
 };
 
 /** Piano kerbs are a keyboard: a black key after these white keys of each octave. */
@@ -96,12 +95,6 @@ export interface RoadFrame {
   /** 0..1 fade used while the highway is muted or on the title screen. */
   presence: number;
   motion: boolean;
-}
-
-/** 0.82..1.18, fixed per tree. */
-function treeSize(beat: number, side: number): number {
-  const n = Math.sin(beat * 12.9898 + side * 4.137) * 43758.5453;
-  return 0.82 + (n - Math.floor(n)) * 0.36;
 }
 
 export class Roadside {
@@ -407,7 +400,7 @@ export class Roadside {
       const surface = this.createSurface(SPRITE_W, SPRITE_H);
       const c = surface.getContext('2d') as Ctx | null;
       const lamp = c ? paintLandmark(c, stem, variant) : { x: 0.5, y: 0.25 };
-      mark = { surface, lampX: lamp.x, lampY: lamp.y, lampScale: lamp.scale ?? 1 };
+      mark = { surface, lampX: lamp.x, lampY: lamp.y };
       this.landmarks.set(key, mark);
     }
     return mark;
@@ -614,9 +607,9 @@ export class Roadside {
         : undefined;
 
       for (const side of SIDES) {
-        // Trees never grow identical: each keeps its own size for as long as it is on screen.
+        // Each post grows with the cell beside it and keeps that size while on screen.
         const vigor = cell ? (side < 0 ? cell.left : cell.right) : 0.45;
-        const size = (stem === 'other' ? treeSize(beat, side) : 1) * (0.84 + 0.36 * vigor);
+        const size = 0.84 + 0.36 * vigor;
         const height = fullHeight * size;
         const width = fullWidth * size;
         const x = g.centerX + side * half * (1 + POST_AT);
@@ -638,7 +631,7 @@ export class Roadside {
         }
 
         const glow =
-          half * (0.2 + 0.16 * hot + 0.08 * this.heat + 0.06 * frame.pulse) * built * mark.lampScale;
+          half * (0.2 + 0.16 * hot + 0.08 * this.heat + 0.06 * frame.pulse) * built;
         ctx.globalAlpha = fade * lights * (0.55 + 0.35 * hot);
         ctx.drawImage(lamp, lampX - glow / 2, lampY - glow / 2, glow, glow);
       }
@@ -685,14 +678,14 @@ export class Roadside {
     for (let i = 0; i < ROWS; i++) this.rise[i] = this.half[i] * WALL_H * this.built(2, this.depth[i]);
 
     for (const side of SIDES) {
-      // The face: solid for the foundry, the deep and the ice; see-through railings elsewhere.
+      // The face: solid for the foundry and the deep; see-through railings elsewhere.
       ctx.beginPath();
       for (let i = 0; i < ROWS; i++) ctx.lineTo(this.edge(g, side, i, WALL_BASE), this.y[i]);
       for (let i = ROWS - 1; i >= 0; i--) {
         ctx.lineTo(this.edge(g, side, i, WALL_BASE + WALL_LEAN), this.y[i] - this.rise[i]);
       }
       ctx.fillStyle = this.fade(ctx, g, mat.wall);
-      ctx.globalAlpha = frame.presence * (open ? 0.45 : stem === 'other' ? 0.72 : 0.95);
+      ctx.globalAlpha = frame.presence * (open ? 0.45 : 0.95);
       ctx.fill();
 
       ctx.strokeStyle = this.fade(ctx, g, mat.trim);
@@ -745,16 +738,9 @@ export class Roadside {
           ctx.stroke();
         } else if (stem === 'guitar') {
           if (onBeat) ctx.fillRect(at(0.5) - half * 0.009, y - h, half * 0.018, h);
-        } else if (stem === 'piano') {
+        } else {
           // Balusters.
           ctx.fillRect(at(0.5) - half * 0.006, y - h, half * 0.012, h);
-        } else {
-          // Ice pickets with rounded caps.
-          ctx.globalAlpha = lights * 0.4;
-          ctx.fillRect(at(0.5) - half * 0.014, y - h * 0.86, half * 0.028, h * 0.86);
-          ctx.beginPath();
-          ctx.arc(at(0.5), y - h * 0.86, half * 0.014, Math.PI, 0);
-          ctx.fill();
         }
         if (onBeat) {
           const size = half * (gold ? 0.075 : 0.055);

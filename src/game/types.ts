@@ -6,7 +6,6 @@ export const SPATIAL_STEM_ORDER: readonly StemId[] = [
   'bass',
   'guitar',
   'piano',
-  'other',
 ] as const;
 
 export const STEM_LABELS: Record<StemId, string> = {
@@ -14,7 +13,6 @@ export const STEM_LABELS: Record<StemId, string> = {
   bass: 'Bass',
   guitar: 'Guitar',
   piano: 'Piano',
-  other: 'Other',
 };
 
 export type NoteStatus = 'pending' | 'holding' | 'hit' | 'missed';

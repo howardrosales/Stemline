@@ -1,7 +1,7 @@
 import { prepareSongInBackground } from '../background/tasks';
 import type { AnalysisJson } from '../game/charting';
 import { LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
-import type { RealStemSongBundle, AudioSourceData } from '../model/bundle';
+import { BACKING_IDS, RealStemSongBundle, AudioSourceData, BackingTracks } from '../model/bundle';
 import type { HighwaySong } from '../game/types';
 import { applyAudioCharts, measureSongBounds } from './audioCharting';
 import { extractStemlineBatchZip, validateAnalysisJson } from './zipLoader';
@@ -76,11 +76,17 @@ async function chartImportedSong(
   identity: { id: string; title: string },
   stemAudio: Partial<Record<StemId, AudioSourceData>>,
   laneCount: LaneCount,
-  backingAudio?: AudioSourceData
+  backingTracks?: BackingTracks
 ): Promise<HighwaySong> {
-  const { song, charted } = await prepareSongInBackground({ analysis, carried, identity, laneCount });
-  if (charted) return measureSongBounds(song, stemAudio, backingAudio);
-  return applyAudioCharts(song, stemAudio, analysis.events, laneCount, backingAudio, analysis);
+  const prepared = await prepareSongInBackground({ analysis, carried, identity, laneCount });
+  const song = prepared.charted
+    ? await measureSongBounds(prepared.song, stemAudio, backingTracks)
+    : await applyAudioCharts(prepared.song, stemAudio, analysis.events, laneCount, backingTracks, analysis);
+  // A song of nothing but vocals and accompaniment has no highway to play.
+  if (SPATIAL_STEM_ORDER.every((stem) => song.stems[stem].length === 0)) {
+    throw new Error('No drums, bass, guitar or piano notes to play in this song.');
+  }
+  return song;
 }
 
 /**
@@ -89,7 +95,7 @@ async function chartImportedSong(
  * - Batch `stemline_batch.zip` (multiple `<slug>/analysis.json` folders + optional `manifest.json`,
  *   or nested `*.zip` song bundles)
  * - Multiple selected `.zip` files at once
- * - Multi-selected unzipped files (`analysis.json` + `{drums,bass,guitar,piano,other,vocals}.*`)
+ * - Multi-selected unzipped files (`analysis.json` + `{drums,bass,guitar,piano}.*` and the backing `{other,vocals}.*`)
  *
  * Uses zero-copy `Blob.slice()` pointers for stored stem audio and yields cooperatively
  * between charting each track so mobile browsers remain smooth during large imports.
@@ -169,13 +175,13 @@ export async function importStemlineBatch(
               { id: nextImportId(entry.slug), title: entry.title },
               entry.stemAudio,
               laneCount,
-              entry.backingAudio
+              entry.backingTracks
             );
             if (titleKey) seenTitles.add(titleKey);
             bundles.push({
               song,
               audioBuffers: entry.stemAudio,
-              backingAudio: entry.backingAudio,
+              backingTracks: entry.backingTracks,
               analysis,
             });
           } catch (err) {
@@ -231,12 +237,11 @@ export async function importStemlineBatch(
   }
 
   const stemAudio: Partial<Record<StemId, AudioSourceData>> = {};
-  let backingAudio: AudioSourceData | undefined;
+  const backing: BackingTracks = {};
 
   for (const file of files) {
-    if (matchesStemFile(file.name, 'vocals')) {
-      backingAudio = file;
-      continue;
+    for (const id of BACKING_IDS) {
+      if (matchesStemFile(file.name, id)) backing[id] = file;
     }
     for (const stem of SPATIAL_STEM_ORDER) {
       if (matchesStemFile(file.name, stem)) {
@@ -248,6 +253,7 @@ export async function importStemlineBatch(
   onProgress?.({ phase: 'charting', current: 1, total: 1, currentTitle: title });
   await yieldToMain();
 
+  const backingTracks = Object.keys(backing).length ? backing : undefined;
   const { chart: carried, ...plain } = analysis;
   const song = await chartImportedSong(
     plain,
@@ -255,11 +261,11 @@ export async function importStemlineBatch(
     { id: nextImportId(title), title },
     stemAudio,
     laneCount,
-    backingAudio
+    backingTracks
   );
   onProgress?.({ phase: 'done', current: 1, total: 1, currentTitle: title });
   return {
-    bundles: [{ song, audioBuffers: stemAudio, backingAudio, analysis: plain }],
+    bundles: [{ song, audioBuffers: stemAudio, backingTracks, analysis: plain }],
     failed: [],
     duplicates: [],
   };

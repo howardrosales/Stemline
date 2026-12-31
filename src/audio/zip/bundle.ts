@@ -23,5 +23,5 @@ export async function extractStemlineBundleZip(
     extractEntryBytes(arrayBuffer, entry)
   );
 
-  return { analysis, stemWavBuffers: stems, backingAudio: backing };
+  return { analysis, stemWavBuffers: stems, backingTracks: backing };
 }

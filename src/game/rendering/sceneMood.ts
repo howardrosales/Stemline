@@ -67,13 +67,6 @@ export const PALETTES: Record<StemId, readonly Palette[]> = {
     P('Winter green', ['#06110F', '#1C453C', '#070E0C'], [150, 230, 200], [170, 255, 220], [220, 235, 255]),
     P('Blood moon', ['#14070A', '#4A1820', '#0D0608'], [255, 110, 100], [255, 130, 110], [255, 200, 170]),
   ],
-  other: [
-    P('Northern green', null, null, [70, 240, 180], [140, 120, 255]),
-    P('Violet storm', ['#08041A', '#261250', '#06050E'], [160, 110, 255], [180, 130, 255], [255, 110, 210]),
-    P('Arctic blue', ['#020B18', '#083A5C', '#040A10'], [80, 190, 255], [100, 210, 255], [190, 255, 230]),
-    P('Solar wind', ['#140610', '#4A1C28', '#0C0608'], [255, 120, 140], [255, 130, 150], [255, 214, 120]),
-    P('Emerald night', ['#020E08', '#0A4024', '#040B07'], [90, 255, 140], [110, 255, 150], [220, 255, 120]),
-  ],
 };
 
 export const WEATHER: Record<StemId, readonly Weather[]> = {
@@ -81,7 +74,6 @@ export const WEATHER: Record<StemId, readonly Weather[]> = {
   bass: ['bubbles', 'fireflies', 'snow', 'clear', 'rising'],
   guitar: ['clear', 'fireflies', 'rain', 'meteors', 'rising'],
   piano: ['snow', 'rain', 'fireflies', 'clear', 'meteors'],
-  other: ['clear', 'snow', 'meteors', 'fireflies', 'rain'],
 };
 
 export const WEATHER_NAMES: Record<Weather, string> = {

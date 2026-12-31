@@ -1,6 +1,6 @@
 /** The chart of a song: the notes on the highway and the timing under them. */
 
-export type StemId = 'drums' | 'bass' | 'guitar' | 'piano' | 'other';
+export type StemId = 'drums' | 'bass' | 'guitar' | 'piano';
 
 export type LaneCount = 4 | 5;
 

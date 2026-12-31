@@ -44,10 +44,6 @@ function makeRealStyleAnalysis(): AnalysisJson {
         { onset: 2.32, offset: 2.40, pitch: 67, velocity: 85 },
       ],
       piano: [],
-      other: [
-        { onset: 0.0, offset: 0.42, pitch: 62, velocity: 92 },
-        { onset: 1.48, offset: 1.9, pitch: 69, velocity: 80 },
-      ],
     },
     stemsReady: true,
     modelsRun: ['bs-roformer-sw-6stem', 'beat-this-final0', 'harmonica-x-large', 'adt-str-tau-0.8'],
@@ -59,7 +55,7 @@ test('buildChartFromAnalysis keeps only populated stems and never makes drums ho
     id: 'som-test',
     title: 'State Of Mind',
   });
-  assert.deepEqual(getAvailableStems(song), ['drums', 'bass', 'guitar', 'other']);
+  assert.deepEqual(getAvailableStems(song), ['drums', 'bass', 'guitar']);
   assert.ok(song.stems.drums.length > 0);
   for (const n of song.stems.drums) {
     assert.equal(n.type, 'tap');

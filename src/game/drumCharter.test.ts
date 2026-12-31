@@ -63,7 +63,7 @@ test('the no-audio chart gives hand percussion no lane', () => {
   const events = Array.from({ length: 8 }, (_, i) => ({ onset: i * 0.5, class: i % 2 ? 54 : 36, velocity: 100 }));
   const song = buildChartFromAnalysis({
     version: 2, duration: 6, bpm: 120, beats: events.map((e) => e.onset), downbeats: [0, 2], sections: [],
-    events: { drums: events, bass: [], guitar: [], piano: [], other: [] },
+    events: { drums: events, bass: [], guitar: [], piano: [] },
   });
   assert.ok(song.stems.drums.length > 0);
   assert.ok(song.stems.drums.every((n) => n.lane === 0));

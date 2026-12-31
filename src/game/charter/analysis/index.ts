@@ -75,7 +75,6 @@ export function buildChartFromAnalysis(
     bass: chart('bass'),
     guitar: chart('guitar'),
     piano: chart('piano'),
-    other: chart('other'),
   };
   for (const stem of SPATIAL_STEM_ORDER) {
     if (stems[stem].length < config.minStemEvents) stems[stem] = [];

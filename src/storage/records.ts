@@ -13,6 +13,7 @@ import {
 import { DrillSpot, markDrilled } from '../game/meta/practice';
 import { bundleArrangements } from '../game/tierEvents';
 import type { PlayableSongBundle } from '../model/bundle';
+import { recordWithoutRetiredStem } from '../model/retiredStem';
 import type { HighwaySong } from '../game/types';
 import type { SongRecord } from '../model/records';
 import { STORAGE_KEYS, songKeys } from './keys';
@@ -33,7 +34,7 @@ export function loadRecords(): RecordsMap {
         Array.isArray(rec.recent) &&
         rec.stemAccuracy
       ) {
-        out[id] = rec;
+        out[id] = recordWithoutRetiredStem(rec);
       }
     }
     return out;

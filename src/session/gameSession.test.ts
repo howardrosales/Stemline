@@ -27,7 +27,6 @@ function chart(notes: Partial<ChartNote>[], duration = 30): HighwaySong {
         ...n,
       })) as ChartNote[],
       piano: [],
-      other: [],
     },
   };
 }

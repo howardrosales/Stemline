@@ -16,8 +16,6 @@ export interface Landmark {
   surface: Surface;
   lampX: number;
   lampY: number;
-  /** Size of the light halo, relative to the other venues' lamps. */
-  lampScale: number;
 }
 
 function poly(c: Ctx, fill: string, points: readonly number[]): void {
@@ -46,7 +44,7 @@ function curve(c: Ctx, color: string, width: number, p: readonly number[]): void
 }
 
 /** Painted for the LEFT side of the road; the right side mirrors it. */
-export function paintLandmark(c: Ctx, stem: StemId, variant: 0 | 1): { x: number; y: number; scale?: number } {
+export function paintLandmark(c: Ctx, stem: StemId, variant: 0 | 1): { x: number; y: number } {
   const th = STEM_THEMES[stem];
   const rim = rgba(th.rail, 0.9);
   const soft = rgba(th.rail, 0.4);
@@ -151,98 +149,29 @@ export function paintLandmark(c: Ctx, stem: StemId, variant: 0 | 1): { x: number
     return { x: 96 / 128, y: 55 / 256 };
   }
 
-  if (stem === 'piano') {
-    // Fluted column carrying a lantern (0) or a three-candle branch (1).
-    poly(c, '#1B2533', [48, 256, 52, 240, 76, 240, 80, 256]);
-    poly(c, '#222F40', [55, 240, 57, 100, 71, 100, 73, 240]);
-    for (const x of [60, 64, 68]) poly(c, soft, [x, 104, x + 1.5, 104, x + 1.5, 238, x, 238]);
-    poly(c, '#2C3B50', [48, 92, 80, 92, 74, 102, 54, 102]);
-    if (variant === 0) {
-      poly(c, '#111823', [46, 48, 82, 48, 76, 92, 52, 92]);
-      poly(c, '#FFE9BC', [52, 54, 76, 54, 71, 86, 57, 86]);
-      poly(c, '#111823', [63, 52, 65, 52, 65, 90, 63, 90]);
-      poly(c, rim, [40, 48, 64, 24, 88, 48]);
-      disc(c, 64, 22, 4, rim);
-      return { x: 0.5, y: 70 / 256 };
-    }
-    curve(c, '#2C3B50', 7, [28, 62, 30, 94, 64, 94]);
-    curve(c, '#2C3B50', 7, [100, 62, 98, 94, 64, 94]);
-    for (const [x, y] of [
-      [28, 62],
-      [64, 50],
-      [100, 62],
-    ]) {
-      poly(c, '#E9F1FA', [x - 4, y, x + 4, y, x + 4, y + 26, x - 4, y + 26]);
-      poly(c, '#FFD37A', [x - 5, y - 4, x, y - 22, x + 5, y - 4, x, y]);
-    }
-    return { x: 0.5, y: 46 / 256 };
-  }
-
+  // Piano.
+  // Fluted column carrying a lantern (0) or a three-candle branch (1).
+  poly(c, '#1B2533', [48, 256, 52, 240, 76, 240, 80, 256]);
+  poly(c, '#222F40', [55, 240, 57, 100, 71, 100, 73, 240]);
+  for (const x of [60, 64, 68]) poly(c, soft, [x, 104, x + 1.5, 104, x + 1.5, 238, x, 238]);
+  poly(c, '#2C3B50', [48, 92, 80, 92, 74, 102, 54, 102]);
   if (variant === 0) {
-    // Aurora crystal cluster: faceted prisms growing out of a snow mound.
-    const prism = (x: number, tipX: number, tipY: number, half: number) => {
-      const shoulder = tipY + half * 1.7;
-      poly(c, '#0B332E', [x - half, 250, tipX - half, shoulder, tipX - half * 0.2, shoulder + 7, x - half * 0.2, 250]);
-      poly(c, '#17614F', [x - half * 0.2, 250, tipX - half * 0.2, shoulder + 7, tipX + half * 0.65, shoulder + 3, x + half * 0.65, 250]);
-      poly(c, '#104A3F', [x + half * 0.65, 250, tipX + half * 0.65, shoulder + 3, tipX + half, shoulder - 3, x + half, 250]);
-      poly(c, '#238069', [tipX, tipY, tipX - half, shoulder, tipX - half * 0.2, shoulder + 7]);
-      poly(c, '#86F2CF', [tipX, tipY, tipX - half * 0.2, shoulder + 7, tipX + half * 0.65, shoulder + 3]);
-      poly(c, '#3FB797', [tipX, tipY, tipX + half * 0.65, shoulder + 3, tipX + half, shoulder - 3]);
-      poly(c, soft, [tipX - half * 0.2, shoulder + 7, tipX + half * 0.05, shoulder + 6, x + half * 0.05, 250, x - half * 0.2, 250]);
-    };
-    prism(36, 18, 148, 12);
-    prism(92, 112, 126, 13);
-    prism(62, 66, 34, 19);
-    prism(48, 38, 108, 11);
-    prism(79, 90, 176, 10);
-    c.fillStyle = '#12403B';
-    c.beginPath();
-    c.ellipse(64, 256, 54, 18, 0, Math.PI, 0);
-    c.fill();
-    curve(c, 'rgba(190,250,232,0.55)', 3, [16, 250, 52, 233, 108, 249]);
-    return { x: 66 / 128, y: 52 / 256, scale: 0.8 };
+    poly(c, '#111823', [46, 48, 82, 48, 76, 92, 52, 92]);
+    poly(c, '#FFE9BC', [52, 54, 76, 54, 71, 86, 57, 86]);
+    poly(c, '#111823', [63, 52, 65, 52, 65, 90, 63, 90]);
+    poly(c, rim, [40, 48, 64, 24, 88, 48]);
+    disc(c, 64, 22, 4, rim);
+    return { x: 0.5, y: 70 / 256 };
   }
-  // Snow-laden northern pine: overlapping bough layers, lit from the road side.
-  poly(c, '#0A1D1B', [57, 256, 60, 212, 68, 212, 71, 256]);
-  // Bottom layer first, so each layer above rests on the one below.
-  for (const [apex, base, half] of [
-    [160, 232, 55],
-    [128, 196, 48],
-    [99, 160, 40],
-    [72, 124, 32],
-    [48, 90, 23],
-    [28, 58, 14],
+  curve(c, '#2C3B50', 7, [28, 62, 30, 94, 64, 94]);
+  curve(c, '#2C3B50', 7, [100, 62, 98, 94, 64, 94]);
+  for (const [x, y] of [
+    [28, 62],
+    [64, 50],
+    [100, 62],
   ]) {
-    const tall = base - apex;
-    // Boughs: two swept flanks and a ragged skirt.
-    c.fillStyle = '#0F3A34';
-    c.beginPath();
-    c.moveTo(64, apex);
-    c.quadraticCurveTo(64 + half * 0.3, apex + tall * 0.7, 64 + half, base);
-    for (let i = 1; i <= 6; i++) {
-      const x = 64 + half - (i * half) / 3;
-      c.lineTo(x + half / 6, base - (i % 2 ? 11 : 9));
-      c.lineTo(x, base + (i === 3 ? 3 : -1));
-    }
-    c.quadraticCurveTo(64 - half * 0.3, apex + tall * 0.7, 64, apex);
-    c.fill();
-    // Snow: a thick scalloped cap, brighter on the side that faces the road.
-    for (const [side, color] of [
-      [-1, 'rgba(104,164,156,0.68)'],
-      [1, 'rgba(182,234,220,0.82)'],
-    ] as const) {
-      const at = (dx: number, dy: number) => [64 + side * half * dx, apex + tall * dy] as const;
-      c.fillStyle = color;
-      c.beginPath();
-      c.moveTo(64, apex);
-      c.quadraticCurveTo(...at(0.28, 0.6), ...at(0.84, 0.9));
-      c.quadraticCurveTo(...at(0.68, 0.92), ...at(0.55, 0.66));
-      c.quadraticCurveTo(...at(0.44, 0.9), ...at(0.28, 0.6));
-      c.quadraticCurveTo(...at(0.16, 0.8), ...at(0, 0.48));
-      c.closePath();
-      c.fill();
-    }
+    poly(c, '#E9F1FA', [x - 4, y, x + 4, y, x + 4, y + 26, x - 4, y + 26]);
+    poly(c, '#FFD37A', [x - 5, y - 4, x, y - 22, x + 5, y - 4, x, y]);
   }
-  disc(c, 64, 27, 3.5, rgba(th.spark, 1));
-  return { x: 0.5, y: 27 / 256, scale: 0.45 };
+  return { x: 0.5, y: 46 / 256 };
 }

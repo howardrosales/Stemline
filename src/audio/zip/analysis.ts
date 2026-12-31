@@ -1,6 +1,7 @@
 /** Checks and tidies a parsed analysis.json. */
 import type { AnalysisJson } from '../../game/charting';
 import { normalizeDrumClasses } from '../../game/drumClasses';
+import { playableOnly } from '../../model/retiredStem';
 import { decodeUtf8 } from './binary';
 import { extractEntryBytes } from './entries';
 import type { ZipEntry } from './types';
@@ -23,7 +24,8 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
       : undefined;
   const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : undefined;
 
-  return normalizeDrumClasses({
+  // Bundles from older scripts also list notes for the backing audio.
+  return normalizeDrumClasses(playableOnly({
     version: obj.version ?? 2,
     ...(title ? { title } : {}),
     duration: obj.duration,
@@ -38,7 +40,7 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
     modelsRun: Array.isArray(obj.modelsRun) ? obj.modelsRun : [],
     ...(obj.drumMap === 'gm' ? { drumMap: 'gm' as const } : {}),
     ...(obj.chart ? { chart: obj.chart } : {}),
-  });
+  }));
 }
 
 export async function readAnalysisEntry(

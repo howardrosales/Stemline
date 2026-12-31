@@ -84,7 +84,7 @@ const levelCache = new WeakMap<HighwaySong, Record<StemId, number>>();
 export function stemLevels(song: HighwaySong): Record<StemId, number> {
   let out = levelCache.get(song);
   if (!out) {
-    out = { drums: 0, bass: 0, guitar: 0, piano: 0, other: 0 };
+    out = { drums: 0, bass: 0, guitar: 0, piano: 0 };
     for (const stem of SPATIAL_STEM_ORDER) out[stem] = stemLevel(song.stems[stem]);
     levelCache.set(song, out);
   }

@@ -4,11 +4,11 @@
  */
 import { holdForForeground } from '../../background/pacing';
 import { SPATIAL_STEM_ORDER, StemId } from '../../game/types';
-import type { AudioSourceData, RealStemSongBundle } from '../../model/bundle';
+import { AudioSourceData, BACKING_IDS, RealStemSongBundle } from '../../model/bundle';
 
 export interface DecodedTrackData {
   stems: Partial<Record<StemId, AudioBuffer>>;
-  backing: AudioBuffer | null;
+  backing: AudioBuffer[];
 }
 
 // Decoded PCM is huge (~20 MB per stem-minute), so the cache is capped by size.
@@ -67,7 +67,7 @@ export function getCachedTrack(songId: string): DecodedTrackData | undefined {
 
 function decodedBytes(data: DecodedTrackData): number {
   let total = 0;
-  for (const buf of [...Object.values(data.stems), data.backing]) {
+  for (const buf of [...Object.values(data.stems), ...data.backing]) {
     if (buf) total += buf.length * buf.numberOfChannels * 4;
   }
   return total;
@@ -100,16 +100,19 @@ async function decodeTrack(
     const buf = bundle.audioBuffers[stem];
     if (buf) jobs.push({ stem, buf });
   }
-  if (bundle.backingAudio) jobs.push({ stem: null, buf: bundle.backingAudio });
+  for (const id of BACKING_IDS) {
+    const buf = bundle.backingTracks?.[id];
+    if (buf) jobs.push({ stem: null, buf });
+  }
 
-  const data: DecodedTrackData = { stems: {}, backing: null };
+  const data: DecodedTrackData = { stems: {}, backing: [] };
   for (let i = 0; i < jobs.length; i += DECODE_BATCH) {
     if (wantedId !== songId) throw new DecodeSuperseded();
     await Promise.all(
       jobs.slice(i, i + DECODE_BATCH).map(async ({ stem, buf }) => {
         const audio = await ctx.decodeAudioData(await readAudioSourceBytes(buf));
         if (stem) data.stems[stem] = audio;
-        else data.backing = audio;
+        else data.backing.push(audio);
       })
     );
   }

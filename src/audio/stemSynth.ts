@@ -116,7 +116,7 @@ export class StemAudioEngine {
   }
 
   /**
-   * Decodes the real stems (.mp3 / .flac / .wav) and optional vocals backing track.
+   * Decodes the real stems (.mp3 / .flac / .wav) and optional backing tracks.
    * One song decodes at a time and a superseded one is abandoned, so rapid switching
    * across tracks stays responsive; repeat requests share the in-flight promise or
    * the cache.

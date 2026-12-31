@@ -22,7 +22,7 @@ test('grades follow accuracy and are capped when too little was played', () => {
 
 test('denser parts have higher levels and empty parts none', () => {
   const levels = stemLevels(song);
-  assert.ok(levels.drums > levels.other);
+  assert.ok(levels.drums > levels.piano);
   assert.equal(stemLevel([]), 0);
 });
 

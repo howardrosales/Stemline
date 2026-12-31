@@ -91,7 +91,6 @@ export function buildRoadSong(
       bass: stemStyle('bass'),
       guitar: stemStyle('guitar'),
       piano: stemStyle('piano'),
-      other: stemStyle('other'),
     },
     intensity,
   };

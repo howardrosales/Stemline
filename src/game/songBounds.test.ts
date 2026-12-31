@@ -116,7 +116,7 @@ const song = (duration: number, times: number[], sections: SongSection[] = []): 
   beats: [],
   downbeats: [],
   sections,
-  stems: { drums: times.map(note), bass: [], guitar: [], piano: [], other: [] },
+  stems: { drums: times.map(note), bass: [], guitar: [], piano: [] },
 });
 
 test('notes in the lead-in noise are removed', () => {

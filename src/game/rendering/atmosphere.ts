@@ -7,12 +7,10 @@
  *   bass   The Abyss         slow swells and rising bubbles
  *   guitar Sunset Strip      striped sun, ridge line and slow desert embers
  *   piano  Moonlit Hall      moon, colonnade and falling snow
- *   other  Aurora Field      swaying curtains, snow ridges and spruce forest (auroraScene.ts)
  */
 import { StemId } from '../types';
 import { HighwayGeometry } from './geometry';
 import { PALETTES, SkyFeature, StemScene } from './sceneMood';
-import { auroraHorizon, auroraStripBottom, auroraStripTop, paintAuroraScene } from './auroraScene';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -75,17 +73,6 @@ export const STEM_THEMES: Record<StemId, StemTheme> = {
     line: [220, 234, 250],
     rail: [169, 203, 232],
     deck: ['#141B25', '#151B24', '#0E1218'],
-  },
-  other: {
-    venue: 'Aurora Field',
-    accent: '#4FE3B0',
-    sky: ['#020B10', '#06292B', '#04090B'],
-    glow: [58, 226, 170],
-    spark: [200, 255, 236],
-    fog: [34, 150, 128],
-    line: [184, 250, 226],
-    rail: [79, 227, 176],
-    deck: ['#0C1C1C', '#0F1B1D', '#0A1113'],
   },
 };
 
@@ -327,7 +314,7 @@ export function paintVenue(
     haze.addColorStop(1, rgba(th.glow, 0));
     ctx.fillStyle = haze;
     ctx.fillRect(centerX - r * 1.5, horizon + 20 * unit - r * 1.5, r * 3, r * 3);
-  } else if (stem === 'piano') {
+  } else {
     // Moon, stars and a colonnade of arches.
     const r = Math.min(46 * unit, w * 0.1) * (1 + vary(0.35));
     const mx = scene && layout() < 0.5 ? w * (0.22 + vary(0.08)) : w * (0.78 + vary(0.08));
@@ -361,27 +348,6 @@ export function paintVenue(
         ctx.stroke();
       }
     }
-  } else {
-    // Stars, a few of them bright, then the ridges, snowfield and forest.
-    for (let i = 0; i < 160; i++) {
-      ctx.fillStyle = `rgba(210,255,240,${(0.12 + rand() * 0.45).toFixed(2)})`;
-      const s = rand() < 0.08 ? 2 : 1;
-      ctx.fillRect(rand() * w, rand() * h * 0.65, s, s);
-    }
-    ctx.strokeStyle = 'rgba(225,255,245,0.45)';
-    ctx.lineWidth = 0.8;
-    for (let i = 0; i < 9; i++) {
-      const x = rand() * w;
-      const y = rand() * horizon * 0.6;
-      const r = (2 + rand() * 2.5) * unit;
-      ctx.beginPath();
-      ctx.moveTo(x - r, y);
-      ctx.lineTo(x + r, y);
-      ctx.moveTo(x, y - r);
-      ctx.lineTo(x, y + r);
-      ctx.stroke();
-    }
-    paintAuroraScene(ctx, g);
   }
 
   paintGround(ctx, g, th.glow);
@@ -547,7 +513,6 @@ const WEATHER: Record<StemId, { banks: number; height: number; speed: number; dr
   bass: { banks: 5, height: 0.24, speed: 0.022, drop: 0.09, alpha: 0.34 },
   guitar: { banks: 4, height: 0.07, speed: 0.075, drop: 0.04, alpha: 0.32 },
   piano: { banks: 4, height: 0.1, speed: 0.016, drop: 0.12, alpha: 0.24 },
-  other: { banks: 3, height: 0.17, speed: 0.03, drop: 0.06, alpha: 0.26 },
 };
 
 export interface VenueFrame {
@@ -563,9 +528,6 @@ export class Atmosphere {
   private flareLife = 0;
   private fogSprites = new Map<StemId, Surface>();
   private dotSprites = new Map<StemId, Surface>();
-  private curtain: Surface | null = null;
-  /** The skyline part of Aurora Field, redrawn over the curtains so they stay behind it. */
-  private skyline: { key: string; surface: Surface } | null = null;
   /** Set when the device cannot hold frame rate: thins the weather. */
   lowDetail = false;
 
@@ -586,8 +548,6 @@ export class Atmosphere {
   invalidate(): void {
     this.fogSprites.clear();
     this.dotSprites.clear();
-    this.curtain = null;
-    this.skyline = null;
   }
 
   /** A burst of light across the venue (stem locked / full band). */
@@ -602,38 +562,6 @@ export class Atmosphere {
   update(dt: number, moving: boolean): void {
     if (moving) this.clock += dt;
     this.flareLife = Math.max(0, this.flareLife - dt * 1.6);
-  }
-
-  private skylineSprite(g: HighwayGeometry): Surface {
-    const key = `${g.w}x${g.h}@${g.dpr}`;
-    if (this.skyline?.key === key) return this.skyline.surface;
-    const top = auroraStripTop(g);
-    const height = Math.min(g.h, auroraStripBottom(g));
-    const surface = this.createSurface(Math.ceil(g.w * g.dpr), Math.ceil((height - top) * g.dpr));
-    const c = surface.getContext('2d') as Ctx | null;
-    if (c) {
-      c.setTransform(g.dpr, 0, 0, g.dpr, 0, -top * g.dpr);
-      paintAuroraScene(c, g);
-      // Only scenery belongs on this layer: clear the sky-side snowfield seam and the road.
-      const horizon = auroraHorizon(g);
-      c.globalCompositeOperation = 'destination-out';
-      const foot = c.createLinearGradient(0, horizon + 8, 0, height);
-      foot.addColorStop(0, 'rgba(0,0,0,0)');
-      foot.addColorStop(1, 'rgba(0,0,0,1)');
-      c.fillStyle = foot;
-      c.fillRect(0, horizon + 8, g.w, height - horizon);
-      const halfAt = g.topHalfW + ((height - g.topY) / g.depthSpan) * g.halfWDiff;
-      c.fillStyle = '#000';
-      c.beginPath();
-      c.moveTo(g.centerX - g.topHalfW, g.topY);
-      c.lineTo(g.centerX + g.topHalfW, g.topY);
-      c.lineTo(g.centerX + halfAt, height);
-      c.lineTo(g.centerX - halfAt, height);
-      c.closePath();
-      c.fill();
-    }
-    this.skyline = { key, surface };
-    return surface;
   }
 
   private softSprite(cache: Map<StemId, Surface>, stem: StemId, color: Rgb, size: number): Surface {
@@ -651,28 +579,6 @@ export class Atmosphere {
       c.fillRect(0, 0, size, size);
     }
     cache.set(stem, s);
-    return s;
-  }
-
-  private curtainSprite(): Surface {
-    if (this.curtain) return this.curtain;
-    const s = this.createSurface(64, 256);
-    const c = s.getContext('2d') as Ctx | null;
-    if (c) {
-      for (let x = 0; x < 64; x++) {
-        // Uneven vertical rays make it read as a curtain rather than a soft column.
-        const ray = 0.78 + 0.22 * Math.sin(x * 0.9) * Math.sin(x * 0.37 + 1);
-        const edge = Math.sin((x / 63) * Math.PI) ** 2 * ray;
-        const grad = c.createLinearGradient(0, 0, 0, 256);
-        grad.addColorStop(0, 'rgba(120,90,255,0)');
-        grad.addColorStop(0.3, rgba([120, 120, 255], 0.3 * edge));
-        grad.addColorStop(0.72, rgba([58, 226, 170], 0.85 * edge));
-        grad.addColorStop(1, 'rgba(58,226,170,0)');
-        c.fillStyle = grad;
-        c.fillRect(x, 0, 1, 256);
-      }
-    }
-    this.curtain = s;
     return s;
   }
 
@@ -745,7 +651,7 @@ export class Atmosphere {
         ctx.globalAlpha = Math.sin(run * Math.PI) * (0.3 + 0.25 * m.size + 0.08 * pulse);
         ctx.drawImage(dot, x, y, size * 1.7, size);
       }
-    } else if (stem === 'piano') {
+    } else {
       // Snow drifting down through moonlight.
       for (let i = 0; i < count; i++) {
         const m = this.motes[i];
@@ -754,26 +660,6 @@ export class Atmosphere {
         const size = (3 + m.size * 5) * unit;
         ctx.globalAlpha = 0.28 + 0.42 * (m.size - 0.5) + 0.12 * pulse;
         ctx.drawImage(dot, x, fall * h, size, size);
-      }
-    } else {
-      // Aurora curtains swaying above the treeline.
-      const sprite = this.curtainSprite();
-      for (let i = 0; i < 7; i++) {
-        const m = this.motes[i];
-        const x = ((i + 0.5) / 7) * w + Math.sin(t * 0.22 * m.speed + m.phase) * w * 0.09;
-        const cw = w * (0.13 + 0.1 * m.size);
-        const ch = Math.max(90, horizon * 0.7 + h * 0.18) * (0.75 + 0.4 * Math.sin(t * 0.4 + m.phase) ** 2);
-        ctx.globalAlpha = 0.2 + 0.24 * energy + 0.12 * pulse;
-        ctx.drawImage(sprite, x - cw / 2, horizon + 30 * unit - ch, cw, ch);
-      }
-      const skyline = this.skylineSprite(g);
-      ctx.globalAlpha = 1;
-      ctx.drawImage(skyline, 0, auroraStripTop(g), skyline.width / g.dpr, skyline.height / g.dpr);
-      for (let i = 7; i < count; i++) {
-        const m = this.motes[i];
-        const size = (3 + m.size * 4) * unit;
-        ctx.globalAlpha = Math.max(0, Math.sin(t * 1.6 * m.speed + m.phase)) * 0.75;
-        ctx.drawImage(dot, m.x * w, m.y * h * 0.7, size, size);
       }
     }
 

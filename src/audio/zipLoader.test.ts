@@ -112,8 +112,8 @@ test('extractStemlineBundleZip extracts mp3 playable stems and vocals background
   const extracted = await extractStemlineBundleZip(zip);
   assert.ok(extracted.stemWavBuffers.drums);
   assert.deepEqual(new Uint8Array(extracted.stemWavBuffers.drums!), fakeDrums);
-  assert.ok(extracted.backingAudio);
-  assert.deepEqual(new Uint8Array(extracted.backingAudio!), fakeVocals);
+  assert.ok(extracted.backingTracks?.vocals);
+  assert.deepEqual(new Uint8Array(extracted.backingTracks!.vocals!), fakeVocals);
 });
 
 test('extractStemlineBundleZip rejects zip missing analysis.json', async () => {
@@ -182,8 +182,8 @@ test('extractStemlineBatchZip reads Blob-backed batch ZIP with manifest ordering
   // Zero-copy Blob slice retained for stored audio
   assert.ok(res.songs[1].stemAudio.drums instanceof Blob);
   assert.deepEqual(new Uint8Array(await (res.songs[1].stemAudio.drums as Blob).arrayBuffer()), s1Drums);
-  assert.ok(res.songs[0].backingAudio instanceof Blob);
-  assert.deepEqual(new Uint8Array(await (res.songs[0].backingAudio as Blob).arrayBuffer()), s2Vocals);
+  assert.ok(res.songs[0].backingTracks?.vocals instanceof Blob);
+  assert.deepEqual(new Uint8Array(await (res.songs[0].backingTracks!.vocals as Blob).arrayBuffer()), s2Vocals);
   // Captures both manifest failures and corrupt folder JSON without aborting valid songs
   assert.equal(res.failed.length, 2);
 });

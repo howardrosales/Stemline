@@ -16,7 +16,7 @@ test('the bundle the browser packs is accepted by the server', async () => {
       title: 'Demo',
       analysis: { version: 2, duration: 12, bpm: 100, events: {} } as never,
       stemAudio: { drums: new Blob([audio]) },
-      backingAudio: new Blob([audio]),
+      backingTracks: { vocals: new Blob([audio]) },
     },
     'Renamed'
   );
@@ -46,7 +46,7 @@ const saved = {
     beats: [0, 0.6],
     downbeats: [0],
     sections: [],
-    stems: { drums: [note], bass: [], guitar: [], piano: [], other: [] },
+    stems: { drums: [note], bass: [], guitar: [], piano: [] },
   },
   audioBuffers: { drums: new Blob([audio]) },
 };

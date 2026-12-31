@@ -66,7 +66,7 @@ function folderSong(
         sourceFile: meta?.sourceFile,
         analysis: { ...analysis, title },
         stemAudio: stems,
-        backingAudio: backing,
+        backingTracks: backing,
       });
     },
   };

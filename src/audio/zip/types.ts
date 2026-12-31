@@ -1,12 +1,12 @@
 /** Shapes shared by the ZIP readers. */
 import type { AnalysisJson } from '../../game/charting';
 import type { StemId } from '../../game/types';
-import type { AudioSourceData } from '../../model/bundle';
+import type { AudioSourceData, BackingTracks } from '../../model/bundle';
 
 export interface ExtractedBundleFiles {
   analysis: AnalysisJson;
   stemWavBuffers: Partial<Record<StemId, ArrayBuffer>>;
-  backingAudio?: ArrayBuffer;
+  backingTracks?: BackingTracks<ArrayBuffer>;
 }
 
 export interface ZipBatchSongEntry {
@@ -16,7 +16,7 @@ export interface ZipBatchSongEntry {
   analysis: AnalysisJson;
   /** Lazy zero-copy Blob slices (for File/Blob imports) or independent ArrayBuffers. */
   stemAudio: Partial<Record<StemId, AudioSourceData>>;
-  backingAudio?: AudioSourceData;
+  backingTracks?: BackingTracks;
 }
 
 export interface BatchManifestSong {

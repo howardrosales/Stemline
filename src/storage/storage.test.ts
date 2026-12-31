@@ -22,7 +22,6 @@ function makeSong(id: string, title: string): HighwaySong {
       bass: [],
       guitar: [],
       piano: [],
-      other: [],
     },
   };
 }
@@ -40,7 +39,7 @@ test('saveStoredTracks persists Blobs, preserves batch order, and deleteStoredTr
     const b2: RealStemSongBundle = {
       song: makeSong('track-2', 'Beta'),
       audioBuffers: { drums: new Blob([new Uint8Array([5, 6, 7, 8])]) },
-      backingAudio: new Uint8Array([9, 10]).buffer,
+      backingTracks: { vocals: new Uint8Array([9, 10]).buffer },
     };
 
     await saveStoredTracks([b1, b2]);
@@ -49,7 +48,7 @@ test('saveStoredTracks persists Blobs, preserves batch order, and deleteStoredTr
     assert.equal(loaded[0].song.title, 'Alpha');
     assert.equal(loaded[1].song.title, 'Beta');
     assert.ok(loaded[0].audioBuffers.drums instanceof Blob);
-    assert.ok(loaded[1].backingAudio instanceof Blob);
+    assert.ok(loaded[1].backingTracks?.vocals instanceof Blob);
 
     await deleteStoredTrack('track-1');
     const afterDelete = await loadStoredTracks();

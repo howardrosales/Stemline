@@ -1,4 +1,4 @@
-/** Audio charter behaviour for bass, piano and other, on small synthesized stems. */
+/** Audio charter behaviour for bass and piano, on small synthesized stems. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chartSongFromAudio } from './charter';
@@ -70,7 +70,7 @@ test('a short bass note followed by a rest stays a tap', () => {
 });
 
 /** A steady level with a weak onset on every beat: the shape of notes over a pad. */
-function detectOverPad(events: SourceEvent[], profile = PROFILES.other) {
+function detectOverPad(events: SourceEvent[], profile = PROFILES.bass) {
   const frames = 800;
   const lines = Array.from({ length: 40 }, (_, i) => 0.5 + i * 0.125);
   const f = {
@@ -96,7 +96,7 @@ test('a melody moving over a held pad keeps every new pitch', () => {
 test('a quiet passage that is transcribed still gets notes', () => {
   const loud = Array.from({ length: 12 }, (_, i) => ({ t: 1 + i * BEAT, len: 0.3, pitch: 64, amp: 0.4 }));
   const quiet = Array.from({ length: 8 }, (_, i) => ({ t: 9 + i * BEAT, len: 0.3, pitch: 64, amp: 0.08 }));
-  const notes = chart('other', [...loud, ...quiet]);
+  const notes = chart('bass', [...loud, ...quiet]);
   const found = quiet.filter((q) => near(notes, q.t).length).length;
   assert.ok(found >= 6, `${found}/8 quiet notes charted`);
 });

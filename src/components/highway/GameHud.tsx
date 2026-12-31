@@ -175,7 +175,7 @@ export function GameHud({
         <div
           role="tablist"
           aria-label="Switch instrument stem"
-          className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-5 gap-1.5"
+          className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-4 gap-1.5"
         >
           {SPATIAL_STEM_ORDER.map((stem, idx) => {
             const exists = availableStems.includes(stem);

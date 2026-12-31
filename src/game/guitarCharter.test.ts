@@ -247,7 +247,7 @@ test('harder tiers keep one note on one lane within a bar', () => {
       beats: Array.from({ length: 65 }, (_, i) => 1 + i * beat),
       downbeats: Array.from({ length: 16 }, (_, i) => 1 + i * 4 * beat),
       sections: [{ label: 'chorus', start: 0, end: heard.duration }],
-      stems: { drums: [], bass: [], guitar, piano: [], other: [] },
+      stems: { drums: [], bass: [], guitar, piano: [] },
     };
     const { songs, available } = arrangements(song, () => ({ guitar: transcribed(heard.strokes) }));
     assert.ok(available.length > 1, 'a harder tier exists');

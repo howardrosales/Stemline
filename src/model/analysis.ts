@@ -29,7 +29,6 @@ export interface AnalysisJson {
     bass?: RawPitchedEvent[];
     guitar?: RawPitchedEvent[];
     piano?: RawPitchedEvent[];
-    other?: RawPitchedEvent[];
   };
   /** Which model transcribed each stem; 'skipped-silent' when the part is absent. A failed stem has no entry. */
   engines?: Partial<Record<StemId, string>>;

@@ -81,11 +81,14 @@ function hash(text: string): number {
 
 /** The library as the setlist sees it. */
 export function setlistSongs(bundles: readonly PlayableSongBundle[]): SetlistSong[] {
-  return bundles.map((b) => ({
-    id: b.song.id,
-    title: b.song.title,
-    stemCount: SPATIAL_STEM_ORDER.filter((s) => b.song.stems[s].length > 0).length,
-  }));
+  return bundles
+    .map((b) => ({
+      id: b.song.id,
+      title: b.song.title,
+      stemCount: SPATIAL_STEM_ORDER.filter((s) => b.song.stems[s].length > 0).length,
+    }))
+    // A song with no parts to play can never be a goal.
+    .filter((s) => s.stemCount > 0);
 }
 
 /**

@@ -31,7 +31,6 @@ function song(): HighwaySong {
       bass: notes('bass', times),
       guitar: notes('guitar', times),
       piano: [],
-      other: [],
     },
   };
 }

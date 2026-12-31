@@ -30,7 +30,6 @@ function createStemRuntimes(song: HighwaySong): Record<StemId, StemRuntimeState>
     bass: createEmptyStemRuntime(song.stems.bass),
     guitar: createEmptyStemRuntime(song.stems.guitar),
     piano: createEmptyStemRuntime(song.stems.piano),
-    other: createEmptyStemRuntime(song.stems.other),
   };
 }
 

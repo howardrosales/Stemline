@@ -45,7 +45,7 @@ export class SynthScheduler {
       this.nextIndex += 1;
 
       const when = anchorCtxTime + ev.time / rate;
-      const dest = mixer.stemInput(ev.stem);
+      const dest = ev.stem === 'backing' ? mixer.backingInput : mixer.stemInput(ev.stem);
       if (when < ctx.currentTime - MAX_LATE_SEC || !dest) continue;
 
       const scaled = rate === 1 ? ev : { ...ev, duration: ev.duration / rate };

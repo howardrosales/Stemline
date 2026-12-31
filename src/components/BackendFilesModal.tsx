@@ -10,13 +10,13 @@ interface BackendFile {
 const KAGGLE_SCRIPT: BackendFile = {
   name: 'stemline_kaggle.py',
   url: '/kaggle/stemline_kaggle.py',
-  note: 'v3.1 · Single script · Dual T4',
+  note: 'v3.2 · Single script · Dual T4',
 };
 
 const KAGGLE_NOTEBOOK: BackendFile = {
   name: 'stemline_kaggle.ipynb',
   url: '/kaggle/stemline_kaggle.ipynb',
-  note: 'v3.1 · 4-cell Kaggle notebook',
+  note: 'v3.2 · 4-cell Kaggle notebook',
 };
 
 const KAGGLE_FILES: BackendFile[] = [KAGGLE_SCRIPT, KAGGLE_NOTEBOOK];
@@ -118,7 +118,7 @@ export function BackendFilesModal({ onClose }: BackendFilesModalProps) {
               Stem separator scripts
             </h2>
             <p className="text-xs text-[#F4F2ED]/55">
-              Copy the v3.1 Kaggle script into one cell, or download the notebook.
+              Copy the v3.2 Kaggle script into one cell, or download the notebook.
             </p>
           </div>
           <button
@@ -133,7 +133,7 @@ export function BackendFilesModal({ onClose }: BackendFilesModalProps) {
 
         <div className="mb-4 space-y-2">
           <div className="text-[11px] font-medium text-[#F4F2ED]/55">
-            Kaggle v3.1 · Dual T4 · 6 stems w/ vocals
+            Kaggle v3.2 · Dual T4 · 4 playable stems + backing
           </div>
           <button
             type="button"

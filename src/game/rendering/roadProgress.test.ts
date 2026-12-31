@@ -105,7 +105,6 @@ test('the goal follows the length of the audio, not the number of notes', () => 
       bass: [],
       guitar: [],
       piano: [],
-      other: [],
     },
   });
   const short = roadPlan(make(60, 2));

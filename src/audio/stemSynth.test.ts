@@ -75,7 +75,7 @@ class FakeContext {
 const demo = {
   song: { id: 'demo', duration: 10 },
   synthEvents: [
-    { stem: 'other', time: 0, duration: 3, freq: 220, gain: 0.5 },
+    { stem: 'backing', time: 0, duration: 3, freq: 220, gain: 0.5 },
     { stem: 'bass', time: 1.1, duration: 0.3, freq: 110, gain: 0.5 },
   ],
 } as unknown as PlayableSongBundle;

@@ -3,7 +3,7 @@
  *
  *   overpass  a bridge with a road sign sweeps over the highway
  *   skyburst  the venue's own sky answers: sparks, depth rings, fireworks,
- *             falling stars or an aurora surge
+ *             or falling stars
  *   lightrun  a wave of light races down both edges toward the player
  *
  * Everything is a pure function of the event's age and seed: no particle state,
@@ -200,7 +200,7 @@ export function drawSkyburst(
         ctx.stroke();
       }
       put(glow, x, y, 150 * u, 100 * u, 0.6 * (1 - life));
-    } else if (stem === 'piano') {
+    } else {
       // Falling stars with long soft tails.
       for (let i = 0; i < 4; i++) {
         const sx = x + (rand() - 0.5) * 170 * u;
@@ -214,19 +214,7 @@ export function drawSkyburst(
           put(dot, sx - side * back * 150 * u, sy + back * 170 * u, size, size, (1 - tt) * (1 - tail / 9));
         }
       }
-    } else {
-      // Aurora surge with a few meteors through it.
-      const rise = live ? Math.sin(life * Math.PI) : 0;
-      put(glow, x + Math.sin(t * 2 + turn) * 24 * u, y + 20 * u, 90 * u, 300 * u, rise * 0.85);
-      for (let i = 0; i < 2; i++) {
-        const sx = x + (rand() - 0.5) * 140 * u;
-        if (!live) continue;
-        for (let tail = 0; tail < 7; tail++) {
-          const back = life - tail * 0.025;
-          if (back < 0) break;
-          put(dot, sx + back * 120 * u, y - 70 * u + back * 150 * u, (12 - tail) * u, (12 - tail) * u, fade * (1 - tail / 7));
-        }
-      }
+
     }
   }
 }

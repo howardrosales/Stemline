@@ -119,7 +119,6 @@ export function placeOnAttacks(
   pcm: Float32Array,
   events: SourceEvent[],
   grid: Grid,
-  softAttack = false,
 ): Strike[] {
   if (!strikes.length) return strikes;
   const env = attackEnvelope(pcm);
@@ -130,7 +129,7 @@ export function placeOnAttacks(
 
   const times = strikes.map((s) => {
     const hint = nearest(onsets, s.t, reach + 0.01);
-    const found = (softAttack ? hint : null) ?? findAttack(env, s.t, reach, hint) ?? hint ?? s.t;
+    const found = findAttack(env, s.t, reach, hint) ?? hint ?? s.t;
     return Math.max(0, Math.max(s.t - reach, Math.min(s.t + reach, found)));
   });
   // Two strikes squeezed together would be harder than the music: keep the grid.

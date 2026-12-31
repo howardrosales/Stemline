@@ -72,14 +72,12 @@ export class HighwayRenderer {
     bass: null,
     guitar: null,
     piano: null,
-    other: null,
   };
   private statusMirrors: Record<StemId, Uint8Array> = {
     drums: new Uint8Array(0),
     bass: new Uint8Array(0),
     guitar: new Uint8Array(0),
     piano: new Uint8Array(0),
-    other: new Uint8Array(0),
   };
   private lastFrameSignature = '';
   private road: RoadSignals = IDLE_ROAD;

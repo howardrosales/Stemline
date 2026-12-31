@@ -154,7 +154,7 @@ test('harder piano tiers keep each pitch on its Standard lane', () => {
     sections: [], nativeLaneCount: 5,
     beats: Array.from({ length: BARS * 4 + 1 }, (_, i) => START + i * beat),
     downbeats: Array.from({ length: BARS }, (_, i) => START + i * 4 * beat),
-    stems: { drums: [], bass: [], guitar: [], piano: notes, other: [] },
+    stems: { drums: [], bass: [], guitar: [], piano: notes },
   } as HighwaySong;
   const { songs } = arrangements(song, () => ({ piano: events }));
   const encore = songs[2];

@@ -42,7 +42,6 @@ function makeSong(): HighwaySong {
       ],
       guitar: [],
       piano: [],
-      other: [],
     },
   };
 }

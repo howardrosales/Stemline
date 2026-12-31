@@ -1,6 +1,7 @@
 /** The player's own songs: chart and audio, kept in IndexedDB. */
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../game/types';
-import type { RealStemSongBundle, AudioSourceData } from '../model/bundle';
+import { BACKING_IDS, RealStemSongBundle, AudioSourceData, BackingTracks } from '../model/bundle';
+import { playableOnly, songWithoutRetiredStem } from '../model/retiredStem';
 import { createSlicer } from '../background/pacing';
 import type { AnalysisJson } from '../game/charting';
 import { STORAGE_KEYS } from './keys';
@@ -14,8 +15,14 @@ export interface StoredTrackRecord {
   createdAt: number;
   song: HighwaySong;
   audioBuffers: Partial<Record<StemId, Blob>>;
-  backingAudio?: Blob;
+  backingTracks?: BackingTracks<Blob>;
   analysis?: AnalysisJson;
+}
+
+/** As saved by earlier versions: vocals on their own, and "other" among the stems. */
+interface LegacyTrackFields {
+  backingAudio?: Blob;
+  audioBuffers: { other?: Blob };
 }
 
 async function toStandaloneBlob(src: AudioSourceData): Promise<Blob> {
@@ -63,6 +70,23 @@ function isValidRecord(rec: unknown): rec is StoredTrackRecord {
   );
 }
 
+/** Reads a saved record, moving what earlier versions filed elsewhere into place. */
+function toBundle(rec: StoredTrackRecord): RealStemSongBundle {
+  const legacy = rec as unknown as LegacyTrackFields;
+  const { other, ...audioBuffers } = legacy.audioBuffers as StoredTrackRecord['audioBuffers'] & { other?: Blob };
+  const backing: BackingTracks = {
+    ...rec.backingTracks,
+    ...(other ? { other } : {}),
+    ...(legacy.backingAudio ? { vocals: legacy.backingAudio } : {}),
+  };
+  return {
+    song: songWithoutRetiredStem(rec.song),
+    audioBuffers,
+    backingTracks: Object.keys(backing).length ? backing : undefined,
+    analysis: rec.analysis && playableOnly(rec.analysis),
+  };
+}
+
 /**
  * Loads all user-uploaded song bundles persisted in IndexedDB, newest batch first
  * (preserving within-batch order). Returns [] cleanly if IndexedDB is unavailable.
@@ -83,12 +107,7 @@ export async function loadStoredTracks(): Promise<RealStemSongBundle[]> {
     const valid = records.filter(isValidRecord);
     valid.sort((a, b) => b.createdAt - a.createdAt);
 
-    return valid.map((rec) => ({
-      song: rec.song,
-      audioBuffers: rec.audioBuffers,
-      backingAudio: rec.backingAudio,
-      analysis: rec.analysis,
-    }));
+    return valid.map(toBundle);
   } catch {
     return [];
   } finally {
@@ -116,14 +135,20 @@ export async function saveStoredTracks(bundles: RealStemSongBundle[]): Promise<v
       audioBuffers[stem] = await toStandaloneBlob(src);
       await pause();
     }
-    const backingAudio = bundle.backingAudio ? await toStandaloneBlob(bundle.backingAudio) : undefined;
+    const backingTracks: BackingTracks<Blob> = {};
+    for (const id of BACKING_IDS) {
+      const src = bundle.backingTracks?.[id];
+      if (!src) continue;
+      backingTracks[id] = await toStandaloneBlob(src);
+      await pause();
+    }
 
     records.push({
       id: bundle.song.id,
       createdAt: baseTime - idx,
       song: bundle.song,
       audioBuffers,
-      backingAudio,
+      backingTracks: Object.keys(backingTracks).length ? backingTracks : undefined,
       analysis: bundle.analysis,
     });
   }

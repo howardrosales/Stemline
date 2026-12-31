@@ -14,7 +14,6 @@ export function useStemUi({ session }: EngineRefs) {
     bass: false,
     guitar: false,
     piano: false,
-    other: false,
   });
   const lastUiSyncRef = useRef<{
     activeStem: StemId | null;
@@ -58,7 +57,6 @@ export function useStemUi({ session }: EngineRefs) {
         bass: s.stems.bass.ducked,
         guitar: s.stems.guitar.ducked,
         piano: s.stems.piano.ducked,
-        other: s.stems.other.ducked,
       });
     }
     const ducked = String(s.stems[s.activeStem].ducked);

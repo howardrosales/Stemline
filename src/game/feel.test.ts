@@ -59,11 +59,6 @@ test('with nothing to hear or far away, a strike stays near its line', () => {
   assert.ok(Math.abs(far.t - 1) <= MAX_SHIFT_SEC);
 });
 
-test('soft parts follow the transcription', () => {
-  const [s] = placeOnAttacks([strike(1)], clicks([1.035], 2), [{ onset: 0.98 }], grid, true);
-  assert.ok(Math.abs(s.t - 0.98) < 1e-6);
-});
-
 test('beat lines follow their notes and stay in order', () => {
   const beats = alignBeats([1, 1.5, 2], [{ from: [strike(1), strike(2)], to: [strike(1.02), strike(2.04)] }]);
   assert.ok(Math.abs(beats[0] - 1.02) < 1e-9);
@@ -77,7 +72,7 @@ function playing(times: number[]) {
   }));
   const song: HighwaySong = {
     id: 's', title: 's', bpm: 120, duration: 20, nativeLaneCount: 4, beats: [], downbeats: [], sections: [],
-    stems: { drums, bass: [], guitar: [], piano: [], other: [] },
+    stems: { drums, bass: [], guitar: [], piano: [] },
   };
   return { ...createInitialState(song, 4), phase: 'playing' as const };
 }

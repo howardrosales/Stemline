@@ -9,7 +9,7 @@ import type { AnalysisJson } from '../game/charting';
 import type { SourceEvent } from '../game/charter/common';
 import { applyBounds } from '../game/songBounds';
 import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
-import type { AudioSourceData } from '../model/bundle';
+import { AudioSourceData, BACKING_IDS, BackingTracks } from '../model/bundle';
 
 import { CHARTER_VERSION, CHART_REVISION } from '../game/charter/charterVersion';
 
@@ -22,7 +22,7 @@ const exclusive = createLock();
 type Pcm = Partial<Record<StemId, Float32Array>>;
 interface Decoded {
   pcm: Pcm;
-  backing?: Float32Array;
+  backing?: BackingTracks<Float32Array>;
 }
 
 async function decodeMono(source: AudioSourceData): Promise<Float32Array> {
@@ -52,7 +52,7 @@ async function decodeMono(source: AudioSourceData): Promise<Float32Array> {
 async function runCharter(input: SongChartInput, reload: () => Promise<Decoded>): Promise<SongChartResult> {
   try {
     await beforeHeavyStep();
-    const audio = [...Object.values(input.pcm), input.backing].flatMap((a) =>
+    const audio = [...Object.values(input.pcm), ...Object.values(input.backing ?? {})].flatMap((a) =>
       a ? [a.buffer as ArrayBuffer] : []
     );
     return await runInWorker<SongChartResult>(
@@ -74,7 +74,7 @@ async function runCharter(input: SongChartInput, reload: () => Promise<Decoded>)
 
 async function decodeAll(
   audio: Partial<Record<StemId, AudioSourceData>>,
-  backing: AudioSourceData | undefined
+  backingTracks: BackingTracks | undefined
 ): Promise<Decoded> {
   const pcm: Pcm = {};
   for (const stem of SPATIAL_STEM_ORDER) {
@@ -86,15 +86,17 @@ async function decodeAll(
       // Undecodable stem: it keeps its analysis-only chart.
     }
   }
-  let vocals: Float32Array | undefined;
-  if (backing) {
+  const backing: BackingTracks<Float32Array> = {};
+  for (const id of BACKING_IDS) {
+    const source = backingTracks?.[id];
+    if (!source) continue;
     try {
-      vocals = await decodeMono(backing);
+      backing[id] = await decodeMono(source);
     } catch {
-      // Without vocals the start and end come from the instruments alone.
+      // Without it the start and end come from the rest of the audio.
     }
   }
-  return { pcm, backing: vocals };
+  return { pcm, backing };
 }
 
 /**
@@ -104,11 +106,11 @@ async function decodeAll(
 export async function measureSongBounds(
   song: HighwaySong,
   audio: Partial<Record<StemId, AudioSourceData>>,
-  backingAudio?: AudioSourceData
+  backingTracks?: BackingTracks
 ): Promise<HighwaySong> {
   if (typeof OfflineAudioContext === 'undefined') return song;
   return exclusive(async () => {
-    const reload = () => decodeAll(audio, backingAudio);
+    const reload = () => decodeAll(audio, backingTracks);
     const { pcm, backing } = await reload();
     if (!Object.keys(pcm).length) return song;
     try {
@@ -134,20 +136,20 @@ export async function measureSongBounds(
   });
 }
 
-export type ModelTiming = Pick<AnalysisJson, 'bpm' | 'beats' | 'downbeats' | 'engines'>;
+export type ModelTiming = Pick<AnalysisJson, 'bpm' | 'beats' | 'downbeats'>;
 
 export async function applyAudioCharts(
   song: HighwaySong,
   audio: Partial<Record<StemId, AudioSourceData>>,
   events: Partial<Record<StemId, SourceEvent[]>>,
   laneCount: LaneCount,
-  backingAudio?: AudioSourceData,
+  backingTracks?: BackingTracks,
   /** The beat model's own output. A charted song's beats are not it. */
   timing?: ModelTiming
 ): Promise<HighwaySong> {
   if (typeof OfflineAudioContext === 'undefined') return song;
   return exclusive(async () => {
-    const reload = () => decodeAll(audio, backingAudio);
+    const reload = () => decodeAll(audio, backingTracks);
     const { pcm, backing } = await reload();
     if (!Object.keys(pcm).length) return song;
 
@@ -159,7 +161,6 @@ export async function applyAudioCharts(
           bpm: timing?.bpm ?? song.bpm,
           beats: timing?.beats,
           downbeats: timing?.downbeats ?? song.downbeats,
-          transcribed: Object.keys(timing?.engines ?? {}) as StemId[],
           duration: song.duration,
           laneCount,
           backing,

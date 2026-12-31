@@ -102,7 +102,7 @@ function dropOvertones(group: readonly RawPitchedEvent[]): RawPitchedEvent[] {
  * Prunes acoustic harmonic overtones and enforces monophonic purity:
  * - Bass: strictly monophonic. Rhythm-game bass highways are single-note driving
  *   lines; extra notes at one onset are transcription overtones or fret artifacts.
- * - Guitar, piano, other: drop octaves (+12, +24 st), compound fifths (+19 st),
+ * - Guitar, piano: drop octaves (+12, +24 st), compound fifths (+19 st),
  *   fifths (+7 st) with lower energy, and unison duplicates at the same onset.
  */
 export function pruneHarmonicsAndOvertones(

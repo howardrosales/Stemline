@@ -81,10 +81,10 @@ export function useSavedLibrary({
               bundle.audioBuffers,
               bundle.analysis ? normalizeDrumClasses(bundle.analysis).events : {},
               session.state.laneCount,
-              bundle.backingAudio,
+              bundle.backingTracks,
               bundle.analysis
             )
-          : await measureSongBounds(bundle.song, bundle.audioBuffers, bundle.backingAudio);
+          : await measureSongBounds(bundle.song, bundle.audioBuffers, bundle.backingTracks);
         if (cancelled()) return;
         // Unchanged, or deleted or re-charted while this was working.
         if (song === bundle.song || current() !== bundle) continue;
@@ -120,7 +120,7 @@ export function useSavedLibrary({
           bundle.audioBuffers,
           analysis.events,
           bundle.song.nativeLaneCount ?? session.state.laneCount,
-          bundle.backingAudio,
+          bundle.backingTracks,
           analysis
         );
         // Charting failed: the old chart and its bests stay.

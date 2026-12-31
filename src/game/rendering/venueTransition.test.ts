@@ -13,7 +13,7 @@ const DT = 1 / 60;
 
 test('the venue only ever changes while it is fully hidden', () => {
   const transition = new VenueTransition();
-  const stems = ['drums', 'bass', 'guitar', 'piano', 'other'] as const;
+  const stems = ['drums', 'bass', 'guitar', 'piano'] as const;
   let shown = transition.update(view('drums'), DT, true).stem;
   // Flick between stems far faster than a transition can finish.
   for (let frame = 0; frame < 600; frame++) {

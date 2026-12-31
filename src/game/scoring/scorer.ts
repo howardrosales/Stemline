@@ -143,7 +143,6 @@ function perStem<T>(make: (stem: StemId) => T): Record<StemId, T> {
     bass: make('bass'),
     guitar: make('guitar'),
     piano: make('piano'),
-    other: make('other'),
   };
 }
 

@@ -16,7 +16,7 @@ import { deleteRecord, loadRecords } from './records';
 
 const good = { accuracy: 0.9, participation: 0.9, hits: 100 };
 const record = (rating: number) => ({
-  chart: '1.0.0.0.0', plays: 1, bestScore: 10, bestAccuracy: 1, bestStreak: 1, bestLayers: 0,
+  chart: '1.0.0.0', plays: 1, bestScore: 10, bestAccuracy: 1, bestStreak: 1, bestLayers: 0,
   pace: [], mastered: [], stemAccuracy: {}, recent: [], rating,
 });
 
@@ -53,7 +53,7 @@ test('songs already at grade A open Encore once, on the first visit', () => {
 });
 
 test('each tier keeps its own record, a song counts once in the rating, delete clears all', () => {
-  const song = { id: 'a', stems: { drums: [{}], bass: [], guitar: [], piano: [], other: [] } } as any;
+  const song = { id: 'a', stems: { drums: [{}], bass: [], guitar: [], piano: [] } } as any;
   const records = { a: record(40), 'a~t2': record(70), b: record(10) } as unknown as RecordsMap;
   store.set('stemline-records-v1', JSON.stringify(records));
   assert.equal(recordKey(song), 'a');

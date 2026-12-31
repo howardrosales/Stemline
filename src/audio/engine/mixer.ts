@@ -1,5 +1,5 @@
 /**
- * The gain graph: one GainNode per stem plus backing, into a master and a gentle
+ * The gain graph: one GainNode per stem plus one for the backing tracks, into a master and a gentle
  * compressor. Mute and focus settings are remembered before the graph exists.
  */
 import { SPATIAL_STEM_ORDER, StemId } from '../../game/types';
@@ -23,7 +23,6 @@ const noStemGains = (): PerStem<GainNode | null> => ({
   bass: null,
   guitar: null,
   piano: null,
-  other: null,
 });
 
 export class StemMixer {
@@ -41,7 +40,6 @@ export class StemMixer {
     bass: false,
     guitar: false,
     piano: false,
-    other: false,
   };
 
   /** Builds the graph on a new context. */

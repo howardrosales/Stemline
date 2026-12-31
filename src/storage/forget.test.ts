@@ -47,7 +47,7 @@ function record(chart: string): SongRecord {
 function seed() {
   data.clear();
   const keys = [...songKeys('gone'), ...songKeys('kept')];
-  data.set('stemline-records-v1', JSON.stringify(Object.fromEntries(keys.map((k) => [k, record('1.0.0.0.0')]))));
+  data.set('stemline-records-v1', JSON.stringify(Object.fromEntries(keys.map((k) => [k, record('1.0.0.0')]))));
   data.set('stemline-best-misses-v1', JSON.stringify(Object.fromEntries(keys.map((k) => [k, 3]))));
   data.set('stemline-tiers-v1', JSON.stringify({ chosen: { gone: 2, kept: 2 }, unlocked: { gone: 3, kept: 3 } }));
   data.set('stemline-scroll-v1', JSON.stringify({ all: null, bySong: { gone: 1.2, kept: 1.3 } }));

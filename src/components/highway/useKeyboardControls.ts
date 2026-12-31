@@ -36,7 +36,7 @@ interface KeyboardControls {
 }
 
 /**
- * Keyboard bindings: osu!mania 4K (D F J K) & 5K (D F Space J K), 1-5 stem switch,
+ * Keyboard bindings: osu!mania 4K (D F J K) & 5K (D F Space J K), 1-4 stem switch,
  * Esc/P/Space(4K) pause toggle, M mute, R restart.
  */
 export function useKeyboardControls({

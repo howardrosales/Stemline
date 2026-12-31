@@ -1,5 +1,5 @@
 /**
- * Chart engine for pitched instruments (guitar, bass, piano, other).
+ * Chart engine for pitched instruments (guitar, bass, piano).
  *
  * One pipeline, one profile per instrument:
  *   1. find real attacks in the stem on a shared 16th-note grid,
@@ -12,14 +12,13 @@
  * rules in `guitar.ts`: the transcription decides chord or single note, recovers
  * hammer-ons and confirms let-ring sustains, and two-thumb speed limits apply.
  *
- * Bass, piano and other set `eventAssist`, which also lets the transcription
+ * Bass and piano set `eventAssist`, which also lets the transcription
  * act as a second witness: it confirms quiet notes, new pitches under a ringing
  * one and written sustains, and repeated bars may not gain an unheard note.
  *
  * The bass profile is also `mono`, and adds the rules in `bass.ts`. The piano
  * profile is `keys`, and adds the rules in `piano.ts`: its transcription decides
- * which notes exist. The other profile is `lead`, and adds the rules in
- * `other.ts`.
+ * which notes exist.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
 import { BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed } from './bass';
@@ -27,9 +26,8 @@ import type { SpeedLimits } from './bass';
 import { Voicing, decideVoicedChords, isLegato, strokeAt, voicingOf } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes, pianoStrokes } from './piano';
-import { MIN_WRITTEN_HOLD_BEATS, markStabs, otherSlotGap, playedLength, spaceByPulse } from './other';
 
-export type PitchedStem = 'guitar' | 'bass' | 'piano' | 'other';
+export type PitchedStem = 'guitar' | 'bass' | 'piano';
 
 export interface Profile {
   band: Band;
@@ -47,8 +45,6 @@ export interface Profile {
   voice: 'low' | 'high';
   /** Let the transcription back up the audio (legato, slow or quiet parts). */
   eventAssist: boolean;
-  /** Soft-attack instruments: trust a weak or unclear peak only with a transcribed note. */
-  requireEvent?: boolean;
   /** Hand-charted piano rules (`piano.ts`). */
   keys?: boolean;
   /** Place a dominant pitch mid-highway rather than at the low edge. */
@@ -61,8 +57,6 @@ export interface Profile {
   mono?: boolean;
   /** Hand-charted guitar rules (`guitar.ts`). */
   fretted?: boolean;
-  /** Hand-charted lead-line rules for synths, strings and pads (`other.ts`). */
-  lead?: boolean;
   /** Two-thumb speed limits. Bass applies its own through `mono`. */
   limits?: SpeedLimits;
   /** Smallest distance between notes, in 16ths. */
@@ -97,14 +91,6 @@ export const PROFILES: Record<PitchedStem, Profile> = {
     ringStrength: 2.2, gate: 0.25, consensus: 0.4,
     chords: 'poly', voice: 'high', eventAssist: true, minSlotGap: 1,
     holdMinBeats: 0.9, holdGapBeats: 1, ringFloor: 0.2, centredLanes: true, keys: true, limits: PIANO_LIMITS,
-  },
-  // Synths / strings / pads: soft attacks, long notes, 16ths only in slow songs.
-  other: {
-    band: { lo: 100, hi: 8000, pick: 1500 },
-    threshold: 0.15, minAttack: 1.0, attackMix: 0.2, sixteenthPenalty: 1, sixteenthFloor: 0.8,
-    ringStrength: 2.4, gate: 0.3, consensus: 0.4,
-    chords: 'none', voice: 'high', eventAssist: true, requireEvent: true, minSlotGap: 1,
-    holdMinBeats: 0.6, holdGapBeats: 0.7, ringFloor: 0.35, centredLanes: true, lead: true, limits: BASS_LIMITS,
   },
 };
 
@@ -148,8 +134,8 @@ function harmony(events: SourceEvent[], t: number, profile: Profile): { root: nu
     const closest = near.reduce((a, b) => (Math.abs(b.onset - t) < Math.abs(a.onset - t) ? b : a));
     return { root: closest.pitch ?? -1, chord: false };
   }
-  // Guitar and lead read one stroke, so the next 16th never changes this note's pitch.
-  if (profile.fretted || profile.lead) {
+  // Guitar reads one stroke, so the next 16th never changes this note's pitch.
+  if (profile.fretted) {
     const stroke = strokeAt(events, t);
     if (stroke.length) near = stroke;
   }
@@ -215,8 +201,8 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
     const need = profile.threshold + (i % 2 ? profile.sixteenthPenalty : 0);
     const strength = peak.v - (floor[peak.i] || 0);
     let on = audible && isPeak && peak.v > profile.minAttack + (i % 2 ? profile.sixteenthFloor : 0) && strength > need;
-    // Soft attacks on beats and 8ths; swelling parts need no peak at all.
-    if (!on && backed && audible && i % 2 === 0) on = Boolean(profile.requireEvent) || peak.v > profile.minAttack * 0.45;
+    // Soft attacks on beats and 8ths.
+    if (!on && backed && audible && i % 2 === 0) on = peak.v > profile.minAttack * 0.45;
     // Hammer-ons and slides barely make a peak. A transcribed note counts there
     // when it moves to a new pitch, or (on a 16th) shows at least a small one.
     if (!on && profile.mono && audible) {
@@ -231,18 +217,11 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
         on = moved || (i % 2 === 1 && peak.v > profile.minAttack * 0.45);
       }
     }
-    // A slow song's 16th run in a smooth lead: a new pitch needs only a small peak.
-    if (!on && profile.lead && audible && i % 2 === 1 && otherSlotGap(grid.period) === 1) {
-      const half = Math.min(0.05, grid.period / 8);
-      const k = sorted.findIndex((e) => Math.abs(e.onset - t) <= half);
-      on = k > 0 && sorted[k].pitch !== sorted[k - 1].pitch && peak.v > profile.minAttack * 0.45;
-    }
     // A hammer-on or pull-off, on a beat or 8th of an audible stem.
     let legato = false;
     if (!on && profile.fretted && audible && i % 2 === 0) {
       on = legato = isLegato(sorted, t, Math.min(0.05, grid.period / 8));
     }
-    if (on && profile.requireEvent && sorted.length) on = sorted.some((e) => Math.abs(e.onset - t) <= 0.07);
     const h = on ? harmony(sorted, t, profile) : { root: -1, chord: false };
     const heard = backed || (isPeak && peak.v > profile.minAttack * 0.8);
     const slot: Slot = { i, t, strength, level, on, chord: h.chord, dyad: h.dyad, root: h.root, heard, backed };
@@ -259,8 +238,6 @@ export function detectSlots(f: Features, events: SourceEvent[], grid: Grid, prof
   });
 
   if (profile.mono) applyBassDynamics(slots, sorted);
-  // Judged per stroke, so a soft inner voice does not mark its chord a ghost.
-  if (profile.lead) applyBassDynamics(slots, pianoStrokes(sorted));
   if (profile.fretted) markAccents(slots, sorted);
   // Piano: the struck keys are the notes, so none of them is a "ringing" misread.
   if (profile.keys && sorted.length) pianoStrikes(slots, sorted, grid.period, profile.gate);
@@ -280,11 +257,6 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
   const hard = (s: Slot) => {
     const c = Math.round(s.t * FPS);
     return maxIn(novelty, c - 4, c + 4).v >= profile.ringStrength;
-  };
-  const restruck = (s: Slot) => {
-    const c = Math.round(s.t * FPS);
-    // A weaker bump is the ring itself wavering; a real re-strike measures above this.
-    return maxIn(novelty, c - 4, c + 4).v >= profile.minAttack * 2;
   };
   const on = slots.filter((s) => s.on);
   let a = 0;
@@ -306,9 +278,7 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
             ? on[k].root !== pitch
             : Boolean(on[k].written) && on[k].root % 12 !== pitch % 12;
           if (on[k].root >= 0 && moved) pitch = on[k].root;
-          // A lead note that is written and clearly struck again is a re-strike,
-          // not the same note ringing (or the transcriber splitting it).
-          else if (!on[k].legato && !(profile.lead && on[k].backed && restruck(on[k]))) on[k].on = false;
+          else if (!on[k].legato) on[k].on = false;
         }
       }
     }
@@ -362,7 +332,6 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
       const onCount = members.filter((m) => m.on).length;
       const keep = onCount / members.length > consensus || (onCount * 2 === members.length && k % 2 === 0);
       const chordVotes = members.filter((m) => m.on && m.chord).length;
-      const accentVotes = members.filter((m) => m.on && m.accent).length;
       const dyadVotes = members.filter((m) => m.on && m.chord && m.dyad).length;
       const roots = new Map<number, number>();
       for (const m of members) if (m.on && m.root >= 0) roots.set(m.root, (roots.get(m.root) ?? 0) + 1);
@@ -376,18 +345,15 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
       for (const m of members) {
         const struck = { chord: m.chord, dyad: Boolean(m.dyad) };
         // Never invent notes where this particular bar is silent.
-        // Soft-attack parts may not gain a note the transcription does not have.
         // Transcription-assisted parts keep their own quiet notes, and gain one
         // only where this bar shows a sign of it.
         const audible = profile.eventAssist
-          ? m.on || (m.level > 0.25 && m.heard && !profile.requireEvent)
+          ? m.on || (m.level > 0.25 && m.heard)
           : m.level > 0.25;
         // A fill or pickup this bar really plays is never voted away.
-        const ownNote = Boolean(((profile.mono || profile.keys || profile.lead) && m.backed) || (profile.fretted && m.written));
+        const ownNote = Boolean(((profile.mono || profile.keys) && m.backed) || (profile.fretted && m.written));
         m.on = keep ? audible : m.on && ownNote;
         if (m.on) {
-          // Lead: accents decide chord stabs, so repeats must agree on them.
-          if (profile.lead) m.accent = accentVotes * 2 > onCount;
           if (voicing) m.voicing = voicing;
           // Keys need a clear majority: a tie must not turn single notes into chords.
           m.chord = profile.chords === 'poly' ? chordVotes * 2 > onCount : chordVotes * 2 >= onCount;
@@ -569,15 +535,11 @@ export function finishPitched(
 ): Strike[] {
   unifyRepeats(slots, phase, profile, patterns);
 
-  if (profile.lead) {
-    spaceByPulse(slots, otherSlotGap(grid.period), phase, patterns);
-  } else {
-    let last = -99;
-    for (const s of slots) {
-      if (!s.on) continue;
-      if (s.i - last < profile.minSlotGap) s.on = false;
-      else last = s.i;
-    }
+  let last = -99;
+  for (const s of slots) {
+    if (!s.on) continue;
+    if (s.i - last < profile.minSlotGap) s.on = false;
+    else last = s.i;
   }
 
   const sorted = [...events].sort((a, b) => a.onset - b.onset);
@@ -599,12 +561,11 @@ export function finishPitched(
   // thinned away must not cost the stab after it its chord.
   if (profile.chords === 'power') decideVoicedChords(hits, lowStabs(hits));
   if (profile.keys) decidePianoChords(hits, phase, patterns);
-  if (profile.lead) markStabs(hits, sorted, phase, patterns);
   const lanes = profile.mono
     ? bassLanes(hits, laneCount, phase, homeLane(hits, laneCount, true), patterns)
     : profile.fretted
       ? frettedLanes(hits, laneCount, phase, profile.limits!, patterns)
-      : profile.keys || profile.lead
+      : profile.keys
         ? pianoLanes(hits, laneCount, phase, homeLane(hits.map((h) => ({ ...h, chord: false })), laneCount, true), patterns)
         : assignLanes(hits, laneCount, profile.centredLanes);
   if (profile.keys) breakLaneRuns(hits, lanes, laneCount, profile.limits!);
@@ -635,12 +596,6 @@ export function finishPitched(
         if (both >= period * 1.2) len = Math.min(both, room, 11 * period);
         if (len < period * 0.65) len = 0;
       }
-    }
-    // The stem rings on with reverb and bleed: a lead sustain ends where the note did.
-    const played = profile.lead && len ? playedLength(sorted, s.t) : null;
-    if (played !== null) {
-      len = played < period * MIN_WRITTEN_HOLD_BEATS ? 0 : Math.min(len, played + period * 0.5);
-      if (len < period * 0.65) len = 0;
     }
     return { t: s.t, lanes: lanes[k], len, chord: lanes[k].length > 1 };
   });

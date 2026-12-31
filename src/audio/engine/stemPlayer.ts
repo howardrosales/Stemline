@@ -1,4 +1,4 @@
-/** Plays the decoded stems and backing track through the mixer, in sync. */
+/** Plays the decoded stems and backing tracks through the mixer, in sync. */
 import { SPATIAL_STEM_ORDER } from '../../game/types';
 import type { DecodedTrackData } from './decodeCache';
 import type { StemMixer } from './mixer';
@@ -7,7 +7,7 @@ import type { StemMixer } from './mixer';
 const START_DELAY_SEC = 0.015;
 
 export class StemPlayer {
-  private track: DecodedTrackData = { stems: {}, backing: null };
+  private track: DecodedTrackData = { stems: {}, backing: [] };
   private sources: AudioBufferSourceNode[] = [];
 
   setTrack(track: DecodedTrackData): void {
@@ -15,11 +15,11 @@ export class StemPlayer {
   }
 
   clearTrack(): void {
-    this.track = { stems: {}, backing: null };
+    this.track = { stems: {}, backing: [] };
   }
 
   hasAudio(): boolean {
-    return Boolean(this.track.backing) || Object.keys(this.track.stems).length > 0;
+    return this.track.backing.length > 0 || Object.keys(this.track.stems).length > 0;
   }
 
   stop(): void {
@@ -52,7 +52,7 @@ export class StemPlayer {
     for (const stem of SPATIAL_STEM_ORDER) {
       play(this.track.stems[stem], mixer.stemInput(stem));
     }
-    play(this.track.backing, mixer.backingInput);
+    for (const buffer of this.track.backing) play(buffer, mixer.backingInput);
 
     return startAt;
   }

@@ -383,7 +383,7 @@ export function SongStatsModal({
           {rechart && (
             <div className="mb-2 flex items-center justify-between gap-3">
               <p className="text-[11px] leading-snug text-[#F4F2ED]/55">
-                Newer charting: better bass, piano and other parts. Resets this song&apos;s bests.
+                Newer charting: better bass and piano parts. Resets this song&apos;s bests.
               </p>
               <button
                 type="button"

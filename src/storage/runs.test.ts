@@ -16,7 +16,7 @@ const store = new Map<string, string>();
 beforeEach(() => store.clear());
 
 const record: SongRecord = {
-  chart: '1.0.0.0.0',
+  chart: '1.0.0.0',
   plays: 1,
   bestScore: 500,
   bestAccuracy: 1,

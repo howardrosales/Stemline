@@ -8,7 +8,7 @@ function midiToHz(midi: number): number {
 }
 
 /**
- * Song 1: Midnight Drive (112 BPM, 8 bars, 5 active stems)
+ * Song 1: Midnight Drive (112 BPM, 8 bars, all 4 stems plus a backing pad)
  * Gives an immediate musical groove with taps, holds, and bar-connected chords.
  */
 function buildMidnightDrive(): DemoSongBundle {
@@ -39,7 +39,6 @@ function buildMidnightDrive(): DemoSongBundle {
   const bass: ChartNote[] = [];
   const guitar: ChartNote[] = [];
   const piano: ChartNote[] = [];
-  const other: ChartNote[] = [];
   const synthEvents: SynthEvent[] = [];
 
   let idSeq = 0;
@@ -281,41 +280,13 @@ function buildMidnightDrive(): DemoSongBundle {
       });
     }
 
-    // ── OTHER (spacious analog synth holds, prominent in chorus) ──
-    const oTime = t(b0);
-    const oLen = isChorus ? 1.8 * beat : 2.8 * beat;
-    const oChord = isChorus ? nextId('oc') : undefined;
-    other.push({
-      id: nextId('o'),
-      stem: 'other',
-      spotTime: oTime,
-      lane: isChorus ? 1 : 2,
-      type: 'hold',
-      length: oLen,
-      chordId: oChord,
-    });
+    // ── BACKING PAD (spacious analog synth, fuller in the chorus; heard, never charted) ──
+    const padTime = t(b0);
+    const padLen = isChorus ? 1.8 * beat : 2.8 * beat;
     if (isChorus) {
-      other.push({
-        id: nextId('o'),
-        stem: 'other',
-        spotTime: oTime,
-        lane: 4,
-        type: 'hold',
-        length: oLen,
-        chordId: oChord,
-      });
-      const oTime2 = t(b0 + 2);
-      other.push({
-        id: nextId('o'),
-        stem: 'other',
-        spotTime: oTime2,
-        lane: 2,
-        type: 'hold',
-        length: 1.5 * beat,
-      });
       synthEvents.push({
-        stem: 'other',
-        time: oTime2,
+        stem: 'backing',
+        time: t(b0 + 2),
         duration: 1.5 * beat,
         freq: midiToHz(voicing[2]),
         gain: 0.22,
@@ -323,9 +294,9 @@ function buildMidnightDrive(): DemoSongBundle {
     }
     for (const m of voicing) {
       synthEvents.push({
-        stem: 'other',
-        time: oTime,
-        duration: oLen,
+        stem: 'backing',
+        time: padTime,
+        duration: padLen,
         freq: midiToHz(m),
         gain: 0.14,
       });
@@ -346,7 +317,6 @@ function buildMidnightDrive(): DemoSongBundle {
         bass: enforceMobileGroupLimit(bass, 2),
         guitar: enforceMobileGroupLimit(guitar, 2),
         piano: enforceMobileGroupLimit(piano, 2),
-        other: enforceMobileGroupLimit(other, 2),
       },
     },
     synthEvents,
@@ -355,7 +325,7 @@ function buildMidnightDrive(): DemoSongBundle {
 
 /**
  * Song 2: Dry Groove (104 BPM, 8 bars, 3 active stems only)
- * Piano and Other intentionally empty so the presence rule hides their chips.
+ * Piano intentionally empty so the presence rule hides their chips.
  */
 function buildDryGroove(): DemoSongBundle {
   const bpm = 104;
@@ -471,7 +441,6 @@ function buildDryGroove(): DemoSongBundle {
         bass: enforceMobileGroupLimit(bass, 2),
         guitar: enforceMobileGroupLimit(guitar, 2),
         piano: [],
-        other: [],
       },
     },
     synthEvents,

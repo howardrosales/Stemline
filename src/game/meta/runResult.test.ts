@@ -83,7 +83,6 @@ test('a hold carried past the end is paid in full and counted as held', () => {
       bass: [{ id: 'b1', stem: 'bass', spotTime: 1, lane: 1, type: 'hold', length: 2 }],
       guitar: [],
       piano: [],
-      other: [],
     },
   };
   let state = createInitialState(song, 4);
