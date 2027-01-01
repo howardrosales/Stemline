@@ -332,13 +332,12 @@ export class HighwayRenderer {
     // RoadProgress hands back the same object until something visibly changes.
     if (this.road === road) return;
     this.road = road;
-    const { trail, ...levels } = road;
-    this.roadKey = `${Object.values(levels).join(',')},${trail[trail.length - 1]?.at ?? ''}`;
+    this.roadKey = Object.values(road).join(',');
     this.needsWakeDraw = true;
     this.lastFrameSignature = '';
   }
 
-  /** A milestone: send light down the road and, for the big ones, play a set piece. */
+  /** A milestone: send a wave of light up the footlights. */
   roadImpact(impact: RoadImpact): void {
     if (!this.motion) return;
     this.needsWakeDraw = true;
@@ -367,7 +366,7 @@ export class HighwayRenderer {
     }
   }
 
-  /** How to build a song's road; asked again whenever the song or its history changes. */
+  /** How to dress the stage for a song; asked again whenever the song or its history changes. */
   setRoadSongSource(source: (song: EngineState['song']) => RoadSong): void {
     this.roadSongSource = source;
     this.refreshRoadSong();

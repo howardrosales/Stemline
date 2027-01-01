@@ -11,7 +11,7 @@ import { AnyCanvasCtx, strokeSegment } from './canvas';
 const GRID_FADE_DEPTH = 0.45;
 
 export class Track {
-  // Cached gradients and colours, following the canvas size and the venue.
+  // Cached gradients and colours, following the canvas size and the stem.
   private railNormal: CanvasGradient | null = null;
   private railDuckedGrad: CanvasGradient | null = null;
   private tintStem: StemId | null = null;
@@ -21,7 +21,7 @@ export class Track {
     return this.railDuckedGrad;
   }
 
-  /** Call after a resize. The venue's tint is rebuilt on the next `ensureTint`. */
+  /** Call after a resize. The stem tint is rebuilt on the next `ensureTint`. */
   buildGradients(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
     const ducked = ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
     ducked.addColorStop(0, 'rgba(224, 90, 71, 0)');
@@ -31,7 +31,7 @@ export class Track {
     this.railNormal = null;
   }
 
-  /** Rail gradient and beat-line tint follow the venue. */
+  /** Rail gradient and beat-line tint follow the stem. */
   ensureTint(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: StemId): void {
     if (this.tintStem === stem && this.railNormal) return;
     this.tintStem = stem;

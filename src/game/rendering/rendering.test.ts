@@ -166,6 +166,14 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
       strokeRect: noop,
       ellipse: noop,
       arc: noop,
+      arcTo: noop,
+      rect: noop,
+      clip: noop,
+      save: noop,
+      restore: noop,
+      translate: noop,
+      scale: noop,
+      rotate: noop,
     };
     canvas.getContext = () => ctx;
     return ctx as unknown as CanvasRenderingContext2D;

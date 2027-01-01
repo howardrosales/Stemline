@@ -1,4 +1,4 @@
-# Scoring, records and venues
+# Scoring, records and the stage
 
 Charting is unaffected. Scoring only listens to engine feedback events.
 
@@ -19,7 +19,7 @@ The hit window is unchanged (±101 ms). Inside it:
 - A sustain still held when the song ends counts as carried and pays in full. One that was
   let go and not picked up again by then is a drop.
 - Lifting earlier keeps what you earned. The part is cut until the next hit, but the
-  streak, meter, lock and road are untouched, and it is not a miss in your accuracy.
+  streak, meter, lock and stage level are untouched, and it is not a miss in your accuracy.
   It does forfeit the *Clean take* and *Iron grip* feats.
 - Leaving mid-sustain by switching stems follows the same rule.
 - After a pause or lost focus a running sustain needs a finger again. You can hold the
@@ -43,10 +43,32 @@ The hit window is unchanged (±101 ms). Inside it:
   minus the output latency the browser reports (capped at 300 ms). It starts on, except
   for players who had already set a timing offset.
 - Timing offset (Settings) covers what is left over: it shifts judging only, never the chart or visuals.
-- Venues are drawn behind beat lines, receptors and notes. Note colours never change.
+- The stage is drawn behind beat lines, receptors and notes. Note colours never change.
 
-## The road (visual only)
-The road is built by how the run is going. Nothing here touches scoring.
+## The stage (visual only)
+One venue for the whole song. Nothing here touches scoring.
+
+| Zone | Stem | Where |
+|---|---|---|
+| Key Rig | piano | overhead truss and glass panels |
+| Back Riser | drums | centre, where the road ends |
+| Amp Wall | guitar | both sides of the riser |
+| Low-End Floor | bass | subs on the floor beside the road |
+
+| Zone looks | Means |
+|---|---|
+| Dim silhouette | idle |
+| Lit | locked (stays lit while you play another part) |
+| Lit, spotlit | the part you are playing |
+| Everything lit, extra beams | Full Band |
+
+**Room mood** (`stageModel.ts`): energy = 70% tempo (70 to 160 BPM) + 30% notes per
+part per second (0.5 to 3). Below 0.28 Blue Hour, below 0.46 Velvet Lounge, below
+0.68 Club Night, else Arena. The same song always gets the same room. Mastered stems
+get gold trim on their zone.
+
+### Run progress
+How well the run is going builds the show (`footlights.ts`).
 
 **Momentum** (`roadProgress.ts`) is measured in seconds of the song played
 cleanly. Each note is worth the stretch of music it covers (silences over 2 s
@@ -56,46 +78,20 @@ streak earn a little less. A finished hold adds a small bonus. A miss removes
 10% plus 4% of the goal; an overstrum removes 2%. Letting a sustain go costs
 nothing.
 
-**The goal** (Overdrive) is a share of the song's playable audio: 80% for songs of
+**The goal** (Encore) is a share of the song's playable audio: 80% for songs of
 30 s or less, easing to 64% at 4 minutes.
 
 | Level | Share of goal | What appears |
 |---|---|---|
-| 0 Open road | start | Rails only |
-| 1 Kerbs | 9% | Rumble strips; the first growth |
-| 2 Guard rails | 25% | Barriers; each locked stem adds its colour stripe |
-| 3 Roadside | 55% | Venue landmarks on every beat; canopies can form |
-| 4 Overdrive | 100% | Blazing lamps, arms, sky change, speed streaks |
+| 0 Soundcheck | start | The stage only |
+| 1 Footlights | 9% | A lamp per beat along both road edges |
+| 2 Light rails | 25% | A lit rail; each locked stem colours a stretch |
+| 3 Crowd | 55% | The audience in the front corners |
+| 4 Encore | 100% | Phones up, lamps blaze |
 
-A level is lost only after momentum falls 20% under its threshold.
-
-**Growth** (`roadGrowth.ts`, `roadWild.ts`): from level 1, each beat lays one
-stalk per side, worked out from the one before it and from what you just did.
-It appears on the horizon and travels to you.
-
-| What you do | What it changes |
-|---|---|
-| Hit left or right lanes | That side grows taller |
-| Busy beats | More forks (up to the road level) |
-| Early or late | It leans |
-| Clean timing | Even forks; loose timing drops limbs |
-| Sustains | It bends over toward the road |
-| Misses | Cut back, then regrows |
-| Locked stems | Buds take their colour |
-
-A small cellular automaton, fed with the lanes you play, picks the branches that
-carry on and the tips that bud. There is no last stage: each further stretch of
-clean play flips one bit of its rule and nudges the shape, ever more slowly.
-Each run starts from a different seed. Landmarks stand taller or shorter with
-the growth beside them.
-
-**Impacts:** a new level, streaks of 25, 50, 100 and up, and Full Band rumble the
-scenery and play a set piece from a shuffled deck (overpass, skyburst, light run).
-Locks and re-won levels only rumble. Notes and the judgment line never move.
-"Highway animation: Off" removes rumbles, set pieces and build animation.
-
-**Variation:** the song and stem choose the landmark variant and the set piece
-order (which moves on with each play). Mastered stems get gold reflectors.
+A level is lost only after momentum falls 20% under its threshold. A new level,
+a lock, a streak milestone and Full Band send a wave of light up the footlights.
+"Stage motion: Off" holds the lights still and switches zones instantly.
 
 ## Song card (menu)
 The trophy button on each song shows bests, stem mastery, feats, goals and the last
@@ -124,7 +120,7 @@ Earned feats and a summary of the last run are kept too (from this version on).
 
 ## Files
 `game/scoring/` (scorer, report) · `game/meta/records.ts`, `storage/records.ts` ·
-`game/rendering/atmosphere.ts` (venues), `road*.ts` (the road) · `components/RunHud.tsx`,
+`game/rendering/stage*.ts` and `footlights.ts` (the stage), `roadProgress.ts` · `components/RunHud.tsx`,
 `ResultsScreen.tsx`, `SongRecordLine.tsx`, `SongStatsModal.tsx` ·
 `game/scoring/achievements.ts` · `game/meta/scrollSpeed.ts`
 

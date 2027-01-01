@@ -44,7 +44,7 @@ function nextGoals({ report, previous, record }: RunResult): string[] {
   const unplayed = report.stems.find((s) => s.tally.airtimeSec < 3);
   if (unplayed) {
     goals.push(
-      `Visit ${STEM_THEMES[unplayed.stem].venue}: you have not really played the ${STEM_LABELS[unplayed.stem]} part yet.`
+      `Step up to the ${STEM_THEMES[unplayed.stem].zone}: you have not really played the ${STEM_LABELS[unplayed.stem]} part yet.`
     );
   }
   if (report.stems.length > 1 && report.maxLayers < report.stems.length) {
@@ -166,7 +166,7 @@ function StemRow({ s, record }: { s: StemReport; record: SongRecord | null }) {
     return (
       <div data-summary-stem={s.stem} className="flex min-h-[44px] items-center gap-2.5 px-3 opacity-55">
         {head}
-        <span className="sr-only">Not played this run. {theme.venue} is waiting.</span>
+        <span className="sr-only">Not played this run. The {theme.zone} is waiting.</span>
         <span className="h-4 w-4 shrink-0" />
       </div>
     );

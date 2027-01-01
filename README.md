@@ -13,9 +13,9 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Full-band backing:** Vocals and everything the separator could not name (synths, strings and so on) play behind the highway. They are never charted.
 - **Audio-driven charting:** Import your own `.zip` stem bundles and Stemline analyzes the separated stem audio directly (with `analysis.json` providing pitch and drum class). Includes built-in demo songs ready to play immediately.
 - **Two-thumb playability pass:** Charts never ask for more than two touches at once (one while a sustain is held), on the 4-lane highway.
-- **Four stem-reactive venues:** Each stem has its own quiet stage behind the highway—*The Foundry* (Drums), *The Abyss* (Bass), *Sunset Strip* (Guitar), and *Moonlit Hall* (Piano)—rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
-- **Fresh skies every run:** Each venue deals a new palette, weather and sky feature per run, and its lighting changes with the song's sections.
-- **A road you build by playing:** Clean play raises the road through Kerbs, Guard rails, Roadside and Overdrive, each made from the current venue's materials and paced to the length of the song. Beside it, things grow beat by beat out of how you actually play, with no final form. Milestones rumble the scenery and trigger a set piece (overpass, skyburst or light run). Misses wear the road back down.
+- **One stage, four spotlights:** The whole song plays on one stage. Each stem owns a zone (Key Rig overhead for piano, Back Riser for drums, Amp Wall for guitar, Low-End Floor for bass), and switching stems moves the spotlights there. Locked stems stay lit behind you and Full Band lights everything. Rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
+- **A room that matches the song:** Four house moods (Blue Hour, Velvet Lounge, Club Night, Arena), chosen from tempo and note density, so a song always looks the same.
+- **A show you build by playing:** Clean play adds Footlights, Light rails, a Crowd and finally the Encore, paced to the length of the song. Misses wear them back down.
 - **Scoring, locks & personal bests:** Pocket/Tight/Early/Late timing judgements, streak multipliers, per-stem lock meters (+1× each, +2× Full Band), live pace comparison against your best run, and local records saved in `localStorage`.
 - **Song cards:** The trophy button on each track shows bests, mastery, feats and goals without playing.
 - **Grades, lamps and levels:** D to SS per run, Full combo and All Pocket lamps, and a level range on every song.
@@ -119,7 +119,7 @@ npm test
 - `src/model/` — shared types (song, analysis, bundle, records); declarations only, imports nothing outside the folder
 - `src/game/` — pure engine modules (`engine/`), two-thumb pass, types, demo songs, and renderer facade
 - `src/game/charter/` — audio-driven charting DSP pipeline, Web Worker, and analysis-based charter (`analysis/`)
-- `src/game/rendering/` — `OffscreenCanvas` worker, painter (`paint/`), geometry, palette, stem venues (`atmosphere.ts`), and the road (`roadProgress.ts`, `roadGrowth.ts`, `roadStyle.ts`, `roadside.ts`, `roadWild.ts`, `roadSprites.ts`, `roadEvents.ts`)
+- `src/game/rendering/` — `OffscreenCanvas` worker, painter (`paint/`), geometry, palette, stem themes (`atmosphere.ts`), the stage (`stageModel.ts`, `stageArt.ts`, `stageShow.ts`) and run progress (`roadProgress.ts`, `roadStyle.ts`, `footlights.ts`)
 - `src/game/scoring/` — scoring engine and end-of-run reports
 - `src/game/meta/` — grades and rating, daily setlist and streak, practice drill rules
 - `src/audio/` — Web Audio stem playback (`engine/`) and bundle loading (`zip/`)

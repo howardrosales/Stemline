@@ -41,7 +41,7 @@ export interface RenderFrameSnapshot {
   pressedMask: number; // bit i = lane i pressed
   /** How far the current run has built the road. Sent only when it changes. */
   road?: RoadSignals;
-  /** false = hold the venue still. */
+  /** false = hold the stage still. */
   motion?: boolean;
   /** 1 when songTime is actively advancing, 0 when frozen (pause, countdown hold, ended, title). */
   clockRate?: number;

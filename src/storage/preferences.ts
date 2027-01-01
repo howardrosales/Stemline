@@ -21,7 +21,7 @@ export interface UserPrefs {
   inputOffsetMs?: number;
   /** true = draw and judge against what is heard, not the raw audio clock. */
   latencySync?: boolean;
-  /** false = calm, static venue backgrounds. */
+  /** false = calm, static stage. */
   venueMotion?: boolean;
   /** false = one steady scroll speed, with no section speed-up. */
   sectionFlow?: boolean;
@@ -117,28 +117,6 @@ export function deleteSongSpeed(songId: string): void {
   const prefs = loadScrollPrefs();
   if (prefs.bySong[songId] === undefined) return;
   saveScrollPrefs(forgetSongSpeed(prefs, songId));
-}
-
-// --- Menu scene -------------------------------------------------------------
-
-/**
- * The next scene not yet played. Each run is dealt a different sky (see
- * sceneMood.ts), and the menu preview shows it BEFORE the run does.
- */
-export function readSceneTake(): number {
-  try {
-    return Number(window.localStorage.getItem(STORAGE_KEYS.sceneTake)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-export function saveSceneTake(take: number): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEYS.sceneTake, String(take));
-  } catch {
-    // Private mode: the scene still changes, it just is not remembered.
-  }
 }
 
 // --- Shared library access --------------------------------------------------

@@ -28,7 +28,7 @@ export function useFeedback({ session, rendererRef }: EngineRefs, scoring: RunSc
         if (ev.type === 'miss' && !ev.stale)
           renderer?.showTimingFeedback(ev.timingDelta ?? 0, true);
         if (ev.type === 'switch' && (s.phase === 'playing' || s.phase === 'paused')) {
-          hudRef.current?.callout(STEM_THEMES[ev.stem].venue, STEM_THEMES[ev.stem].accent);
+          hudRef.current?.callout(STEM_THEMES[ev.stem].zone, STEM_THEMES[ev.stem].accent);
         }
         if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
           if (renderer) {

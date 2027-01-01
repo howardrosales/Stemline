@@ -34,7 +34,7 @@ export function useGameLoop({
 }: GameLoopOptions) {
   const { session, mountRef, rendererRef, bundleRef, wakeRenderRef } = refs;
   const { venueMotionRef, flowOf } = settings;
-  const { scorerRef, sceneTakeRef, refreshRunUi } = scoring;
+  const { scorerRef, refreshRunUi } = scoring;
   const { syncBodyState } = stemUi;
 
   useEffect(() => {
@@ -46,7 +46,7 @@ export function useGameLoop({
 
     rendererRef.current = renderer;
     renderer.setRoadSongSource((song) =>
-      buildRoadSong(song, recordFor(loadRecords(), song), sceneTakeRef.current)
+      buildRoadSong(song, recordFor(loadRecords(), song))
     );
     session.attachAudio(audio, bundleRef.current);
     renderer.setMotion(venueMotionRef.current);
@@ -171,7 +171,6 @@ export function useGameLoop({
     mountRef,
     refreshRunUi,
     rendererRef,
-    sceneTakeRef,
     scorerRef,
     session,
     syncBodyState,

@@ -78,7 +78,6 @@ function setup(song = SOON) {
     isHidden: () => host.hidden,
     startScoring: () => scored.push('start'),
     dropScoring: () => scored.push('drop'),
-    dealScene: () => {},
     showEvents: () => {},
     showStems: () => {},
     songAhead: () => {},

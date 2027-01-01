@@ -5,18 +5,16 @@
  * the stretch of music it covers, scaled down by loose timing. So the levels
  * follow the length of the audio, a dense chart does not build faster than a
  * sparse one, and there is no note count that unlocks the top early. Misses take
- * some back. What grows beside the road is decided in roadGrowth.ts.
+ * some back. The stage shows the level with lamps and crowd (footlights.ts).
  * A read-only listener on engine feedback events, like the scorer: it never
  * changes what counts as a hit.
  */
 import { EngineFeedbackEvent, HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
-import { RoadCell, RoadGrowth } from './roadGrowth';
-import { hashString } from './seeded';
 
-export const ROAD_LEVEL_NAMES = ['Open road', 'Kerbs', 'Guard rails', 'Roadside', 'Overdrive'] as const;
+export const ROAD_LEVEL_NAMES = ['Soundcheck', 'Footlights', 'Light rails', 'Crowd', 'Encore'] as const;
 export const MAX_ROAD_LEVEL = 4;
 
-/** Each level as a share of the goal (the goal itself is Overdrive). */
+/** Each level as a share of the goal (the goal itself is Encore). */
 const LEVEL_SHARE = [0, 0.09, 0.25, 0.55, 1];
 /** A silence longer than this between notes earns nothing. */
 const MAX_COVER_SEC = 2;
@@ -31,13 +29,13 @@ export interface RoadSignals {
   locked: number;
   /** 0..1 share of the band that is locked. */
   band: number;
+  /** Every available stem is locked (needs at least three). */
+  fullBand: boolean;
   /** Recent misses; heals within seconds. */
   scar: number;
-  /** The most recent growth cells, oldest first. */
-  trail: readonly RoadCell[];
 }
 
-export const IDLE_ROAD: RoadSignals = { level: 0, heat: 0, locked: 0, band: 0, scar: 0, trail: [] };
+export const IDLE_ROAD: RoadSignals = { level: 0, heat: 0, locked: 0, band: 0, fullBand: false, scar: 0 };
 
 /**
  * A moment worth marking on the road.
@@ -56,13 +54,10 @@ export interface RunState {
 }
 
 export interface RoadPlan {
-  /** Seconds of clean playing that reach Overdrive. */
+  /** Seconds of clean playing that reach Encore. */
   goal: number;
   /** Seconds one flawless note of each stem is worth. */
   worth: Record<StemId, number>;
-  beatSec: number;
-  firstBeat: number;
-  seed: number;
 }
 
 /** Seconds of music covered by notes at these times (sorted, no repeats). */
@@ -82,7 +77,7 @@ function targets(times: readonly number[]): number[] {
 }
 
 /**
- * Overdrive asks for a share of everything the song has to play. Short songs
+ * Encore asks for a share of everything the song has to play. Short songs
  * leave little time, so they ask for more of it (80%) than long ones (64%).
  */
 export function roadPlan(song: HighwaySong): RoadPlan {
@@ -100,9 +95,6 @@ export function roadPlan(song: HighwaySong): RoadPlan {
   return {
     goal: Math.max(8, (0.8 - 0.16 * length) * coveredSec(targets(all))),
     worth,
-    beatSec: 60 / Math.max(40, song.bpm || 120),
-    firstBeat: song.beats[0] ?? 0,
-    seed: hashString(`${song.id}|${song.title}|road`),
   };
 }
 
@@ -113,9 +105,6 @@ export function levelThreshold(level: number, goal: number): number {
 export class RoadProgress {
   private goal = 60;
   private worth: Record<StemId, number> | null = null;
-  private growth = new RoadGrowth();
-  /** All clean play this run; unlike momentum it is never taken back. */
-  private earned = 0;
   private momentum = 0;
   private level = 0;
   private peak = 0;
@@ -128,18 +117,14 @@ export class RoadProgress {
   private impacts: RoadImpact[] = [];
   private last: RoadSignals = IDLE_ROAD;
 
-  /** `take` (the run number) starts the growth from a different seed. */
-  reset(plan: RoadPlan | number = this.goal, take = 0): void {
+  reset(plan: RoadPlan | number = this.goal): void {
     if (typeof plan === 'number') {
       this.goal = plan;
       this.worth = null;
-      this.growth.reset(take + 1);
     } else {
       this.goal = plan.goal;
       this.worth = plan.worth;
-      this.growth.reset((plan.seed + Math.imul(take, 7919)) >>> 0, plan.beatSec, plan.firstBeat);
     }
-    this.earned = 0;
     this.momentum = 0;
     this.level = 0;
     this.peak = 0;
@@ -185,8 +170,6 @@ export class RoadProgress {
   apply(events: readonly EngineFeedbackEvent[]): void {
     for (const ev of events) {
       this.decayTo(ev.songTime);
-      // Close any beat that ended before this event, so it lands in the right cell.
-      this.advanceGrowth(ev.songTime);
       let grade = 0;
       if (ev.type === 'hit' || ev.type === 'hold_start') {
         const abs = Math.abs(ev.timingDelta ?? 0);
@@ -207,25 +190,16 @@ export class RoadProgress {
         this.gain(-this.goal * 0.02);
       }
       this.settleLevel();
-      this.growth.note(ev, grade);
     }
   }
 
   private earn(stem: StemId, notes: number): void {
-    const seconds = notes * (this.worth?.[stem] || 1);
-    this.earned += seconds;
-    this.gain(seconds);
-    this.growth.evolve(this.earned / this.goal);
-  }
-
-  private advanceGrowth(time: number): void {
-    this.growth.advance(time, this.level, 1 - Math.exp(-this.streak / 30));
+    this.gain(notes * (this.worth?.[stem] || 1));
   }
 
   /** Current signals. Returns the same object until something visibly changes. */
   read(run: RunState, time: number): RoadSignals {
     this.decayTo(time);
-    this.advanceGrowth(time);
     let locked = 0;
     let count = 0;
     for (let i = 0; i < SPATIAL_STEM_ORDER.length; i++) {
@@ -255,8 +229,8 @@ export class RoadProgress {
       heat: step(1 - Math.exp(-run.streak / 30)),
       locked,
       band: step(count / Math.max(1, run.available.length)),
+      fullBand,
       scar: step(this.scar),
-      trail: this.growth.trail,
     };
     const prev = this.last;
     if (
@@ -264,8 +238,8 @@ export class RoadProgress {
       next.heat === prev.heat &&
       next.locked === prev.locked &&
       next.band === prev.band &&
-      next.scar === prev.scar &&
-      next.trail === prev.trail
+      next.fullBand === prev.fullBand &&
+      next.scar === prev.scar
     ) {
       return prev;
     }

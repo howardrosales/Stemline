@@ -1,12 +1,10 @@
 /**
- * The two full-screen cached layers, venue and road deck, plus the haze that
- * covers a venue change. Each is repainted only when what it shows changes.
+ * The cached road deck, repainted only when the stem or the size changes.
+ * (The stage behind it caches its own layers, see stageShow.ts.)
  */
 import type { StemId } from '../../types';
-import { STEM_THEMES, paintVenue } from '../atmosphere';
+import { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
-import { PALETTES, StemScene } from '../sceneMood';
-import type { VenueView } from '../venueTransition';
 import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx, halfSpanAtY } from './canvas';
 import { paintDeck } from './deck';
 
@@ -48,13 +46,10 @@ function blitRoad(ctx: AnyCanvasCtx, g: HighwayGeometry, layer: AnyCanvas): void
 }
 
 export class StageLayers {
-  private venueCanvas: AnyCanvas | null = null;
-  private venueKey = '';
   private deckCanvas: AnyCanvas | null = null;
   private prevDeckCanvas: AnyCanvas | null = null;
   private deckKey = '';
   private deckFade = 0;
-  private veils = new Map<string, CanvasGradient>();
 
   constructor(private createSurface: SurfaceFactory) {}
 
@@ -65,9 +60,7 @@ export class StageLayers {
 
   /** Marks everything stale, so it is repainted when next asked for. */
   markStale(): void {
-    this.venueKey = '';
     this.deckKey = '';
-    this.veils.clear();
   }
 
   /** Abandons a colour blend whose old surface can no longer be trusted. */
@@ -77,7 +70,6 @@ export class StageLayers {
   }
 
   dispose(): void {
-    this.venueCanvas = null;
     this.deckCanvas = null;
     this.prevDeckCanvas = null;
   }
@@ -91,23 +83,9 @@ export class StageLayers {
     return current;
   }
 
-  /** The venue's sky and scenery. Never includes the road. */
-  ensureVenue(g: HighwayGeometry, view: VenueView): void {
-    const key = `${view.stem}|${view.scene?.key ?? ''}`;
-    if (this.venueKey === key && this.venueCanvas) return;
-    const pw = Math.max(1, Math.floor(g.w * g.dpr));
-    const ph = Math.max(1, Math.floor(g.h * g.dpr));
-    this.venueCanvas = this.sized(this.venueCanvas, pw, ph);
-    const ctx = get2dCtx(this.venueCanvas, false);
-    if (!ctx) return;
-    this.venueKey = key;
-    ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
-    paintVenue(ctx, g, view.stem, this.createSurface, view.scene);
-  }
-
   /**
-   * The road surface, on its own layer above everything the venue does, so no
-   * effect tints it.
+   * The road surface, on its own layer above everything the stage does, so no
+   * light tints it.
    * With `crossfade`, a change of colour only is blended over from the old one.
    */
   ensureDeck(
@@ -138,18 +116,6 @@ export class StageLayers {
     paintDeck(ctx, g, layout, STEM_THEMES[stem]);
   }
 
-  /**
-   * The cached venue, always in ONE copy. It used to be cut into horizontal
-   * strips around the road to save fill, and on GPU canvases the strip borders
-   * showed up as hard lines across the sky and haze. One full-frame copy has no
-   * borders to show, and is cheap for any GPU.
-   */
-  drawVenue(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
-    const layer = this.venueCanvas;
-    if (!layer) return;
-    copy(ctx, layer, g.dpr, 0, 0, layer.width, layer.height);
-  }
-
   /** Draws the road, advancing any colour blend by `dt`. */
   drawDeck(ctx: AnyCanvasCtx, g: HighwayGeometry, dt: number): void {
     if (this.deckFade > 0 && this.prevDeckCanvas && this.deckCanvas) {
@@ -161,33 +127,5 @@ export class StageLayers {
     } else if (this.deckCanvas) {
       blitRoad(ctx, g, this.deckCanvas);
     }
-  }
-
-  /** The haze a new venue arrives through, in the colours of the one coming. */
-  drawVeil(
-    ctx: AnyCanvasCtx,
-    g: HighwayGeometry,
-    stem: StemId,
-    scene: StemScene | undefined,
-    alpha: number
-  ): void {
-    const key = `${stem}|${scene?.palette ?? -1}`;
-    let grad = this.veils.get(key);
-    if (!grad) {
-      const theme = STEM_THEMES[stem];
-      const palette = scene ? PALETTES[stem][scene.palette] : undefined;
-      const sky = palette?.sky ?? theme.sky;
-      const horizon = Math.min(0.85, Math.max(0.1, (g.topY + g.depthSpan * 0.06) / g.h));
-      grad = ctx.createLinearGradient(0, 0, 0, g.h);
-      grad.addColorStop(0, sky[0]);
-      grad.addColorStop(horizon, sky[1]);
-      grad.addColorStop(Math.min(1, horizon + 0.35), sky[2]);
-      grad.addColorStop(1, sky[2]);
-      this.veils.set(key, grad);
-    }
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, g.w, g.h);
-    ctx.globalAlpha = 1;
   }
 }

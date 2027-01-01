@@ -46,7 +46,7 @@ export function useSessionHost({
   const { reloadRecords, setBestMissesMap, setCareer } = progress;
   const { speedAt, flowOf, setScrollSpeed } = settings;
   const { scrollPrefsRef, inputOffsetRef, latencySyncRef } = settings;
-  const { scorerRef, hudRef, startRun, dealFreshScene, refreshRunUi } = scoring;
+  const { scorerRef, hudRef, startRun, refreshRunUi } = scoring;
   const { syncStemUi, syncBodyState } = stemUi;
 
   /** Null for a run nobody scored. */
@@ -88,7 +88,6 @@ export function useSessionHost({
       scorerRef.current = null;
       refreshRunUi();
     },
-    dealScene: dealFreshScene,
     showEvents: feedback.showEvents,
     showStems: syncStemUi,
     // Say why the highway is about to speed up, so it never feels random.

@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   prefs: 'stemline-prefs-v1',
   scroll: 'stemline-scroll-v1',
   career: 'stemline-career-v1',
+  /** Retired (the stage no longer changes per run); kept so the name is not reused. */
   sceneTake: 'stemline-scene-take',
   libraryCode: 'stemline-library-code',
   /** sessionStorage: the owner key only lasts for this tab. */

@@ -3,8 +3,6 @@ import { test } from 'node:test';
 import type { SongRecord } from '../../model/records';
 import { DEMO_SONGS } from '../demoSongs';
 import { EngineFeedbackEvent, HighwaySong, SPATIAL_STEM_ORDER } from '../types';
-import { TRAIL_LENGTH } from './roadGrowth';
-import { SPECTACLES, SpectacleDeck } from './roadEvents';
 import {
   IDLE_ROAD,
   MAX_ROAD_LEVEL,
@@ -57,14 +55,11 @@ function record(mastered: SongRecord['mastered'], plays = 1): SongRecord {
   };
 }
 
-test('the same song and history build the same road; history moves the set pieces on', () => {
+test('the same song builds the same room; mastered parts wear gold', () => {
   assert.deepEqual(buildRoadSong(song, null), buildRoadSong(song, null));
-  assert.notEqual(
-    buildRoadSong(song, record([], 1)).stems.drums.seed,
-    buildRoadSong(song, record([], 2)).stems.drums.seed
-  );
-  assert.equal(buildRoadSong(song, record(['bass'])).stems.bass.gold, true);
-  assert.equal(buildRoadSong(song, record(['bass'])).stems.drums.gold, false);
+  assert.equal(buildRoadSong(song, record([], 1)).mood, buildRoadSong(song, record([], 9)).mood);
+  assert.equal(buildRoadSong(song, record(['bass'])).gold.bass, true);
+  assert.equal(buildRoadSong(song, record(['bass'])).gold.drums, false);
 });
 
 test('every demo stem can reach the top on clean play, but only late in the song', () => {
@@ -112,36 +107,6 @@ test('the goal follows the length of the audio, not the number of notes', () => 
   assert.ok(Math.abs(dense.goal - long.goal) < 2);
   assert.ok(Math.abs(dense.worth.drums * 4 - long.worth.drums) < 0.02);
   assert.ok(long.goal / 240 > 0.6 && long.goal / 240 < 0.7);
-});
-
-test('the same playing grows the same road, different playing does not', () => {
-  const grown = (lane: number, take = 0) => {
-    const road = new RoadProgress();
-    road.reset(roadPlan(song), take);
-    road.apply(Array.from({ length: 60 }, (_, i) => ({ ...hit(i * 0.25), lanes: [i % 3 === 0 ? lane : 1] })));
-    return road.read(run(60), 15).trail;
-  };
-  assert.deepEqual(grown(0), grown(0));
-  assert.notDeepEqual(grown(0), grown(3));
-  assert.notDeepEqual(grown(0), grown(0, 1));
-});
-
-test('growth has no top, stays bounded, and is cut back by misses', () => {
-  const road = new RoadProgress();
-  road.reset(60);
-  road.apply(hits(400));
-  const before = road.read(run(400), 100).trail;
-  assert.equal(before.length, TRAIL_LENGTH);
-  road.apply(hits(400, 0, 100));
-  const after = road.read(run(800), 200).trail;
-  assert.ok(after[after.length - 1].gen > before[before.length - 1].gen);
-  for (const c of after) {
-    for (const v of [c.left, c.right, c.arch, c.order]) assert.ok(v >= 0 && v <= 1);
-    assert.ok(c.depth >= 0 && c.depth <= 3 && c.spread >= 0.3 && c.spread <= 1.05);
-  }
-  road.apply(Array.from({ length: 6 }, (_, i) => miss(200 + i * 0.1)));
-  const cut = road.read(run(0), 201).trail;
-  assert.ok(cut[cut.length - 1].left < after[after.length - 1].left / 2);
 });
 
 test('levels are reached in order and each is announced once', () => {
@@ -200,17 +165,6 @@ test('streak milestones and new locks are impacts; unchanged signals are reused'
 
 test('top level always costs a real number of hits', () => {
   assert.equal(levelThreshold(MAX_ROAD_LEVEL, 60), 60);
-});
-
-test('set pieces come in a seeded shuffle with no back-to-back repeat', () => {
-  const draw = (seed: number) => {
-    const deck = new SpectacleDeck(seed);
-    return Array.from({ length: 30 }, () => deck.next().kind);
-  };
-  assert.deepEqual(draw(7), draw(7));
-  const order = draw(11);
-  for (let i = 1; i < order.length; i++) assert.notEqual(order[i], order[i - 1]);
-  assert.equal(new Set(order.slice(0, SPECTACLES.length)).size, SPECTACLES.length);
 });
 
 test('letting a sustain go never wears the road down', () => {

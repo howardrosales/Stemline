@@ -1,7 +1,7 @@
 import { getLookaheadSec } from '../engine';
 import { FlowKeys, flowAt } from '../flow';
 import { GamePhase } from '../types';
-import { Atmosphere } from './atmosphere';
+import { Footlights } from './footlights';
 import { HighwayGeometry, LaneLayoutCache, computeGeometry, computeLaneLayout } from './geometry';
 import { HoldFx } from './holdFx';
 import { stageDimRgba } from './palette';
@@ -24,19 +24,20 @@ import { warmCanvas } from './paint/warmup';
 import type { RenderFrameSnapshot } from './protocol';
 import { IDLE_ROAD, RoadImpact } from './roadProgress';
 import type { RoadSong } from './roadStyle';
-import { Roadside } from './roadside';
-import { SceneLights } from './sceneLights';
 import type { SongRenderIndex } from './sceneBuilder';
-import { VenueTransition } from './venueTransition';
+import { MOODS, zoneTargets } from './stageModel';
+import { StageShow } from './stageShow';
 
 export type { AnyCanvas, AnyCanvasCtx };
 
-/** A paused venue only drifts, and the menu preview needs no more than 60Hz. */
+/** A paused stage only sways, and the menu preview needs no more than 60Hz. */
 const PAUSED_FRAME_SEC = 1 / 40;
 const TITLE_FRAME_SEC = 1 / 75;
 /** Frames slower than this while playing count against the effects budget. */
 const SLOW_FRAME_SEC = 0.0215;
 const SLOW_FRAMES_ALLOWED = 90;
+/** Until a song arrives, no zone wears gold. */
+const NO_GOLD = { drums: false, bass: false, guitar: false, piano: false };
 
 /**
  * Pure, DOM-free Canvas2D / OffscreenCanvas highway renderer.
@@ -54,9 +55,9 @@ export class HighwayPainter {
   // Parts of the picture
   private layers: StageLayers;
   private laneGlow: LaneGlowOverlays;
-  private atmosphere: Atmosphere;
-  private sceneLights: SceneLights;
-  private road: Roadside;
+  private stage: StageShow;
+  private road: Footlights;
+  private zoneGoals: number[] = [];
   private track = new Track();
   private notes = new NoteLayer();
   private effects = new LaneEffects();
@@ -67,12 +68,11 @@ export class HighwayPainter {
   private songIndex: SongRenderIndex | null = null;
   private statuses = new NoteStatusStore();
   private flow: FlowKeys | null = null;
-  /** This run's scene and lighting cues. */
-  private sceneSong: RoadSong | null = null;
+  /** The song's room and trim. */
+  private stageSong: RoadSong | null = null;
 
   // Time and motion
   private clock = new VisualClock();
-  private transition = new VenueTransition();
   private roadClock = 0;
   private duckVisual = 0;
 
@@ -105,9 +105,8 @@ export class HighwayPainter {
     this.ctx = ctx;
     this.layers = new StageLayers(createSurface);
     this.laneGlow = new LaneGlowOverlays(createSurface);
-    this.atmosphere = new Atmosphere(createSurface);
-    this.road = new Roadside(createSurface);
-    this.sceneLights = new SceneLights(createSurface);
+    this.stage = new StageShow(createSurface);
+    this.road = new Footlights(createSurface);
     this.holdFx = new HoldFx(createSurface);
     this.sustains = new SustainLights(this.holdFx, this.effects);
     this.geom = computeGeometry(width, height, dpr);
@@ -133,12 +132,11 @@ export class HighwayPainter {
 
   /**
    * Rebuilds everything painted ahead of time. Phones throw canvas memory away
-   * in the background; without this the venue or road can come back blank.
+   * in the background; without this the stage or road can come back blank.
    */
   invalidate(): void {
-    this.atmosphere.invalidate();
+    this.stage.invalidate();
     this.road.invalidate();
-    this.sceneLights.invalidate();
     this.holdFx.invalidate();
     this.layers.cancelFade();
     this.applyCanvasSize();
@@ -165,6 +163,7 @@ export class HighwayPainter {
   dispose(): void {
     this.layers.dispose();
     this.laneGlow.dispose();
+    this.stage.dispose();
     this.songIndex = null;
   }
 
@@ -216,7 +215,7 @@ export class HighwayPainter {
   setRoadSong(song: RoadSong | null): void {
     this.dirty = true;
     this.road.setSong(song);
-    this.sceneSong = song;
+    this.stageSong = song;
   }
 
   roadImpact(impact: RoadImpact): void {
@@ -241,7 +240,7 @@ export class HighwayPainter {
 
   flare(): void {
     this.dirty = true;
-    this.atmosphere.flare();
+    this.stage.flare();
   }
 
   // ---- Scheduling ----------------------------------------------------------
@@ -250,9 +249,8 @@ export class HighwayPainter {
   private isAnimating(): boolean {
     return (
       this.effects.busy ||
-      this.transition.busy ||
       this.layers.fading ||
-      this.atmosphere.busy ||
+      this.stage.busy ||
       this.road.busy
     );
   }
@@ -276,11 +274,10 @@ export class HighwayPainter {
 
   /** Thins ambient effects for good if the device keeps missing frames. */
   private watchFrameRate(dt: number): void {
-    if (this.atmosphere.lowDetail || dt > 0.1) return;
+    if (this.stage.lowDetail || dt > 0.1) return;
     this.slowFrames = Math.max(0, this.slowFrames + (dt > SLOW_FRAME_SEC ? 1 : -0.5));
     if (this.slowFrames > SLOW_FRAMES_ALLOWED) {
-      this.atmosphere.lowDetail = true;
-      this.sceneLights.lowDetail = true;
+      this.stage.lowDetail = true;
     }
   }
 
@@ -339,7 +336,7 @@ export class HighwayPainter {
     if (Math.abs(target - this.duckVisual) < 0.002) this.duckVisual = target;
   }
 
-  /** Venue, road deck and roadside: everything that is scenery. */
+  /** Stage, road deck and footlights: everything that is scenery. */
   private drawScene(
     snap: RenderFrameSnapshot,
     song: SongRenderIndex | null,
@@ -352,67 +349,47 @@ export class HighwayPainter {
     const layout = this.layout;
     const isTitle = snap.phase === 'title';
     const motion = snap.motion !== false;
+    const stem = snap.activeStem;
+    const dressing = this.stageSong;
 
-    const sceneNow = this.sceneSong?.scene?.[snap.activeStem];
-    // One venue at a time: while the haze rises this is still the previous one.
-    const venue = this.transition.update(
-      { stem: snap.activeStem, scene: sceneNow, chapters: this.sceneSong?.chapters ?? [] },
-      dt,
-      motion
-    );
-    const veil = this.transition.veil;
-    const venueStem = venue.stem;
-    this.layers.ensureVenue(g, venue);
-    this.layers.ensureDeck(g, layout, venueStem, this.lastSnapshot.motion !== false);
+    this.stage.ensure(g, dressing?.mood ?? MOODS[0], dressing?.gold ?? NO_GOLD);
+    this.layers.ensureDeck(g, layout, stem, motion);
     this.laneGlow.ensure(g, layout);
-    this.track.ensureTint(ctx, g, venueStem);
+    this.track.ensureTint(ctx, g, stem);
 
-    // Construction and set pieces are settled before anything is drawn.
-    // The menu preview always shows the open road, not the last run's.
-    this.road.setSignals(isTitle ? IDLE_ROAD : (snap.road ?? IDLE_ROAD));
-    this.road.update(dt, venueStem, motion);
+    // The menu preview always shows an idle stage, not the last run's.
+    const road = isTitle ? IDLE_ROAD : (snap.road ?? IDLE_ROAD);
+    this.stage.update(dt, stem, zoneTargets(stem, road.locked, road.fullBand, this.zoneGoals), motion);
+    this.road.setSignals(road);
+    this.road.update(dt, motion);
 
-    // Living venue, painted under everything the player has to read.
-    // The venue keeps drifting while paused and through countdowns, when the chart is
-    // held still (clockRate 0). The beat pulse stays quiet until playback resumes.
+    // The lights keep swaying while paused and through countdowns, when the chart
+    // is held still (clockRate 0). The beat pulse stays quiet until playback resumes.
     const ambientMoving = motion && snap.phase !== 'ended';
     const beatMoving = motion && (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
     const pulse = beatMoving && song ? this.clock.beatPulse(song, snap) : 0;
-    this.atmosphere.update(dt, ambientMoving);
     if (ambientMoving) this.roadClock += dt;
 
-    const roadFrame = {
+    // 1. The stage behind everything.
+    this.stage.draw(ctx, g, {
+      stem,
+      fullBand: road.fullBand,
+      pulse,
+      clock: this.roadClock,
+      presence: 1 - 0.35 * this.duckVisual,
+      motion,
+    });
+
+    // 2. The deck, then the lamps and crowd attached to its edges.
+    this.layers.drawDeck(ctx, g, dt);
+    this.road.draw(ctx, g, stem, {
       songTime,
       lookahead,
       clock: this.roadClock,
       pulse,
       presence: (1 - 0.7 * this.duckVisual) * (isTitle ? 0.7 : 1),
       motion,
-    };
-
-    // 1. BACKDROP: everything behind the road.
-    this.layers.drawVenue(ctx, g);
-    this.atmosphere.draw(ctx, g, venueStem, {
-      energy: Math.min(1, this.road.energy),
-      pulse,
     });
-    if (venue.scene) {
-      this.sceneLights.draw(ctx, g, venueStem, venue.scene, venue.chapters, {
-        // The menu shows the lighting the song opens with: what Play will look like.
-        songTime: isTitle ? 0 : Math.max(0, songTime),
-        clock: this.roadClock,
-        pulse,
-        motion,
-        presence: 1 - 0.6 * this.duckVisual,
-      });
-    }
-    this.road.drawBackdrop(ctx, g, venueStem, roadFrame);
-    if (veil > 0.004) this.layers.drawVeil(ctx, g, snap.activeStem, sceneNow, veil);
-
-    // 2. GROUND: the deck, then the kerbs and roadside attached to its edges.
-    this.layers.drawDeck(ctx, g, dt);
-    roadFrame.presence *= 1 - veil;
-    this.road.draw(ctx, g, venueStem, roadFrame);
   }
 
   /** Lane glow, outer rails and the duck dim. Drawn with or without a song. */

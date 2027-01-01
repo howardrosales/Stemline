@@ -226,9 +226,9 @@ export function SettingsModal({
               and +2× more for the full band. A miss drops that stem&apos;s lock.
             </p>
             <p className="mt-1">
-              Clean play builds the road over the length of the song: kerbs, guard rails,
-              roadside, then Overdrive. What grows beside it comes from how you play. Misses
-              wear it back down.
+              The stage shows your band: the part you play is spotlit, locked parts stay
+              lit, and Full Band lights everything. Clean play also adds footlights, light
+              rails, a crowd and finally the encore. Misses wear them back down.
             </p>
           </details>
         </div>

@@ -142,7 +142,6 @@ export interface SessionHost {
   startScoring(): void;
   /** No run is being scored (menu, drill). */
   dropScoring(): void;
-  dealScene(): void;
   /** Draws and scores what the engine decided. The audio side is handled here. */
   showEvents(events: EngineFeedbackEvent[], flushNow: boolean): void;
   showStems(): void;
@@ -676,7 +675,6 @@ export class GameSession {
   private putOnMenu(bundle: PlayableSongBundle): void {
     this.engine = this.freshState(bundle);
     this.patch(NO_RESULTS);
-    this.host.dealScene();
     this.host.dropScoring();
   }
 
