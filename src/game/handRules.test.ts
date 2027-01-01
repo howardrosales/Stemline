@@ -1,4 +1,4 @@
-/** Structure, second-opinion and chord-stream rules (`charter/handRules.ts`). */
+/** Structure and second-opinion rules (`charter/handRules.ts`). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chartSongFromAudio } from './charter';
@@ -6,7 +6,7 @@ import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
 import { applyTranscription } from './charter/drumTranscription';
 import type { DrumHit } from './charter/drums';
-import { calmLines, easeChordStreams, hasSecondOpinion, opinionAt } from './charter/handRules';
+import { calmLines, hasSecondOpinion, opinionAt } from './charter/handRules';
 import type { ChartNote, SongSection } from './types';
 
 const BEAT = 0.5;
@@ -45,16 +45,6 @@ test('agree only counts when a second model really ran', () => {
   assert.equal(opinionAt(notes([1, 2]), 0), 'doubtful');
   assert.equal(opinionAt(notes([1, 2]), 1), 'confirmed');
   assert.equal(opinionAt(notes([1, 2]), 9), undefined);
-});
-
-test('a fast chord stream keeps its beats and accents as chords', () => {
-  const stream = (gap: number) => {
-    const hits = Array.from({ length: 8 }, (_, k) => ({ i: k * 2, t: k * gap, chord: true, accent: k === 5 }));
-    easeChordStreams(hits);
-    return hits.map((h) => (h.chord ? 'C' : 's')).join('');
-  };
-  assert.equal(stream(0.22), 'CsCsCCCs');
-  assert.equal(stream(0.3), 'CCCCCCCC');
 });
 
 /* ------------------------------ whole charter ------------------------------ */
@@ -118,15 +108,15 @@ test('a guitar riff is as busy in the verse as the song plays it', () => {
   assert.deepEqual(out.map((b) => b.length), Array(8).fill(9));
 });
 
-test('chugged chords take both thumbs on the beat only, on 4 and 5 lanes', () => {
+test('a strummed chord stream is charted as chords, on 4 and 5 lanes', () => {
   const chug = [0, 2, 4, 6, 8, 10, 12, 14].map((at) => [at, [52, 59], 2] as [number, number[], number]);
   for (const lanes of [4, 5] as const) {
     for (const bar of guitar(4, chug).chart(lanes).slice(1)) {
       const counts = new Map<number, number[]>();
       for (const n of bar) counts.set(n.spotTime, [...(counts.get(n.spotTime) ?? []), n.lane]);
       const rows = [...counts.values()];
-      assert.deepEqual(rows.map((r) => r.length), [2, 1, 2, 1, 2, 1, 2, 1]);
-      assert.equal(rows[1][0], Math.min(...rows[0]), 'the chug sits on the chord’s lower lane');
+      assert.deepEqual(rows.map((r) => r.length), Array(8).fill(2));
+      assert.equal(new Set(rows.map((r) => r.join())).size, 1, 'one chord, one shape');
     }
   }
 });

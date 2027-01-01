@@ -16,7 +16,8 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/bass.ts`, `bassSustains.ts` | Bass cleanup and limits; bass sustains |
 | `src/game/charter/bassPositions.ts` | Bass lanes: hand positions planned over the whole song |
 | `src/game/charter/bassWitness.ts` | Bass evidence: slides, unwritten thumps, unwritten pitches |
-| `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
+| `src/game/charter/guitar.ts` | Guitar voicing, chord ladder, legato and sustain rules |
+| `src/game/charter/guitarBends.ts` | Guitar bends, slides and vibrato folded into one note |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
@@ -108,9 +109,8 @@ also means "no second model ran".
 - Piano: nothing is dropped (Transkun is the specialist).
 - Every part: when a fast line is thinned, a note both models heard outlasts an equal one.
 
-**3. Fast chord streams are chugged (guitar).** A chord less than 0.25 s after the last one
-(8ths above 120 BPM) takes both thumbs only on a beat or when accented. The others become
-one note on the chord's lower lane. Piano already had this rule (0.3 s).
+**3. Fast chord streams are chugged (drums and piano only).** Guitar did this too until
+revision 33; see **Guitar rules**.
 
 Not measured yet on real Kaggle output: check calm sections and `agree` by ear.
 
@@ -338,7 +338,18 @@ the other parts are not affected.
   within 35 ms). A chord is two or more pitches that are not just octaves. Each root's
   strokes are judged together, so a dropped or invented string does not flip a chord.
   With no transcription, the old "low, spaced stroke = power chord" guess is used.
-- **Chugged chord streams:** see **Hand-charter rules**.
+- **A heard single note stays single** (revision 33). The "low, spaced stroke" guess is only
+  for strokes the transcription cannot read (nothing written, or only an octave).
+- **Strummed streams stay chords** (revision 33). 8th-note chords are no longer chugged into
+  alternating chord and single.
+- **Bends, slides and vibrato are one note** (revision 33, `foldGuitarBends`). Written pieces
+  are folded into the picked note when each join is at most 2 semitones, has no hard pick
+  attack, and the stem is heard gliding between the two pitches. A hammer-on, pull-off or
+  trill jumps, so it keeps every note. Inside a fold only written notes can be struck:
+  a shaken string pulses and would otherwise read as re-picking. Both transcribers' notes
+  are folded. The result is held like any written long note.
+- **Runs keep moving** (revision 33). Two different pitches played back to back in a fast run
+  never share a lane; the bar takes a new hand position instead.
 - **No chords inside 16th runs,** and none opening one. Chords are voiced after the speed
   limits, so a pickup that was thinned away does not turn the stab after it into a single
   note. The same repeated stroke is voiced the same way.
@@ -381,19 +392,22 @@ the other parts are not affected.
   length of a sustain (the ring must still be heard). It never adds a note. A note neither
   model wrote takes the pitch heard in the audio, within an octave of the note before,
   and is never made a chord. Before, a missed passage sat on one lane.
-- **Chord shapes** (`CHORD_SHAPES`): a two-note chord is two separate touches, so every shape
-  puts one note on each half of the highway.
+- **Chord ladder** (`CHORD_SHAPES`, revision 33): every rung sits further right than the one
+  below, so a rising progression climbs the highway. Two of the shapes use neighbouring lanes
+  on one half of the screen.
 
-  | Chord, low to high | 4 lanes | 5 lanes |
+  | Rung, low to high | 4 lanes | 5 lanes |
   |---|---|---|
-  | 1st | 1 + 3 | 1 + 3 |
-  | 2nd | 2 + 3 | 2 + 4 |
-  | 3rd (only when a song has four) | 1 + 4 | 1 + 5 |
-  | 4th | 2 + 4 | 3 + 5 |
+  | 1 | 1 + 2 | 1 + 2 |
+  | 2 | 1 + 3 | 1 + 3 |
+  | 3 | 2 + 3 | 2 + 4 |
+  | 4 | 2 + 4 | 3 + 5 |
+  | 5 | 3 + 4 | 4 + 5 |
 
-  A chord (by pitch class) keeps one shape all song. The four most played chords get their
-  own, ordered by the pitch actually played (so a drop-D chord is leftmost). Any further
-  chord shares one, preferably with a chord it is never played next to.
+  A chord (by pitch class) keeps one shape all song, placed by the pitch actually played (so
+  a drop-D chord is leftmost). Songs with fewer than five chords spread them over the ladder.
+  With more, neighbours in pitch share a rung, preferably a pair never played next to each
+  other. Charts made before revision 33 keep their old shapes on the other lane count.
 - A single note on a chord's root (a chug) aims for that shape's lower lane. The bar's
   pitch order can move it.
 - **No hidden jacks:** where two hand positions would put a fourth fast note on one lane,
@@ -431,6 +445,8 @@ the other parts are not affected.
     of them do. A copy heard far shorter (a palm-muted verse of an open riff) stays taps.
 - **Kaggle offsets** are what decide written length, from the second model only where the
   first wrote nothing.
+- **Bend folding (revision 33) is tuned on synthesized strings** (clean and overdriven). Check
+  on real separated stems that bends hold and fast legato keeps its notes.
 - **Not measured yet:** checked on synthesized guitar with known notes and noisy
   transcriptions, not on real separated stems or real Harmonica output.
 

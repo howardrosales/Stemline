@@ -329,6 +329,8 @@ function shareLanes(
   pitches: readonly number[],
   laneCount: number,
   limits: SpeedLimits,
+  /** Never let two notes of a fast run share a lane: split the bar instead. */
+  noFlat = false,
 ): number[][] | null {
   const groups = [...new Set(pitches)].sort((a, b) => a - b).map((p) => [p]);
   if (groups.length - laneCount > MAX_SHARED) return null;
@@ -340,15 +342,19 @@ function shareLanes(
       const span = merged[merged.length - 1] - merged[0];
       if (merged[0] < 0 || span > SHARE_SEMITONES) continue;
       let turns = 0;
+      let flat = false;
       let run = 1;
       let longest = 1;
       for (let k = 1; k < pitches.length; k++) {
         const together = merged.includes(pitches[k]) && merged.includes(pitches[k - 1]);
-        if (together && pitches[k] !== pitches[k - 1]) turns++;
+        if (together && pitches[k] !== pitches[k - 1]) {
+          turns++;
+          flat ||= noFlat && hits[k].t - hits[k - 1].t < limits.fastGap;
+        }
         run = together && hits[k].t - hits[k - 1].t < limits.fastGap ? run + 1 : 1;
         longest = Math.max(longest, run);
       }
-      if (longest > limits.maxRepeat) continue;
+      if (flat || longest > limits.maxRepeat) continue;
       if (turns * 10 + span < bestCost) {
         best = g;
         bestCost = turns * 10 + span;
@@ -422,6 +428,8 @@ export function bassLanes(
   twoThumbs = false,
   /** Cost of a one-thumb trill; bass treats it like any other fast pair. */
   trillCost = ONE_THUMB_COST,
+  /** Guitar: a fast run keeps moving, one lane per pitch change (`shareLanes`). */
+  noFlat = false,
 ): number[][] {
   const length = patterns?.length ?? 16;
   const origin = patterns?.starts[0] ?? phase * 4;
@@ -499,7 +507,7 @@ export function bassLanes(
   };
 
   const lay = (from: number, to: number): void => {
-    const groups = shareLanes(hits.slice(from, to), pitches.slice(from, to), laneCount, limits);
+    const groups = shareLanes(hits.slice(from, to), pitches.slice(from, to), laneCount, limits, noFlat);
     if (!groups) {
       // Split at the bar position nearest the middle, keeping beats together.
       const mid = (hits[from].i + hits[to - 1].i) / 2;

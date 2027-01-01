@@ -6,6 +6,7 @@ import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
 import { foldBassSlides } from './bassWitness';
 import { guitarReleases } from './guitar';
+import { foldGuitarBends } from './guitarBends';
 import { alignBeats, placeOnAttacks } from './timing';
 import { gridLines, swingOf } from './feel';
 import { calmLines } from './handRules';
@@ -217,9 +218,17 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const bass = playing.find(([stem]) => stem === 'bass')?.[1];
   if (events.bass && bass) events.bass = foldBassSlides(events.bass, (t) => attackAt(bass, t, PROFILES.bass));
   const bassWitness = cleanBassEvents(input.candidates?.bass ?? []);
+  // Guitar: a bend or vibrato written as several notes is one note again.
+  const guitar = playing.find(([stem]) => stem === 'guitar')?.[1];
+  // Only a hard pick stops a fold: a shaken string pulses like a soft one.
+  const hard = { ...PROFILES.guitar, minAttack: PROFILES.guitar.ringStrength };
+  const unbent = (list: SourceEvent[]) =>
+    guitar ? foldGuitarBends(list, input.pcm.guitar!, (t) => attackAt(guitar, t, hard)) : list;
+  if (events.guitar) events.guitar = unbent(events.guitar);
+  const guitarWitness = unbent(input.candidates?.guitar ?? []);
   // Guitar keeps every string the second model heard: that is how it reads a chord.
   const witnessFor = (stem: StemId) =>
-    stem === 'bass' ? bassWitness : stem === 'guitar' ? (input.candidates?.guitar ?? []) : [];
+    stem === 'bass' ? bassWitness : stem === 'guitar' ? guitarWitness : [];
   const detected = playing
     .filter(([stem]) => stem !== 'drums')
     .map(([stem, f]) => ({

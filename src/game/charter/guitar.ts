@@ -5,30 +5,34 @@
  *   - hammer-ons and pull-offs, which barely make a sound, are still notes.
  *
  * Lanes are hand positions and speed limits are two-thumb limits; both are
- * shared with bass (`bass.ts`).
+ * shared with bass (`bass.ts`). Bends and vibrato are folded in `guitarBends.ts`.
  */
 import type { PatternBars, SourceEvent, Strike } from './common';
 import type { Slot } from './pitched';
 
 /**
- * Chord shapes, lowest chord first, one finger on each half of the highway: a
- * two-note chord is two separate touches, so each thumb must get one of them.
- * Entry `i` on 4 lanes is the same chord as entry `i` on 5 (`laneLayout.ts`).
+ * The chord ladder, lowest first: every step up sits further right than the one
+ * before, so a rising progression climbs the highway. Entry `i` on 4 lanes is
+ * the same chord as entry `i` on 5 (`laneLayout.ts`).
  */
 export const CHORD_SHAPES: Readonly<Record<4 | 5, ReadonlyArray<readonly [number, number]>>> = {
+  4: [[0, 1], [0, 2], [1, 2], [1, 3], [2, 3]],
+  5: [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4]],
+};
+/** The shapes of charts made before `GUITAR_LADDER_REVISION`, for their other-lane-count view. */
+export const OLD_CHORD_SHAPES: typeof CHORD_SHAPES = {
   4: [[0, 2], [1, 2], [0, 3], [1, 3]],
   5: [[0, 2], [1, 3], [0, 4], [2, 4]],
 };
-/** The wide shape, used only when a song needs a fourth one. */
-const WIDE_SHAPE = 2;
+/** Which rungs a song with this many chords uses: spread out, so a change is easy to see. */
+const RUNGS: ReadonlyArray<readonly number[]> = [[], [1], [1, 3], [0, 2, 4], [0, 1, 3, 4], [0, 1, 2, 3, 4]];
 
 /**
- * One shape per chord (by pitch class), for the whole song.
- *   - The four most played chords each get their own shape, ordered by how high
- *     they are actually played (so a drop-D chord sits left of G, not right).
- *   - Any further chord shares a shape, preferably with one it is never played
- *     next to, so a chord change still looks like a change.
- * `strokes` are the chords in the order they are struck.
+ * One shape per chord (by pitch class), for the whole song, placed by how high
+ * the chord is actually played (so a drop-D chord sits left of G, not right).
+ * With more chords than rungs, two neighbours in pitch share one, preferably a
+ * pair never played next to each other. A higher chord is therefore never left
+ * of a lower one. `strokes` are the chords in the order they are struck.
  */
 export function chordShapeMap(
   strokes: ReadonlyArray<{ root: number }>,
@@ -44,28 +48,28 @@ export function chordShapeMap(
     pitches.set(s.root % 12, list);
   }
   const height = new Map([...pitches].map(([pc, p]) => [pc, p.sort((a, b) => a - b)[(p.length - 1) >> 1]]));
-  const byUse = [...pitches.keys()].sort((a, b) => pitches.get(b)!.length - pitches.get(a)!.length);
-  const main = byUse.slice(0, all.length).sort((a, b) => height.get(a)! - height.get(b)!);
-  const shapes = main.length < all.length ? all.filter((_, i) => i !== WIDE_SHAPE) : all;
-  const map = new Map(main.map((pc, i) => [pc, shapes[i]]));
+  const groups = [...pitches.keys()].sort((a, b) => height.get(a)! - height.get(b)!).map((pc) => [pc]);
 
-  for (const pc of byUse.slice(all.length)) {
-    const meets = (other: number) =>
-      classes.filter((c, i) => i > 0 && ((c === pc && classes[i - 1] === other) || (c === other && classes[i - 1] === pc))).length;
-    let best = main[0];
+  /** How often the song changes between a chord of `a` and one of `b`. */
+  const meets = (a: number[], b: number[]) =>
+    classes.filter((c, i) => {
+      const p = classes[i - 1];
+      return (a.includes(c) && b.includes(p)) || (b.includes(c) && a.includes(p));
+    }).length;
+  while (groups.length > all.length) {
+    let best = 0;
     let bestCost = Infinity;
-    for (const m of main) {
-      const sharing = [...map].filter(([, shape]) => shape === map.get(m)).map(([c]) => c);
-      // Never-adjacent first, then the closest pitch.
-      const cost = sharing.reduce((n, c) => n + meets(c), 0) * 1000 + Math.abs(height.get(m)! - height.get(pc)!);
+    for (let g = 0; g + 1 < groups.length; g++) {
+      const span = height.get(groups[g + 1][groups[g + 1].length - 1])! - height.get(groups[g][0])!;
+      const cost = meets(groups[g], groups[g + 1]) * 1000 + span;
       if (cost < bestCost) {
-        best = m;
+        best = g;
         bestCost = cost;
       }
     }
-    map.set(pc, map.get(best)!);
+    groups.splice(best, 2, [...groups[best], ...groups[best + 1]]);
   }
-  return map;
+  return new Map(groups.flatMap((group, g) => group.map((pc) => [pc, all[RUNGS[groups.length][g]]] as const)));
 }
 
 /** What the transcription heard struck at one moment. */
@@ -142,7 +146,9 @@ export function decideVoicedChords(hits: Slot[], fallback: (hit: Slot, k: number
     const spaced = room && !opensRun;
     const v = votes.get(h.root);
     if (!spaced || h.root < 0 || h.byEar) h.chord = false;
-    else if (!v) h.chord = guess[k];
+    // The guess is for strokes the transcription cannot read. One it heard as a
+    // single note stays one, even when its neighbours left the root no votes.
+    else if (!v) h.chord = h.voicing !== 'single' && guess[k];
     else {
       const need =
         h.voicing === 'chord' ? CHORD_WITH_OWN_NOTES : h.voicing === 'single' ? CHORD_AGAINST_ONE_NOTE : CHORD_UNHEARD;

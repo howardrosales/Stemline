@@ -36,7 +36,7 @@ import {
 } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
-import { easeChordStreams, hasSecondOpinion, opinionAt } from './handRules';
+import { hasSecondOpinion, opinionAt } from './handRules';
 import {
   KEY_RING_FLOOR, PIANO_LIMITS, decidePianoChords, pianoHarmony, pianoLanes, pianoStrikes, pianoSustains,
 } from './piano';
@@ -292,7 +292,10 @@ export function detectSlots(
   });
 
   if (hasSecondOpinion(sorted)) applySecondOpinion(slots, sorted, novelty, profile);
-  if (profile.fretted) restoreStruck(slots, sorted, second, novelty, grid, profile);
+  if (profile.fretted) {
+    restoreStruck(slots, sorted, second, novelty, grid, profile);
+    muteGestures(slots, sorted, second);
+  }
   if (profile.mono) {
     applyBassDynamics(slots, sorted);
     // With no transcription at all there is nothing to check a thump against.
@@ -380,6 +383,22 @@ function markAccents(slots: Slot[], sorted: SourceEvent[]): void {
   const loud = [...bassDynamics(sorted)].flatMap(([e, mark]) => (mark === 'accent' ? [e.onset] : []));
   if (!loud.length) return;
   for (const s of slots) if (s.on) s.accent = loud.some((t) => Math.abs(t - s.t) <= 0.05);
+}
+
+/**
+ * Guitar: a string being bent or shaken pulses in level and tone, which reads as
+ * attacks. Inside such a gesture (`guitarBends.ts`) only a written note counts.
+ */
+function muteGestures(slots: Slot[], sorted: readonly SourceEvent[], second: readonly SourceEvent[]): void {
+  const gestures = [...sorted, ...second].filter((e) => e.gesture);
+  if (!gestures.length) return;
+  const written = (t: number) => [sorted, second].some((list) => list.some((e) => Math.abs(e.onset - t) <= 0.07));
+  for (const s of slots) {
+    if (!s.on && !s.heard) continue;
+    const inside = gestures.some((e) => s.t > e.onset + 0.07 && s.t < (e.offset ?? e.onset) - 0.05);
+    // Not "heard" either, so a repeated bar cannot vote it back.
+    if (inside && !written(s.t)) s.on = s.heard = false;
+  }
 }
 
 /** Long stretches of weak peaks with no level drop are one ringing note, not strumming. */
@@ -603,7 +622,7 @@ function frettedLanes(
   const home = (pitch: number) => roots.get(pitch)?.[0] ?? range(pitch);
   // Fast pairs of different notes straddle the two thumbs, as on bass, and a
   // trill insists: rocking one thumb is the hardest thing to play on a phone.
-  const placed = bassLanes(singles, laneCount, phase, home, patterns, limits, true, TRILL_THUMB_COST);
+  const placed = bassLanes(singles, laneCount, phase, home, patterns, limits, true, TRILL_THUMB_COST, true);
   const fallback: readonly [number, number] = [0, 2];
   let k = 0;
   const lanes = hits.map((h) => {
@@ -709,7 +728,6 @@ export function finishPitched(
   // thinned away must not cost the stab after it its chord.
   if (profile.chords === 'power') {
     decideVoicedChords(hits, lowStabs(hits));
-    easeChordStreams(hits);
   }
   if (profile.keys) decidePianoChords(hits, phase, patterns);
   const lanes = profile.mono

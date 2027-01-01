@@ -1,15 +1,13 @@
 /**
  * Standard rules a hand charter applies that need more than the audio: the song's
  * structure and the second transcriber's opinion, both written by the Kaggle
- * script, plus the two-thumb rule for fast strummed chords.
+ * script.
  *
  *   - Calm sections breathe. Intro, verse, bridge and outro keep fast runs short;
  *     the chorus and instrumental keep the full allowance, and so does the last
  *     bar before a new section (the fill or turnaround).
  *   - A doubtful note is left out. Only one of two transcribers heard it, it is
  *     on an off-16th and it has no clear attack.
- *   - A fast stream of chords is chugged: chords stay on the beats and accents,
- *     the strokes between them are one thumb on the chord's lower lane.
  *
  * Every rule only takes away. Without sections or a second opinion (older
  * analysis.json, one transcriber) the first two do nothing.
@@ -101,21 +99,9 @@ export function opinionAt(events: readonly SourceEvent[], t: number, reach = 0.0
 
 /* ------------------------------- chord streams ----------------------------- */
 
-/** Chords closer than this would have both thumbs pumping (8ths above 120 BPM). */
-export const CHORD_STREAM_SEC = 0.25;
-
 /**
- * In a fast stream of chords only the ones on a beat, and the accented ones,
- * take both thumbs. The rest become single notes (lanes put them on the chord's
- * lower lane, so it reads as a chug). Piano has the same rule in `piano.ts`.
- * `hits` are in time order, four grid lines to a beat.
+ * Chords closer than this would have both thumbs pumping (8ths above 120 BPM).
+ * Piano (`piano.ts`) and drums (`drumHands.ts`) ease such streams. Guitar does
+ * not: a strummed stream is charted as it is strummed.
  */
-export function easeChordStreams(hits: ReadonlyArray<{ i: number; t: number; chord: boolean; accent?: boolean }>): void {
-  let last = -Infinity;
-  for (const h of hits) {
-    if (!h.chord) continue;
-    const close = h.t - last < CHORD_STREAM_SEC;
-    last = h.t;
-    if (close && h.i % 4 !== 0 && !h.accent) h.chord = false;
-  }
-}
+export const CHORD_STREAM_SEC = 0.25;

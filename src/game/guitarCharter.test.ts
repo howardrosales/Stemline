@@ -7,7 +7,7 @@ import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
 import { GUITAR_CHORDS_REVISION } from './charter/charterVersion';
 import {
-  BUSY_RELEASE_SEC, CHORD_SHAPES, MIN_SUSTAIN_SEC, RELEASE_SEC, chordShapeMap, isLegato, strokeAt, voicingOf,
+  BUSY_RELEASE_SEC, CHORD_SHAPES, OLD_CHORD_SHAPES, MIN_SUSTAIN_SEC, RELEASE_SEC, chordShapeMap, isLegato, strokeAt, voicingOf,
 } from './charter/guitar';
 import { relaneNotes } from './laneLayout';
 import { arrangements } from './tiers';
@@ -282,33 +282,41 @@ test('harder tiers keep one note on one lane within a bar', () => {
 
 /* ------------------------------- chord shapes ------------------------------ */
 
-/** True when each half of the highway gets one of the two notes. */
-const twoThumbs = ([a, b]: readonly number[], lanes: number) => a <= Math.floor((lanes - 1) / 2) && b >= Math.ceil((lanes - 1) / 2) && a !== b;
 const strokes = (...roots: number[]) => roots.map((root) => ({ root }));
 
-test('every chord shape gives one note to each thumb, on 4 and on 5 lanes', () => {
+/** Where a shape sits on the highway: the middle of its two lanes. */
+const height = (shape: readonly number[]) => (shape[0] + shape[1]) / 2;
+
+test('the chord ladder climbs: every rung sits right of the one below, on 4 and on 5 lanes', () => {
   for (const lanes of [4, 5] as const) {
-    for (const shape of CHORD_SHAPES[lanes]) assert.ok(twoThumbs(shape, lanes), `${lanes} lanes: ${shape}`);
+    CHORD_SHAPES[lanes].forEach(([a, b], i) => {
+      assert.ok(a < b && a >= 0 && b < lanes, `${lanes} lanes: ${a},${b}`);
+      if (i) assert.ok(height(CHORD_SHAPES[lanes][i]) > height(CHORD_SHAPES[lanes][i - 1]));
+    });
   }
 });
 
-test('four chords get four shapes, ordered by the pitch actually played', () => {
+test('chords are placed by the pitch actually played', () => {
   for (const lanes of [4, 5] as const) {
     // G, D, Em, C: E is lowest, then G, C, D.
     const map = chordShapeMap(strokes(43, 50, 40, 48), lanes);
-    assert.deepEqual([40, 43, 48, 50].map((p) => map.get(p % 12)), [...CHORD_SHAPES[lanes]]);
+    const rungs = [40, 43, 48, 50].map((p) => height(map.get(p % 12)!));
+    assert.deepEqual(rungs, [...rungs].sort((a, b) => a - b));
+    assert.equal(new Set(rungs).size, 4);
     // Drop D: the low D is the leftmost chord, not the rightmost.
     const drop = chordShapeMap(strokes(38, 43, 45), lanes);
     assert.deepEqual(drop.get(38 % 12), CHORD_SHAPES[lanes][0]);
   }
 });
 
-test('a fifth chord shares a shape with one it is never played next to', () => {
-  // Four common chords, and A (45) which only ever follows or precedes G, C or D.
-  const common = [40, 43, 48, 50];
-  const song = [...common, ...common, ...common, 43, 45, 48, 45, 50, 45, 43];
+test('with more chords than rungs, neighbours never played together share, and none goes backwards', () => {
+  const chords = [40, 41, 43, 45, 47, 48, 50];
+  // F and G are the only neighbours in pitch that the song never changes between (bar A-B).
+  const song = [40, 41, 45, 43, 47, 48, 50, 40, 43, 47, 45, 48, 40, 50];
   const map = chordShapeMap(strokes(...song), 4);
-  assert.deepEqual(map.get(45 % 12), map.get(40 % 12));
+  const rungs = chords.map((p) => height(map.get(p % 12)!));
+  assert.deepEqual(rungs, [...rungs].sort((a, b) => a - b));
+  assert.equal(new Set(rungs).size, 5);
 });
 
 test('a chord progression is charted two-thumbed, and each chord keeps its shape on the other lane count', () => {
@@ -324,8 +332,8 @@ test('a chord progression is charted two-thumbed, and each chord keeps its shape
     for (const o of native) {
       const there = view.filter((n) => Math.abs(n.spotTime - o.t) < 0.005).map((n) => n.lane).sort();
       const here = o.list.map((n) => n.lane).sort();
-      assert.ok(twoThumbs(here, lanes), `${here}`);
-      assert.ok(twoThumbs(there, other), `${there}`);
+      assert.equal(new Set(here).size, 2, `${here}`);
+      assert.equal(new Set(there).size, 2, `${there}`);
       seen[0].add(here.join());
       seen[1].add(there.join());
     }
@@ -364,6 +372,28 @@ test('charts from before the new shapes keep their old other-lane-count view', (
   assert.deepEqual(lanes(false), [0, 1]);
   assert.deepEqual(lanes(true), [0, 2]);
   assert.ok(GUITAR_CHORDS_REVISION > 19);
+});
+
+test('a chart made with the old chord shapes keeps them on the other lane count', () => {
+  const chord: ChartNote[] = [0, 3].map((lane) => ({ id: `g${lane}`, stem: 'guitar', spotTime: 1, lane, type: 'tap', length: 0 }));
+  // 1+4 was the third of four shapes (1+5 on five lanes).
+  const view = relaneNotes(chord, 4, 5, 'guitar', [1], false, true, false, true);
+  assert.deepEqual(view.map((n) => n.lane), [OLD_CHORD_SHAPES[5][2][0], OLD_CHORD_SHAPES[5][2][1]]);
+});
+
+test('a single note the transcription heard is never guessed into a chord', () => {
+  // The first note's neighbour is a 16th away, which leaves its pitch without a vote.
+  const song = part(100, 8, [[0, [52], 2], [4, [55], 1], [5, [57], 1], [8, [52], 4]]);
+  for (const o of chart(song)) assert.equal(o.list.length, 1);
+});
+
+test('a 16th run keeps moving: a new pitch is never a repeat on the same lane', () => {
+  const pitches = [64, 66, 67, 69, 66, 67, 69, 71, 67, 69, 71, 72, 69, 71, 72, 74];
+  const out = chart(part(110, 4, run16(pitches)));
+  out.forEach((o, i) => {
+    // Across a position change the hand may land where it just was; inside a beat it may not.
+    if (i % 4) assert.notEqual(o.lanes, out[i - 1].lanes, `note ${i}`);
+  });
 });
 
 /* ------------------------- sustains and quiet parts ------------------------ */

@@ -11,8 +11,10 @@
  * bars always come out identical, because a bar's layout depends only on itself.
  */
 import { BASS_LIMITS, GUITAR_LIMITS, stepAside } from './charter/bass';
-import { BASS_EVERY_NOTE_REVISION, BASS_HANDS_REVISION, GUITAR_CHORDS_REVISION } from './charter/charterVersion';
-import { CHORD_SHAPES } from './charter/guitar';
+import {
+  BASS_EVERY_NOTE_REVISION, BASS_HANDS_REVISION, GUITAR_CHORDS_REVISION, GUITAR_LADDER_REVISION,
+} from './charter/charterVersion';
+import { CHORD_SHAPES, OLD_CHORD_SHAPES } from './charter/guitar';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from './types';
 
@@ -91,13 +93,14 @@ function lineLanes(
   from: LaneCount,
   to: LaneCount,
   drums: boolean,
-  shapes: boolean
+  /** Guitar chord shape table the chart was made with, or null. */
+  shapes: typeof CHORD_SHAPES | null
 ): number[] {
   if (!drums && line.length === 2) {
     const [a, b] = [line[0].lane, line[1].lane];
     // A guitar chord keeps being the same chord, and stays one note per thumb.
-    const k = shapes ? CHORD_SHAPES[from].findIndex(([x, y]) => x === a && y === b) : -1;
-    if (k >= 0) return [...CHORD_SHAPES[to][k]];
+    const k = shapes ? shapes[from].findIndex(([x, y]) => x === a && y === b) : -1;
+    if (k >= 0) return [...shapes![to][k]];
     if (from === 5 && b - a === 2) return [a, a + 1];
     if (from === 4 && b - a === 1) return [a, a + 2];
   }
@@ -145,7 +148,9 @@ export function relaneNotes(
   /** Guitar charts from `GUITAR_CHORDS_REVISION` on: map chords shape to shape. */
   chordShapes = false,
   /** Bass charts from `BASS_EVERY_NOTE_REVISION` on: a repeat written on one lane is real. */
-  realRepeats = false
+  realRepeats = false,
+  /** Guitar charts older than `GUITAR_LADDER_REVISION` used other chord shapes. */
+  oldShapes = false
 ): ChartNote[] {
   const inRange = notes.map((n) => ({ ...n, lane: Math.max(0, Math.min(from - 1, n.lane)) }));
   const drums = stem === 'drums';
@@ -170,7 +175,7 @@ export function relaneNotes(
     for (const line of bar) {
       const time = line[0].spotTime;
       held = held.filter((h) => h.end > time - THUMB_RELEASE_SEC);
-      const lanes = lineLanes(line, map, from, to, drums, chordShapes && stem === 'guitar');
+      const lanes = lineLanes(line, map, from, to, drums, chordShapes && stem === 'guitar' ? (oldShapes ? OLD_CHORD_SHAPES : CHORD_SHAPES) : null);
       const taken = new Set(held.map((h) => h.lane));
       line.forEach((note, i) => {
         let lane = lanes[i];
@@ -227,7 +232,8 @@ export function laneView(song: HighwaySong, laneCount: LaneCount): HighwaySong {
         source.downbeats,
         revision >= (guitar ? GUITAR_CHORDS_REVISION : BASS_HANDS_REVISION),
         revision >= GUITAR_CHORDS_REVISION,
-        revision >= BASS_EVERY_NOTE_REVISION
+        revision >= BASS_EVERY_NOTE_REVISION,
+        revision < GUITAR_LADDER_REVISION
       );
     }
     view = { ...source, nativeLaneCount: laneCount, stems };

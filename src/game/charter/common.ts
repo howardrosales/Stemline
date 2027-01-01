@@ -9,6 +9,8 @@ export interface SourceEvent {
   velocity?: number;
   /** 2 = two transcription models found this note, 1 = only one did. */
   agree?: number;
+  /** Guitar: a bend, slide or vibrato folded into one note (`guitarBends.ts`). */
+  gesture?: boolean;
 }
 
 export interface Strike {
