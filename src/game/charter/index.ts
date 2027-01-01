@@ -12,6 +12,7 @@ import { calmLines } from './handRules';
 import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './modelGrid';
 import { enforceTwoThumbs } from '../twoThumbs';
 import { SongBounds, analyseBounds, mixDown } from '../songBounds';
+import { carveSilence, quietSpans } from '../edgeGate';
 import type { ChartNote, LaneCount, SongSection, StemId } from '../types';
 import type { BackingTracks } from '../../model/bundle';
 
@@ -34,6 +35,8 @@ export interface SongChartInput {
    * it is a second witness for where the song starts and ends.
    */
   sections?: SongSection[];
+  /** SongFormer's own `silence` spans, which fusing the two structure models can lose. */
+  silences?: SongSection[];
   /** Only find the start and end (for tracks charted before that was measured). */
   measureOnly?: boolean;
 }
@@ -181,12 +184,10 @@ function toNotes(stem: StemId, strikes: Strike[], duration: number, laneCount: L
 }
 
 export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId) => void): SongChartResult {
-  const bounds = analyseBounds(
-    mixDown([...Object.values(input.pcm), ...Object.values(input.backing ?? {})]),
-    SR,
-    input.sections ?? [],
-    input.duration,
-  );
+  const mix = mixDown([...Object.values(input.pcm), ...Object.values(input.backing ?? {})]);
+  const sections = carveSilence(input.sections ?? [], input.silences);
+  const bounds = analyseBounds(mix, SR, sections, input.duration);
+  bounds.quiet = quietSpans(input.pcm, mix, SR, sections, bounds, input.duration);
   if (input.measureOnly) return { stems: {}, beats: [], downbeats: [], bpm: input.bpm, bounds };
   const stems: Partial<Record<StemId, ChartNote[]>> = {};
   const order: StemId[] = ['guitar', 'bass', 'drums', 'piano'];

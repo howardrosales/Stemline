@@ -19,6 +19,7 @@
  *     string; an added piano note by its top key), or is left out.
  *   - Never more than two touch targets at once: the two-thumb pass runs last.
  */
+import { inQuiet } from './edgeGate';
 import { getEffectiveLane } from './engine';
 import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass';
 import {
@@ -507,6 +508,8 @@ function arrangeStem(
 
   /** Is the part really playing here? Guards against bleed in the transcription. */
   const playing = (t: number) => {
+    // Intros and outros: added notes obey the same proof as Standard ones.
+    if (inQuiet(song.bounds?.quiet, stem, t)) return false;
     const i = firstFrom(standardOnsets, t);
     const reach = grid.beatSec * 2;
     return [standardOnsets[i - 1], standardOnsets[i]].some((o) => o && Math.abs(o.t - t) <= reach);

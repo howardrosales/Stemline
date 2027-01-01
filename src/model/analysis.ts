@@ -25,6 +25,8 @@ export interface AnalysisJson {
   beats: number[];
   downbeats: number[];
   sections?: SongSection[];
+  /** SongFormer's `silence` spans (from `sectionsByModel`), kept for the start and end. */
+  heardSilence?: SongSection[];
   /** Per-beat normalized [0..1] stem RMS energy aligned with `beats`. */
   stemEnergy?: Partial<Record<StemId, number[]>>;
   events: {

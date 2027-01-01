@@ -8,7 +8,7 @@ import type { SongChartInput, SongChartResult } from '../game/charter';
 import type { AnalysisJson } from '../game/charting';
 import type { SourceEvent } from '../game/charter/common';
 import { applyBounds } from '../game/songBounds';
-import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
+import { HighwaySong, LaneCount, SongSection, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { AudioSourceData, BACKING_IDS, BackingTracks } from '../model/bundle';
 
 import { CHARTER_VERSION, CHART_REVISION } from '../game/charter/charterVersion';
@@ -106,7 +106,9 @@ async function decodeAll(
 export async function measureSongBounds(
   song: HighwaySong,
   audio: Partial<Record<StemId, AudioSourceData>>,
-  backingTracks?: BackingTracks
+  backingTracks?: BackingTracks,
+  /** SongFormer's silence spans from analysis.json. */
+  silences?: SongSection[]
 ): Promise<HighwaySong> {
   if (typeof OfflineAudioContext === 'undefined') return song;
   return exclusive(async () => {
@@ -119,6 +121,7 @@ export async function measureSongBounds(
           pcm,
           backing,
           sections: song.sections,
+          silences,
           events: {},
           bpm: song.bpm,
           downbeats: [],
@@ -136,7 +139,7 @@ export async function measureSongBounds(
   });
 }
 
-export type ModelTiming = Pick<AnalysisJson, 'bpm' | 'beats' | 'downbeats' | 'candidates'>;
+export type ModelTiming = Pick<AnalysisJson, 'bpm' | 'beats' | 'downbeats' | 'candidates' | 'heardSilence'>;
 
 export async function applyAudioCharts(
   song: HighwaySong,
@@ -166,6 +169,7 @@ export async function applyAudioCharts(
           laneCount,
           backing,
           sections: song.sections,
+          silences: timing?.heardSilence,
         },
         reload
       );

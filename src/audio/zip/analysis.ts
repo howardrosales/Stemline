@@ -22,6 +22,19 @@ function candidateNotes(raw: AnalysisJson['candidates']): Pick<AnalysisJson, 'ca
   return Object.keys(kept).length ? { candidates: kept } : {};
 }
 
+/** What SongFormer alone called silence. Read from the script's output, or from an earlier tidy of it. */
+function silenceSpans(raw: unknown): Pick<AnalysisJson, 'heardSilence'> {
+  const obj = raw as { sectionsByModel?: { songformer?: unknown }; heardSilence?: unknown };
+  const list = obj.sectionsByModel?.songformer ?? obj.heardSilence;
+  if (!Array.isArray(list)) return {};
+  const spans = (list as Array<{ start?: unknown; end?: unknown; label?: unknown } | null>).flatMap((s) =>
+    s && s.label === 'silence' && Number.isFinite(s.start) && Number.isFinite(s.end) && (s.end as number) > (s.start as number)
+      ? [{ start: s.start as number, end: s.end as number, label: 'silence' as const }]
+      : []
+  );
+  return spans.length ? { heardSilence: spans } : {};
+}
+
 export function validateAnalysisJson(raw: unknown): AnalysisJson {
   if (!raw || typeof raw !== 'object') {
     throw new Error('analysis.json must be a JSON object.');
@@ -48,6 +61,7 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
     beats: Array.isArray(obj.beats) ? obj.beats : [],
     downbeats: Array.isArray(obj.downbeats) ? obj.downbeats : [],
     sections: Array.isArray(obj.sections) ? obj.sections : [],
+    ...silenceSpans(raw),
     stemEnergy: validStemEnergy,
     events: obj.events,
     ...candidateNotes(obj.candidates),

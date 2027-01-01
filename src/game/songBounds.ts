@@ -15,7 +15,8 @@
  * Pure data, so it runs in the chart worker and in tests.
  */
 import { fft } from './charter/dsp';
-import { HighwaySong, SongSection, SPATIAL_STEM_ORDER, StemId } from './types';
+import { inQuiet, QuietSpans } from './edgeGate';
+import { ChartNote, HighwaySong, SongSection, SPATIAL_STEM_ORDER, StemId } from './types';
 
 export interface SongBounds {
   /** Detector version, so saved tracks are measured again when the rules change. */
@@ -24,9 +25,11 @@ export interface SongBounds {
   start: number;
   /** Seconds where the last audible music ends. */
   end: number;
+  /** Intro and outro stretches where a stem is not really playing (`edgeGate.ts`). */
+  quiet?: QuietSpans;
 }
 
-export const BOUNDS_VERSION = 1;
+export const BOUNDS_VERSION = 2;
 
 /** Breathing room after the last sound before the run is closed. */
 export const END_TAIL_SEC = 2.5;
@@ -93,7 +96,7 @@ export function trailingSilenceStart(
 }
 
 /** Share of the spectrum that stands out as narrow peaks: high for notes, low for any noise. */
-function peakiness(pcm: Float32Array, from: number, sampleRate: number): number {
+export function peakiness(pcm: Float32Array, from: number, sampleRate: number, lowestHz = 90): number {
   const re = new Float32Array(FFT_SIZE);
   const im = new Float32Array(FFT_SIZE);
   for (let i = 0; i < FFT_SIZE; i++) {
@@ -101,20 +104,22 @@ function peakiness(pcm: Float32Array, from: number, sampleRate: number): number 
     re[i] = (pcm[from + i] ?? 0) * w;
   }
   fft(re, im);
-  // 90 Hz upward: mains hum is pitched too, and is not music.
-  const lo = Math.ceil((90 * FFT_SIZE) / sampleRate);
+  // 90 Hz upward by default: mains hum is pitched too, and is not music.
+  const lo = Math.ceil((lowestHz * FFT_SIZE) / sampleRate);
   const hi = Math.min(FFT_SIZE / 2 - 1, Math.floor((5000 * FFT_SIZE) / sampleRate));
   const power = new Float32Array(hi + 17);
   for (let k = Math.max(0, lo - 16); k < power.length; k++) power[k] = re[k] * re[k] + im[k] * im[k];
-  const window: number[] = [];
   let total = 0;
   let peaks = 0;
   for (let k = lo; k <= hi; k++) {
-    window.length = 0;
-    for (let j = Math.max(0, k - 16); j <= k + 16; j++) window.push(power[j]);
-    window.sort((a, b) => a - b);
     total += power[k];
-    if (power[k] > 6 * window[window.length >> 1]) peaks += power[k];
+    // A peak stands 6x above the median of its neighbourhood. Counting the
+    // neighbours that far below it says the same as sorting them, much faster.
+    const first = Math.max(0, k - 16);
+    const half = (k + 16 - first + 1) >> 1;
+    let below = 0;
+    for (let j = first; j <= k + 16; j++) if (6 * power[j] < power[k]) below++;
+    if (below > half) peaks += power[k];
   }
   return total > 0 ? peaks / total : 0;
 }
@@ -256,25 +261,63 @@ export function analyseBounds(
   return { v: BOUNDS_VERSION, start: Number(start.toFixed(3)), end: Number(end.toFixed(3)) };
 }
 
+/** A gate that would take more of the chart than this has misread the audio. */
+const MAX_QUIET_SHARE = 0.6;
+
 /**
- * Stores the bounds on the song and drops notes that sit in the noise around it.
- * A result that would throw away a quarter of the chart is not believed.
+ * Stores the bounds on the song and drops notes that do not belong at its edges.
+ *
+ * First the notes whose own stem is not playing there (`quiet`). Then whatever
+ * is left in the noise before `start` or after `end`; that cut is not believed
+ * if it would throw away a quarter of the chart, but it no longer takes the
+ * first one down with it.
  */
 export function applyBounds(song: HighwaySong, bounds: SongBounds): HighwaySong {
+  const ids = Object.keys(song.stems) as StemId[];
+  const count = (stems: HighwaySong['stems']) => ids.reduce((n, id) => n + stems[id].length, 0);
+  const keep = (stems: HighwaySong['stems'], wanted: (n: ChartNote, stem: StemId) => boolean) => {
+    const out = {} as HighwaySong['stems'];
+    for (const stem of ids) {
+      const notes = stems[stem];
+      const kept = notes.filter((n) => wanted(n, stem));
+      out[stem] = kept.length === notes.length ? notes : kept;
+    }
+    return out;
+  };
+
+  const total = count(song.stems);
+  let quiet = bounds.quiet;
+  let stems = keep(song.stems, (n, stem) => !inQuiet(quiet, stem, n.spotTime));
+  if (total - count(stems) > total * MAX_QUIET_SHARE) {
+    quiet = undefined;
+    stems = song.stems;
+  }
+
   const from = bounds.start > 0 ? bounds.start - 0.15 : -Infinity;
   const to = bounds.end < song.duration ? bounds.end + 0.5 : Infinity;
-  const stems = {} as HighwaySong['stems'];
-  let total = 0;
-  let dropped = 0;
-  for (const stem of Object.keys(song.stems) as StemId[]) {
-    const notes = song.stems[stem];
-    const kept = notes.filter((n) => n.spotTime >= from && n.spotTime <= to);
-    total += notes.length;
-    dropped += notes.length - kept.length;
-    stems[stem] = kept.length === notes.length ? notes : kept;
+  const inside = keep(stems, (n) => n.spotTime >= from && n.spotTime <= to);
+  const believed = count(stems) - count(inside) <= count(stems) * 0.25;
+  if (believed) {
+    stems = inside;
+    // A sustain may not ring on into the noise after the song.
+    for (const stem of ids) {
+      if (!stems[stem].some((n) => n.spotTime + n.length > to)) continue;
+      stems[stem] = stems[stem].map((n) => {
+        if (n.spotTime + n.length <= to) return n;
+        const length = Number(Math.max(0, to - n.spotTime).toFixed(4));
+        return length >= 0.25 ? { ...n, length } : { ...n, length: 0, type: 'tap' as const };
+      });
+    }
   }
-  if (dropped > total * 0.25) return { ...song, bounds: { v: bounds.v, start: 0, end: song.duration } };
-  return { ...song, stems: dropped ? stems : song.stems, bounds };
+
+  const stored: SongBounds = {
+    v: bounds.v,
+    start: believed ? bounds.start : 0,
+    end: believed ? bounds.end : song.duration,
+    ...(quiet ? { quiet } : {}),
+  };
+  const changed = ids.some((id) => stems[id] !== song.stems[id]);
+  return { ...song, stems: changed ? stems : song.stems, bounds: stored };
 }
 
 const finishCache = new WeakMap<HighwaySong, number>();

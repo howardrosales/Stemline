@@ -84,7 +84,12 @@ export function useSavedLibrary({
               bundle.backingTracks,
               bundle.analysis
             )
-          : await measureSongBounds(bundle.song, bundle.audioBuffers, bundle.backingTracks);
+          : await measureSongBounds(
+              bundle.song,
+              bundle.audioBuffers,
+              bundle.backingTracks,
+              bundle.analysis?.heardSilence
+            );
         if (cancelled()) return;
         // Unchanged, or deleted or re-charted while this was working.
         if (song === bundle.song || current() !== bundle) continue;

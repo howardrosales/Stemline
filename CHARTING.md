@@ -551,7 +551,20 @@ Lead-in noise (hiss, room tone, rain) and silent tails are measured on the mix o
 
 - **Music counts** when it is loud, has drum-like hits, or is clearly pitched. Steady, shapeless noise does not. A quiet piano or pad intro is pitched, so it stays.
 - Inside a SongFormer `silence` section the audio needs to be much stronger to count.
-- Notes before the start or after the end are removed. If that would remove more than a quarter of the chart, the result is ignored.
+- Notes before the start or after the end are removed. If that would remove more than a quarter of the chart, that cut is ignored (the per-stem check below still applies). A sustain is cut short at the end of the music.
+- SongFormer's `silence` is also read from `sectionsByModel`, because fusing it with SCALE can lose it.
 - A run closes about 2.5 s after the last sound (never sooner than 2 s after the last note), but only when that saves at least 4 s.
 - Saved tracks are measured once in the background. Their records are kept.
 - Changing the rules? Bump `BOUNDS_VERSION` so saved tracks are measured again. A version bump only re-measures; it cannot bring back notes already removed.
+
+### Intros and outros: per-stem proof (`src/game/edgeGate.ts`)
+
+The check above judges the whole mix, so loud talking, applause or crowd noise count as the song. In the intro and outro (the `intro` / `outro` / `silence` sections, at least the first 8 s and last 12 s, never past 35% in or before 60%) a note stays only if **its own stem** is playing there:
+
+- at least -28 dB of that stem's loud level;
+- at least -20 dB of the whole mix (quieter is separation bleed);
+- shaped like playing: drum attacks (or a wash as loud as the real drumming); attacks or pitched sound for the rest.
+
+It only takes notes away, never in the body of the song, and Encore and Virtuoso obey it too. If it would take more than 60% of the chart it is ignored.
+
+Limits: pitched sound that the separator puts loudly into an instrument stem looks the same as that instrument and stays. Stems without audio are not checked.

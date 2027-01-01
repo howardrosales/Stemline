@@ -4,7 +4,7 @@ import { Check, Copy, Download } from 'lucide-react';
 const KAGGLE_NOTEBOOK = {
   name: 'stemline_kaggle.ipynb',
   url: '/kaggle/stemline_kaggle.ipynb',
-  note: 'v6.2.3 · 2 cells · 4 playable stems + backing',
+  note: 'v6.2.4 · 2 cells · 4 playable stems + backing',
 };
 
 type CopyTarget = 'cell1' | 'cell2';
@@ -93,7 +93,7 @@ export function KaggleNotebookSection() {
   return (
     <div className="mt-2 space-y-2 border-t border-[#F4F2ED]/8 pt-4">
       <div className="text-[11px] font-medium text-[#F4F2ED]/55">
-        Kaggle v6.2.3 · 2-cell notebook · Dual T4
+        Kaggle v6.2.4 · 2-cell notebook · Dual T4
       </div>
 
       <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0C0F14] px-3 py-2.5 ring-1 ring-[#F4F2ED]/6">

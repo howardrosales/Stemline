@@ -54,5 +54,11 @@ export interface HighwaySong {
   sections: SongSection[];
   stems: Record<StemId, ChartNote[]>;
   /** Where the music starts and ends inside the file (see songBounds.ts). */
-  bounds?: { v: number; start: number; end: number };
+  bounds?: {
+    v: number;
+    start: number;
+    end: number;
+    /** Edge stretches per stem where no note may sit (`game/edgeGate.ts`). */
+    quiet?: Partial<Record<StemId, Array<[number, number]>>>;
+  };
 }

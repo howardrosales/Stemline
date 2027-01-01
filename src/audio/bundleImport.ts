@@ -80,7 +80,7 @@ async function chartImportedSong(
 ): Promise<HighwaySong> {
   const prepared = await prepareSongInBackground({ analysis, carried, identity, laneCount });
   const song = prepared.charted
-    ? await measureSongBounds(prepared.song, stemAudio, backingTracks)
+    ? await measureSongBounds(prepared.song, stemAudio, backingTracks, analysis.heardSilence)
     : await applyAudioCharts(prepared.song, stemAudio, analysis.events, laneCount, backingTracks, analysis);
   // A song of nothing but vocals and accompaniment has no highway to play.
   if (SPATIAL_STEM_ORDER.every((stem) => song.stems[stem].length === 0)) {
