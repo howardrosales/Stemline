@@ -13,7 +13,8 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/feel.ts` | Straight or swung off-beats, and the tempo of each passage |
 | `src/game/charter/handRules.ts` | Calm sections, second opinion, chord streams |
 | `src/game/charter/pitched.ts` | Guitar, bass, piano (one pipeline, one profile each) |
-| `src/game/charter/bass.ts`, `bassSustains.ts` | Bass cleanup, speed limits, hand positions; bass sustains |
+| `src/game/charter/bass.ts`, `bassSustains.ts` | Bass cleanup and limits; bass sustains |
+| `src/game/charter/bassPositions.ts` | Bass lanes: hand positions planned over the whole song |
 | `src/game/charter/bassWitness.ts` | Bass evidence: slides, unwritten thumps, unwritten pitches |
 | `src/game/charter/guitar.ts` | Guitar voicing and legato rules |
 | `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
@@ -88,7 +89,7 @@ Three habits of human charters, for Standard only. All of them only take notes o
 away; none adds, moves or invents a note. Guitar chords, drums, bass and piano keep every
 other rule below.
 
-**1. Calm sections breathe** (bass and piano; not guitar since revision 29, not drums since 31). In an intro, verse, bridge or outro, at most 3 notes in a row
+**1. Calm sections breathe** (piano; not bass since revision 32, not guitar since revision 29, not drums since 31). In an intro, verse, bridge or outro, at most 3 notes in a row
 closer than 170 ms (elsewhere 5): a five-note 16th run becomes three 16ths and an 8th.
 - Chorus, instrumental/solo and pre-chorus keep the full allowance.
 - So does the last bar of a calm section that leads into another: the fill stays.
@@ -257,24 +258,34 @@ Bass only; the other parts have their own rules.
   3 s each way) are left off the off-16ths, and a repeated bar cannot vote them back.
   A change of section level marks nothing; equal velocities mark nothing.
 - **Accents** (velocity 1.2x the loud notes on both sides) outlast their neighbours when
-  a fast line is thinned. An accented off-beat never outranks a beat.
-- **Speed limits** (`BASS_LIMITS`, Standard): notes 110 ms apart, 7 in any second, 5.75 per
-  second over 4 s, runs of at most 5 under 170 ms apart, and at most 2 of one note in a
-  run. Downbeats and beats go last. A repeated bar loses the same notes every time.
-  Straight 8ths are never thinned up to 170 BPM. Above about 136 BPM, 16ths are too close
-  and are left out. Harder tiers can add notes back within their own limits.
-- **Hand positions:** within a bar, the same note is the same lane and a higher note is
-  further right. The same set of notes gets the same lanes all song. A bar with one or two
-  notes too many lets notes a whole step or less apart share a lane (so the root does not
-  move, mostly on 4 lanes); otherwise it is split. Melodic motion comes before lane
-  consistency, so a turnaround that climbs higher may move that whole bar down.
-- **Two thumbs:** two different notes played less than 170 ms apart straddle the middle of
-  the highway where the pitch order allows (root left, fifth right). The middle lane of
-  five counts for either thumb. Slower lines are not moved.
-- **No hidden jacks:** a third fast strike on one lane steps to the lane beside it, the way
-  its pitch went. This also holds when a chart is viewed on the other lane count.
+  two readings compete for a place. An accented off-beat never outranks a beat.
+- **Every played note** (revision 32, `BASS_CHART_LIMITS`): the difficulty is the song's,
+  as in a hand-made expert chart. Gallops, 16th pumping, 16th runs and dense verses are
+  charted whole, calm sections included. Doubtful notes still go, but on evidence (ghost,
+  second opinion, no ring), never because the line is fast. The limits left (60 ms apart,
+  16 in a second) only stop a double detection. The older two-thumb ceilings
+  (`BASS_LIMITS`) still serve piano and the harder tiers.
+- **Hand positions** (revision 32, `bassPositions.ts`): a position gives each pitch of a
+  bar a lane, in pitch order. More pitches than lanes: the bar is cut into half bars, then
+  beats. All positions are chosen together over the whole song:
+  - motion inside a bar counts for more than at the seam between bars: where 4 lanes force a
+    repeat, it falls on the bar line;
+  - the same note over a bar line stays on its lane;
+  - a line going up goes right (down, left) over bar lines too, and wraps only when it
+    runs out of lanes;
+  - a note both neighbouring bars play (the root) stays put;
+  - two different notes take two lanes. A step or less may share one to keep the root
+    still; a wider pair shares only when there are more pitches than lanes;
+  - the same notes get the same lanes all song, and a riff moved to another root keeps
+    its shape;
+  - low notes sit left, high notes right (the whole hand is placed by register; a shape is
+    never squashed against an edge). After a long rest the hand is freer to move.
+- **Repeats stay on one lane.** Standard no longer nudges a third fast strike sideways:
+  a repeated pitch is a real repeat. The 5-lane view leaves those alone from revision 32.
 - **Sustains** (revision 24, `bassSustains.ts`). A hold needs the next note at least 1.4
-  beats away.
+  beats away (slow songs: see below).
+  - *Slow songs* (revision 32). Below about 85 BPM a note written at least 0.85 beat long is held
+    even when the next note is only one beat away (a dotted 8th of tail).
   - *Two witnesses.* A written note of 1.2 beats or more is held while the stem is still
     heard, down to 10% of its attack, so a fading whole note is not cut off early. A ring
     that fills the gap also makes a hold. A written offset alone never does.

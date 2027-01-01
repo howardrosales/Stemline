@@ -18,6 +18,14 @@ import type { Slot } from './pitched';
 
 /** A written note this long (beats) is held for as long as it is still heard. */
 const WRITTEN_BEATS = 1.2;
+/**
+ * Below about 85 BPM a held quarter note is long enough to drag a tail (a
+ * dotted 8th, half a second or more, and a 16th to let go). Faster than that a
+ * walking line is tapped.
+ */
+const SLOW_PERIOD_SEC = 0.7;
+const SLOW_GAP_BEATS = 0.95;
+const SLOW_WRITTEN_BEATS = 0.85;
 /** A written note shorter than this is muted: no amount of ringing holds it. */
 const MUTED_BEATS = 0.5;
 /** How faint a written note may fade and still be held (share of its attack). */
@@ -113,7 +121,11 @@ export function bassSustains(hits: readonly Slot[], lanes: readonly number[][], 
     /** Seconds the note is heard at all, for lending a repeat's sustain. */
     let heard = 0;
     const muted = length !== undefined && length < MUTED_BEATS * period;
-    if (!muted && gap >= period * ctx.holdGapBeats && room >= min - 0.005) {
+    // Slow songs only, and only a note the transcription wrote as held.
+    const heldQuarter =
+      period > SLOW_PERIOD_SEC + 0.001 && length !== undefined && length >= period * SLOW_WRITTEN_BEATS &&
+      gap >= period * SLOW_GAP_BEATS;
+    if (!muted && (gap >= period * ctx.holdGapBeats || heldQuarter) && room >= min - 0.005) {
       const ring = ctx.ring(k, gap, ctx.ringFloor);
       heard = ring;
       if (ring >= Math.min(gap * FILLS_GAP, period * FILLS_BEATS) && ring >= period * ctx.holdMinBeats) len = ring;
@@ -121,7 +133,7 @@ export function bassSustains(hits: readonly Slot[], lanes: readonly number[][], 
         const faded = ctx.ring(k, gap, UNWRITTEN_FLOOR);
         heard = faded;
         if (faded >= period * WRITTEN_BEATS) len = Math.max(len, faded);
-      } else if (length >= period * WRITTEN_BEATS) {
+      } else if (length >= period * (heldQuarter ? SLOW_WRITTEN_BEATS : WRITTEN_BEATS)) {
         heard = Math.min(length, ctx.ring(k, gap, WRITTEN_FLOOR));
         len = Math.max(len, heard);
       }

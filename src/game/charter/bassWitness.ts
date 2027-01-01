@@ -16,8 +16,8 @@ import type { SourceEvent } from './common';
 /* ---------------------------------- slides --------------------------------- */
 
 /**
- * Longest piece a slide is written in (s). Under the closest spacing Standard
- * charts (`BASS_LIMITS.minGap`), so no legato run it could show is folded away.
+ * Longest piece a slide is written in (s). About a 16th at 145 BPM: only pieces
+ * with no attack of their own are folded, so a plucked run is never lost.
  */
 const SLIDE_PIECE_SEC = 0.105;
 /** Furthest apart two pieces of one slide step (semitones). */

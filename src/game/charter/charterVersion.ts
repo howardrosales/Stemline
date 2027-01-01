@@ -5,7 +5,7 @@ export const CHARTER_VERSION = 2;
  * Smaller improvements to the engines (timing, drum pieces, note detection). Saved tracks are
  * NOT re-charted for these, so their best scores stay; the song card offers it.
  */
-export const CHART_REVISION = 31;
+export const CHART_REVISION = 32;
 /**
  * First revision with the two-thumb drum habits (`drumHands.ts`). Harder tiers
  * follow them only on charts made with them, so older tracks and their tier
@@ -18,6 +18,12 @@ export const HAND_DRUMS_REVISION = 18;
  * follow them only on charts made with them, for the same reason as above.
  */
 export const BASS_HANDS_REVISION = 19;
+/**
+ * First revision where Standard bass keeps every played note, so a gallop or a
+ * 16th run is a real repeat on one lane. The other-lane-count view leaves those
+ * repeats alone on charts made with it.
+ */
+export const BASS_EVERY_NOTE_REVISION = 32;
 /**
  * First revision with two-thumb guitar chord shapes (`guitar.ts`). The
  * other-lane-count view keeps them, and guards against merged-lane jacks, only

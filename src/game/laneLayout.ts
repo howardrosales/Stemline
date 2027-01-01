@@ -10,8 +10,8 @@
  * No note is added, removed or moved in time, and ids are unchanged. Repeated
  * bars always come out identical, because a bar's layout depends only on itself.
  */
-import { GUITAR_LIMITS, stepAside } from './charter/bass';
-import { BASS_HANDS_REVISION, GUITAR_CHORDS_REVISION } from './charter/charterVersion';
+import { BASS_LIMITS, GUITAR_LIMITS, stepAside } from './charter/bass';
+import { BASS_EVERY_NOTE_REVISION, BASS_HANDS_REVISION, GUITAR_CHORDS_REVISION } from './charter/charterVersion';
 import { CHORD_SHAPES } from './charter/guitar';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from './types';
@@ -143,7 +143,9 @@ export function relaneNotes(
   /** Bass and guitar: break up fast runs that only exist because two lanes merged. */
   noJacks = false,
   /** Guitar charts from `GUITAR_CHORDS_REVISION` on: map chords shape to shape. */
-  chordShapes = false
+  chordShapes = false,
+  /** Bass charts from `BASS_EVERY_NOTE_REVISION` on: a repeat written on one lane is real. */
+  realRepeats = false
 ): ChartNote[] {
   const inRange = notes.map((n) => ({ ...n, lane: Math.max(0, Math.min(from - 1, n.lane)) }));
   const drums = stem === 'drums';
@@ -190,7 +192,9 @@ export function relaneNotes(
       out.map((n) => ({ t: n.spotTime })),
       out.map((n) => n.lane),
       to,
-      (k) => before.get(out[k].id)! >= before.get(out[k - 1].id)!
+      (k) => before.get(out[k].id)! >= before.get(out[k - 1].id)!,
+      BASS_LIMITS,
+      (k) => realRepeats && before.get(out[k].id) === before.get(out[k - 1].id)
     );
     lanes.forEach((lane, k) => (out[k].lane = lane));
   }
@@ -222,7 +226,8 @@ export function laneView(song: HighwaySong, laneCount: LaneCount): HighwaySong {
         stem,
         source.downbeats,
         revision >= (guitar ? GUITAR_CHORDS_REVISION : BASS_HANDS_REVISION),
-        revision >= GUITAR_CHORDS_REVISION
+        revision >= GUITAR_CHORDS_REVISION,
+        revision >= BASS_EVERY_NOTE_REVISION
       );
     }
     view = { ...source, nativeLaneCount: laneCount, stems };

@@ -16,17 +16,18 @@
  * act as a second witness: it confirms quiet notes, new pitches under a ringing
  * one and written sustains, and repeated bars may not gain an unheard note.
  *
- * The bass profile is also `mono`, and adds the rules in `bass.ts` and the
- * sustains in `bassSustains.ts`. The piano
+ * The bass profile is also `mono`, and adds the rules in `bass.ts`, the lanes in
+ * `bassPositions.ts` and the sustains in `bassSustains.ts`. The piano
  * profile is `keys`, and adds the rules in `piano.ts`: its transcription decides
  * which notes exist, and its key releases decide the sustains.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
 import {
-  BASS_LIMITS, GUITAR_LIMITS, TRILL_THUMB_COST, applyBassDynamics, bassDynamics, bassLanes, limitSpeed, stepAside,
+  BASS_CHART_LIMITS, GUITAR_LIMITS, TRILL_THUMB_COST, applyBassDynamics, bassDynamics, bassLanes, limitSpeed,
 } from './bass';
 import type { SpeedLimits } from './bass';
 import { dropBassOvertones } from './bass';
+import { bassPositions } from './bassPositions';
 import { bassSustains } from './bassSustains';
 import { dropBassThumps, fillBassPitches } from './bassWitness';
 import {
@@ -64,7 +65,7 @@ export interface Profile {
   centredLanes?: boolean;
   /**
    * One note at a time (bass): a bar keeps its own transcribed notes and
-   * pitches, soft 16ths count when transcribed, two-thumb speed limits apply,
+   * pitches, soft 16ths count when transcribed, every played note is charted,
    * and lanes are laid out as hand positions.
    */
   mono?: boolean;
@@ -633,11 +634,10 @@ function breakLaneRuns(hits: Slot[], lanes: number[][], laneCount: number, limit
   }
 }
 
-/** Bass lanes: hand positions laid out for two thumbs, with no hidden jacks. */
+/** Bass lanes: hand positions planned over the whole song (`bassPositions.ts`). */
 function monoLanes(hits: Slot[], laneCount: number, phase: number, patterns?: PatternBars): number[][] {
   const home = homeLane(hits, laneCount, true);
-  const placed = bassLanes(hits, laneCount, phase, home, patterns, BASS_LIMITS, true).map(([lane]) => lane);
-  return stepAside(hits, placed, laneCount, (k) => hits[k].root >= hits[k - 1].root).map((lane) => [lane]);
+  return bassPositions(hits, laneCount, home, phase, patterns).map((lane) => [lane]);
 }
 
 /** Longest transcribed note starting at t, 0 when there is none. */
@@ -699,7 +699,7 @@ export function finishPitched(
   if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
   const tempo = localPeriods(grid.beats, grid.period);
   if (profile.mono) {
-    limitSpeed(slots, phase, patterns, BASS_LIMITS, tempo);
+    limitSpeed(slots, phase, patterns, BASS_CHART_LIMITS, tempo);
     hits = hits.filter((s) => s.on);
   } else if (profile.limits) {
     limitSpeed(slots, phase, patterns, profile.limits, tempo);

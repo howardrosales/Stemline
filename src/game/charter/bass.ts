@@ -4,9 +4,10 @@
  *
  *   - one note at a time: the transcription is cleaned before it is believed;
  *   - dynamics: ghost notes are left out, accents outlast their neighbours;
- *   - two-thumb speed limits, thinned the same way every time a bar repeats;
- *   - "hand positions": the same notes always sit on the same lanes, and up the
- *     neck is always to the right.
+ *   - speed limits (bass keeps every played note, see `BASS_CHART_LIMITS`),
+ *     thinned the same way every time a bar repeats;
+ *   - "hand positions" (`bassPositions.ts` for bass; `bassLanes` here serves
+ *     guitar and piano single notes).
  */
 import type { PatternBars, SourceEvent } from './common';
 import { CALM_RUN } from './handRules';
@@ -33,6 +34,26 @@ export const BASS_LIMITS = {
 } as const;
 
 export type SpeedLimits = { [K in keyof typeof BASS_LIMITS]: number };
+
+/**
+ * Standard bass charts what is played, as a hand-made expert chart does: the
+ * difficulty is the song's. A gallop stays a gallop and a run keeps every note.
+ * Doubtful notes are still removed, but on evidence (ghost velocity, second
+ * opinion, no ring), never because the line is fast. What is left here only
+ * stops a double detection: under a swung 16th at 160 BPM.
+ *
+ * `BASS_LIMITS` above stays as it was for piano, the harder tiers and older charts.
+ */
+export const BASS_CHART_LIMITS: SpeedLimits = {
+  minGap: 0.06,
+  burst: 16,
+  sustained: 14,
+  fastGap: 0.17,
+  maxRun: Infinity,
+  maxRepeat: Infinity,
+  jackGap: 0.17,
+  calmRun: Infinity,
+};
 
 /**
  * Standard guitar follows the song: how busy it is sets how hard it plays, and
@@ -366,13 +387,15 @@ export function stepAside<T extends { t: number }>(
   /** True when note `k` is at least as high as the one before it. */
   rises: (k: number) => boolean,
   limits: SpeedLimits = BASS_LIMITS,
+  /** True when note `k` is written on the lane of the one before: a real repeat stays. */
+  repeat: (k: number) => boolean = () => false,
 ): number[] {
   const out = [...lanes];
   let run = 1;
   for (let k = 1; k < hits.length; k++) {
     const same = hits[k].t - hits[k - 1].t < limits.jackGap && out[k] === out[k - 1];
     run = same ? run + 1 : 1;
-    if (run <= limits.maxRepeat) continue;
+    if (run <= limits.maxRepeat || (repeat(k) && out[k] === out[k - 1])) continue;
     const lane = out[k];
     const step = rises(k) ? 1 : -1;
     out[k] = lane + step >= 0 && lane + step < laneCount ? lane + step : lane - step;
