@@ -1,6 +1,6 @@
 /** Note pass 1: perspective ribbons for sustained notes. */
 import { projectTimeToDepth } from '../../engine';
-import { LANE_COUNT } from '../../types';
+import { LANE_COUNT, StemId } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
 import {
   HOLD_RIBBON_MISSED,
@@ -14,6 +14,9 @@ import { lowerBound } from '../sceneBuilder';
 import { AnyCanvasCtx, laneCenterX, trapezoidQuadPath } from './canvas';
 import type { NoteFrame } from './noteFrame';
 import type { ActiveHolds } from './sustains';
+
+/** Width of a sustain's bright core, as a share of the ribbon. */
+const CORE_WIDTH: Record<StemId, number> = { drums: 0.4, bass: 0.64, guitar: 0.18, piano: 0.4 };
 
 /** The quad from a sustain's tail to its head, widened by `pad` on each side. */
 function ribbonPath(
@@ -171,8 +174,9 @@ export class HoldRibbons {
       alpha
     );
 
-    // Inner bright core ribbon
-    ribbonPath(ctx, tailX, tailHalfW * 0.40, tailY, headX, headHalfW * 0.40, headY);
+    // Inner bright core ribbon: a fat one for bass, a single string for guitar.
+    const core = CORE_WIDTH[frame.part];
+    ribbonPath(ctx, tailX, tailHalfW * core, tailY, headX, headHalfW * core, headY);
     const coreAlpha = isHolding
       ? 0.78 * stageAlpha
       : isMissed

@@ -7,6 +7,7 @@ import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
 import { lowerBound } from '../sceneBuilder';
 import { AnyCanvasCtx, halfSpanAtY, laneCenterX, trapezoidQuadPath } from './canvas';
 import type { NoteFrame } from './noteFrame';
+import { drawNoteFace } from './noteFace';
 
 interface VisibleNoteSlot {
   noteIdx: number;
@@ -180,25 +181,14 @@ export class NotePucks {
     ctx.lineWidth = outlineW;
     ctx.stroke();
 
-    // 4) Crisp upper specular crest inside top cap
-    const capH = capBotY - capTopY;
-    if (capH > 1.2) {
-      const midBackY = capTopY + capH * 0.14;
-      const midFrontY = capTopY + capH * 0.44;
-      const midBackCx = backCx + (frontCx - backCx) * 0.14;
-      const midFrontCx = backCx + (frontCx - backCx) * 0.44;
-      trapezoidQuadPath(
-        ctx,
-        midBackCx - backHalfW * 0.74,
-        midBackCx + backHalfW * 0.74,
-        midBackY,
-        midFrontCx - frontHalfW * 0.76,
-        midFrontCx + frontHalfW * 0.76,
-        midFrontY
-      );
-      ctx.fillStyle = 'rgba(255,255,255,0.34)';
-      ctx.fill();
-    }
-
+    // 4) The instrument's finish on the cap. Colour, size and outline never change.
+    drawNoteFace(ctx, frame.part, {
+      backCx,
+      frontCx,
+      backHalfW,
+      frontHalfW,
+      topY: capTopY,
+      height: capBotY - capTopY,
+    });
   }
 }

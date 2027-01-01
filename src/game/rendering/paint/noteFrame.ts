@@ -1,7 +1,10 @@
 /** What the three note passes need to know about the frame being drawn. */
+import type { StemId } from '../../types';
 import type { StemRenderIndex } from '../sceneBuilder';
 
 export interface NoteFrame {
+  /** Which instrument's finish the notes wear. */
+  part: StemId;
   stem: StemRenderIndex;
   statuses: Uint8Array;
   /** 1 = a sustain let go part-way; its gem is not drawn again. */

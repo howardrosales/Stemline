@@ -13,6 +13,7 @@ import {
 } from './paint/canvas';
 import { LaneEffects } from './paint/effects';
 import { LaneGlowOverlays } from './paint/laneGlow';
+import { Kerbs } from './paint/kerbs';
 import { NO_STATUSES, NoteStatusStore } from './paint/noteStatus';
 import { NoteLayer } from './paint/notes';
 import { drawJudgmentLine, drawKeyLabels } from './paint/receptors';
@@ -59,6 +60,7 @@ export class HighwayPainter {
   private road: Footlights;
   private zoneGoals: number[] = [];
   private track = new Track();
+  private kerbs = new Kerbs();
   private notes = new NoteLayer();
   private effects = new LaneEffects();
   private holdFx: HoldFx;
@@ -124,7 +126,7 @@ export class HighwayPainter {
     this.ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
 
     this.notes.buildGradients(this.ctx, g);
-    this.track.buildGradients(this.ctx, g);
+    this.kerbs.buildGradients(this.ctx, g);
     this.layers.markStale();
     this.laneGlow.markStale();
     this.dirty = true;
@@ -183,7 +185,7 @@ export class HighwayPainter {
     // Once, before the first note arrives.
     if (!this.pipelineWarmed) {
       this.pipelineWarmed = true;
-      warmCanvas(this.ctx, this.track.duckedRail);
+      warmCanvas(this.ctx, this.kerbs.duckedRail);
     }
   }
 
@@ -325,7 +327,7 @@ export class HighwayPainter {
     const lookahead = getLookaheadSec(snap.scrollSpeed * flow) * this.geom.lookaheadScale;
 
     this.drawScene(snap, song, songTime, lookahead, dt);
-    this.drawRoadMarkings(snap);
+    this.drawRoadMarkings(snap, songTime, lookahead);
     if (song) this.drawPlayfield(snap, song, songTime, lookahead, dt);
   }
 
@@ -355,7 +357,7 @@ export class HighwayPainter {
     this.stage.ensure(g, dressing?.mood ?? MOODS[0], dressing?.gold ?? NO_GOLD);
     this.layers.ensureDeck(g, layout, stem, motion);
     this.laneGlow.ensure(g, layout);
-    this.track.ensureTint(ctx, g, stem);
+    this.track.ensureTint(stem);
 
     // The menu preview always shows an idle stage, not the last run's.
     const road = isTitle ? IDLE_ROAD : (snap.road ?? IDLE_ROAD);
@@ -392,12 +394,22 @@ export class HighwayPainter {
     });
   }
 
-  /** Lane glow, outer rails and the duck dim. Drawn with or without a song. */
-  private drawRoadMarkings(snap: RenderFrameSnapshot): void {
+  /** Lane glow, the material's kerbs and the duck dim. Drawn with or without a song. */
+  private drawRoadMarkings(snap: RenderFrameSnapshot, songTime: number, lookahead: number): void {
     const ctx = this.ctx;
     const g = this.geom;
     this.laneGlow.draw(ctx, snap.pressedMask, this.effects.laneGlow);
-    this.track.drawRails(ctx, g, this.duckVisual, this.road.energy);
+    const dressing = this.stageSong;
+    this.kerbs.draw(ctx, g, this.layers.weights, {
+      // With motion off the kerbs are held still, like the rest of the stage.
+      songTime: snap.motion !== false ? songTime : 0,
+      lookahead,
+      beatSec: dressing?.beatSec ?? 0.5,
+      firstBeat: dressing?.firstBeat ?? 0,
+      duck: this.duckVisual,
+      energy: this.road.energy,
+      lowDetail: this.stage.lowDetail,
+    });
 
     // Subtle global stage dim when active stem is ducked
     if (this.duckVisual > 0.01) {
@@ -421,10 +433,11 @@ export class HighwayPainter {
     const isTitle = snap.phase === 'title';
 
     this.track.drawGrid(ctx, g, song, songTime, lookahead);
-    drawJudgmentLine(ctx, g, layout, pressedMask, this.duckVisual, this.effects);
+    drawJudgmentLine(ctx, g, layout, activeStem, pressedMask, this.duckVisual, this.effects);
 
     // The menu preview shows every note pending, and faded back.
     this.notes.draw(ctx, g, {
+      part: activeStem,
       stem: song.stems[activeStem],
       statuses: isTitle ? NO_STATUSES : this.statuses.statusFor(activeStem),
       dropped: isTitle ? NO_STATUSES : this.statuses.droppedFor(activeStem),

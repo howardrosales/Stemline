@@ -1,4 +1,5 @@
 /** Draws the chart's notes: sustain ribbons, then gems on top. */
+import type { StemId } from '../../types';
 import type { HighwayGeometry } from '../geometry';
 import type { StemRenderIndex } from '../sceneBuilder';
 import type { AnyCanvasCtx } from './canvas';
@@ -8,6 +9,8 @@ import { NotePucks } from './notePucks';
 import { ActiveHolds } from './sustains';
 
 export interface NoteDrawRequest {
+  /** Which instrument's notes these are. */
+  part: StemId;
   stem: StemRenderIndex;
   statuses: Uint8Array;
   dropped: Uint8Array;
@@ -37,6 +40,7 @@ export class NoteLayer {
     // Listed field by field on purpose: an object spread here doubled the
     // painter's per-frame script time in a minified build.
     const frame: NoteFrame = {
+      part: request.part,
       stem: request.stem,
       statuses: request.statuses,
       dropped: request.dropped,

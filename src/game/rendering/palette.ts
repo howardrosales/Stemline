@@ -49,7 +49,6 @@ export const HOLD_RIBBON_MISSED = '#525866';
 export const WHITE_RGB: readonly [number, number, number] = [244, 242, 237];
 export const DARK_RGB: readonly [number, number, number] = [7, 9, 12];
 export const STAGE_DIM_RGB: readonly [number, number, number] = [4, 5, 8];
-export const RED_RAIL_RGB: readonly [number, number, number] = [224, 90, 71];
 export const CHORD_MISSED_RGB: readonly [number, number, number] = [82, 88, 102];
 
 // Precomputed integer-step (0..255) RGBA string cache to eliminate per-frame string/parseInt GC churn.
@@ -70,7 +69,6 @@ const LANE_RGBA_LUT: readonly string[][] = LANE_PALETTE.map((p) =>
 const WHITE_RGBA_LUT = makeRgbaLut(WHITE_RGB[0], WHITE_RGB[1], WHITE_RGB[2]);
 const DARK_RGBA_LUT = makeRgbaLut(DARK_RGB[0], DARK_RGB[1], DARK_RGB[2]);
 const STAGE_DIM_LUT = makeRgbaLut(STAGE_DIM_RGB[0], STAGE_DIM_RGB[1], STAGE_DIM_RGB[2]);
-const RED_RAIL_LUT = makeRgbaLut(RED_RAIL_RGB[0], RED_RAIL_RGB[1], RED_RAIL_RGB[2]);
 const CHORD_MISSED_LUT = makeRgbaLut(CHORD_MISSED_RGB[0], CHORD_MISSED_RGB[1], CHORD_MISSED_RGB[2]);
 
 function alphaToIdx(alpha: number): number {
@@ -94,8 +92,4 @@ export function darkRgba(alpha: number): string {
 
 export function stageDimRgba(alpha: number): string {
   return STAGE_DIM_LUT[alphaToIdx(alpha)];
-}
-
-export function redRailRgba(alpha: number): string {
-  return RED_RAIL_LUT[alphaToIdx(alpha)];
 }

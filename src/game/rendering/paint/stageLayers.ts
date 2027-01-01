@@ -2,11 +2,12 @@
  * The cached road deck, repainted only when the stem or the size changes.
  * (The stage behind it caches its own layers, see stageShow.ts.)
  */
-import type { StemId } from '../../types';
+import { SPATIAL_STEM_ORDER, StemId } from '../../types';
 import { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx, halfSpanAtY } from './canvas';
 import { paintDeck } from './deck';
+import { KERB_OUT } from './edge';
 
 const DECK_FADE_SEC = 0.3;
 /** Rows of blits used to hug the road's slanted edges. */
@@ -38,7 +39,7 @@ function blitRoad(ctx: AnyCanvasCtx, g: HighwayGeometry, layer: AnyCanvas): void
     const y1 = top + Math.floor((rows * (i + 1)) / BLIT_BANDS);
     if (y1 <= y0) continue;
     // The road is widest at the bottom of each band.
-    const half = halfSpanAtY(g, y1 / g.dpr) + 3;
+    const half = halfSpanAtY(g, y1 / g.dpr) * KERB_OUT + 3;
     const x0 = Math.max(0, Math.floor((g.centerX - half) * g.dpr));
     const x1 = Math.min(layer.width, Math.ceil((g.centerX + half) * g.dpr));
     copy(ctx, layer, g.dpr, x0, y0, x1 - x0, y1 - y0);
@@ -50,12 +51,31 @@ export class StageLayers {
   private prevDeckCanvas: AnyCanvas | null = null;
   private deckKey = '';
   private deckFade = 0;
+  /** What the cached deck shows: its part and its size. */
+  private paintedStem: StemId | null = null;
+  private paintedSize = '';
+  /** How much of each part's material is in the old layer, and on screen now. */
+  private fromWeights = new Float32Array(SPATIAL_STEM_ORDER.length);
+  private shownWeights = new Float32Array(SPATIAL_STEM_ORDER.length);
 
   constructor(private createSurface: SurfaceFactory) {}
 
   /** The road is still blending from its old colours. */
   get fading(): boolean {
     return this.deckFade > 0;
+  }
+
+  /**
+   * How much of each material the road shows, in stem order, so the live kerbs
+   * blend over in step with the cached deck.
+   */
+  get weights(): Float32Array {
+    const done = this.deckFade > 0 ? 1 - this.deckFade / DECK_FADE_SEC : 1;
+    for (let i = 0; i < SPATIAL_STEM_ORDER.length; i++) {
+      const target = SPATIAL_STEM_ORDER[i] === this.paintedStem ? 1 : 0;
+      this.shownWeights[i] = this.fromWeights[i] * (1 - done) + target * done;
+    }
+    return this.shownWeights;
   }
 
   /** Marks everything stale, so it is repainted when next asked for. */
@@ -86,7 +106,8 @@ export class StageLayers {
   /**
    * The road surface, on its own layer above everything the stage does, so no
    * light tints it.
-   * With `crossfade`, a change of colour only is blended over from the old one.
+   * With `crossfade`, a change of part is blended over from the old one. A change
+   * of size is not: the old layer no longer lines up with the road.
    */
   ensureDeck(
     g: HighwayGeometry,
@@ -98,11 +119,28 @@ export class StageLayers {
     if (this.deckKey === key && this.deckCanvas) return;
     const pw = Math.max(1, Math.floor(g.w * g.dpr));
     const ph = Math.max(1, Math.floor(g.h * g.dpr));
-    const recolour = this.deckCanvas !== null && crossfade;
+    const size = `${g.w}x${g.h}@${g.dpr}`;
+    const recolour =
+      crossfade &&
+      this.deckCanvas !== null &&
+      this.paintedSize === size &&
+      this.paintedStem !== stem;
     if (recolour) {
-      const spare = this.prevDeckCanvas;
-      this.prevDeckCanvas = this.deckCanvas;
-      this.deckCanvas = spare;
+      // Switching again mid-blend: carry on from exactly what is on screen.
+      this.fromWeights.set(this.weights);
+      if (this.deckFade > 0 && this.prevDeckCanvas && this.deckCanvas) {
+        const old = get2dCtx(this.prevDeckCanvas, true);
+        if (old) {
+          old.setTransform(1, 0, 0, 1, 0, 0);
+          old.globalAlpha = 1 - this.deckFade / DECK_FADE_SEC;
+          old.drawImage(this.deckCanvas, 0, 0);
+          old.globalAlpha = 1;
+        }
+      } else {
+        const spare = this.prevDeckCanvas;
+        this.prevDeckCanvas = this.deckCanvas;
+        this.deckCanvas = spare;
+      }
       this.deckFade = DECK_FADE_SEC;
     } else {
       this.deckFade = 0;
@@ -111,9 +149,11 @@ export class StageLayers {
     const ctx = get2dCtx(this.deckCanvas, true);
     if (!ctx) return;
     this.deckKey = key;
+    this.paintedStem = stem;
+    this.paintedSize = size;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect?.(0, 0, pw, ph);
-    paintDeck(ctx, g, layout, STEM_THEMES[stem]);
+    paintDeck(ctx, g, layout, stem, STEM_THEMES[stem]);
   }
 
   /** Draws the road, advancing any colour blend by `dt`. */

@@ -1,18 +1,141 @@
-/** Paints the static road surface onto its cached layer. */
+/**
+ * Paints the static road surface onto its cached layer: the slab, the floor
+ * grain of the instrument's material, its lane dividers and the kerb beds.
+ * Painted once per part and size, so detail here costs nothing per frame.
+ *
+ * Floor detail only ever runs along the road. Lines across the lanes would not
+ * scroll and could be read as beat lines.
+ */
 import { LANE_COUNT, StemId } from '../../types';
 import type { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
+import { KERB_IN, KERB_OUT, addStrip, depthY, edgeX, horizonFade } from './edge';
+
+const SIDES = [-1, 1] as const;
+
+/** A repeatable 0..1 value, so the wood looks the same on every repaint. */
+function noise(i: number): number {
+  const v = Math.sin(i * 12.9898) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/** Fills one lengthwise strip, `f0` to `f1` in half widths from the centre. */
+function strip(
+  ctx: AnyCanvasCtx,
+  g: HighwayGeometry,
+  f0: number,
+  f1: number,
+  rgb: string,
+  alpha: number
+): void {
+  ctx.beginPath();
+  addStrip(ctx, g, f0, f1, 0, g.bottomDepth);
+  ctx.fillStyle = horizonFade(ctx, g, rgb, alpha);
+  ctx.fill();
+}
+
+/** Position of divider `i` (0..LANE_COUNT) in half widths. */
+const dividerAt = (i: number) => (i / LANE_COUNT) * 2 - 1;
+
+/** Ribbed steel plate. */
+function paintSteel(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+  for (let lane = 0; lane < LANE_COUNT; lane++) {
+    for (let rib = 1; rib <= 5; rib++) {
+      const at = dividerAt(lane) + (rib / 6) * 0.5;
+      strip(ctx, g, at - 0.012, at, '210,222,236', 0.06);
+      strip(ctx, g, at, at + 0.014, '0,0,0', 0.27);
+    }
+  }
+  for (let i = 1; i < LANE_COUNT; i++) {
+    const at = dividerAt(i);
+    strip(ctx, g, at - 0.014, at + 0.014, '0,0,0', 0.7);
+    strip(ctx, g, at - 0.004, at + 0.004, '214,223,233', 0.5);
+  }
+}
+
+/** Smooth matte slab: flat panels parted by broad soft grooves. */
+function paintMatte(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+  for (let i = 1; i < LANE_COUNT; i++) {
+    const at = dividerAt(i);
+    strip(ctx, g, at - 0.042, at + 0.042, '0,0,0', 0.3);
+    strip(ctx, g, at - 0.022, at + 0.022, '0,0,0', 0.42);
+    strip(ctx, g, at - 0.004, at + 0.004, '139,124,255', 0.2);
+  }
+}
+
+/** Brushed rosewood with strings for lane dividers and a warm tube glow at the sides. */
+function paintWood(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+  const tones = [
+    horizonFade(ctx, g, '214,140,82', 0.13),
+    horizonFade(ctx, g, '0,0,0', 0.36),
+  ];
+  const STEPS = 14;
+  for (let n = 0; n < 46; n++) {
+    const base = (noise(n) * 2 - 1) * (KERB_IN - 0.03);
+    ctx.beginPath();
+    for (let s = 0; s <= STEPS; s++) {
+      const depth = (s / STEPS) * g.bottomDepth;
+      const wave = Math.sin(s * (0.35 + noise(n + 90) * 0.5) + noise(n + 7) * 6) * 0.012;
+      const x = edgeX(g, depth, base + wave);
+      if (s === 0) ctx.moveTo(x, depthY(g, depth));
+      else ctx.lineTo(x, depthY(g, depth));
+    }
+    ctx.strokeStyle = tones[n % 2];
+    ctx.lineWidth = Math.max(0.7, (0.8 + noise(n + 31) * 2.4) * g.unitScale);
+    ctx.stroke();
+  }
+  for (let i = 1; i < LANE_COUNT; i++) {
+    const at = dividerAt(i);
+    strip(ctx, g, at + 0.002, at + 0.016, '0,0,0', 0.55);
+    strip(ctx, g, at - 0.004, at + 0.004, '232,190,118', 0.42);
+  }
+  for (const side of SIDES) {
+    strip(ctx, g, side * (KERB_IN - 0.1), side * KERB_IN, '255,140,40', 0.07);
+    strip(ctx, g, side * (KERB_IN - 0.04), side * KERB_IN, '255,165,60', 0.16);
+  }
+}
+
+/** Polished black lacquer: long reflections and thin glass-bright dividers. */
+function paintLacquer(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+  const reflections: ReadonlyArray<readonly [number, number, number]> = [
+    [-0.9, -0.72, 0.045],
+    [-0.7, -0.675, 0.11],
+    [-0.36, -0.14, 0.028],
+    [0.16, 0.185, 0.09],
+    [0.22, 0.42, 0.04],
+    [0.77, 0.8, 0.1],
+  ];
+  for (const [from, to, alpha] of reflections) strip(ctx, g, from, to, '196,224,255', alpha);
+  for (let i = 1; i < LANE_COUNT; i++) {
+    const at = dividerAt(i);
+    strip(ctx, g, at - 0.0035, at + 0.0035, '232,242,255', 0.3);
+  }
+}
+
+const SURFACES: Record<StemId, (ctx: AnyCanvasCtx, g: HighwayGeometry) => void> = {
+  drums: paintSteel,
+  bass: paintMatte,
+  guitar: paintWood,
+  piano: paintLacquer,
+};
+
+/** What the moving kerb details (kerbs.ts) sit on. */
+const KERB_BEDS: Record<StemId, string> = {
+  drums: '52,58,66',
+  bass: '6,5,13',
+  guitar: '74,44,22',
+  piano: '168,165,154',
+};
 
 export function paintDeck(
   ctx: AnyCanvasCtx,
   g: HighwayGeometry,
   layout: LaneLayoutCache,
+  stem: StemId,
   theme: (typeof STEM_THEMES)[StemId]
 ): void {
   ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
-
-  const verticalGradient = () => ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
 
   // 1. Fretboard trapezoid slab, fading in from transparent at the far horizon
   trapezoidQuadPath(
@@ -24,7 +147,7 @@ export function paintDeck(
     g.centerX + g.bottomHalfW,
     g.bottomY
   );
-  const deckGrad = verticalGradient();
+  const deckGrad = ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
   deckGrad.addColorStop(0, 'rgba(18, 21, 27, 0)');
   deckGrad.addColorStop(0.22, theme.deck[0]);
   deckGrad.addColorStop(0.55, theme.deck[1]);
@@ -33,10 +156,7 @@ export function paintDeck(
   ctx.fill();
 
   // 2. Alternating lane depth strips
-  const stripGrad = verticalGradient();
-  stripGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  stripGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.018)');
-  stripGrad.addColorStop(1, 'rgba(255, 255, 255, 0.018)');
+  const stripGrad = horizonFade(ctx, g, '255,255,255', 0.018);
   ctx.fillStyle = stripGrad;
   for (let i = 1; i < LANE_COUNT; i += 2) {
     trapezoidQuadPath(
@@ -51,17 +171,11 @@ export function paintDeck(
     ctx.fill();
   }
 
-  // 3. Lane divider hairlines, batched into one path
-  const dividerGrad = verticalGradient();
-  dividerGrad.addColorStop(0, 'rgba(244, 242, 237, 0)');
-  dividerGrad.addColorStop(0.22, 'rgba(244, 242, 237, 0.08)');
-  dividerGrad.addColorStop(1, 'rgba(244, 242, 237, 0.08)');
-  ctx.beginPath();
-  for (let i = 1; i < LANE_COUNT; i++) {
-    ctx.moveTo(layout.topEdges[i], g.topY);
-    ctx.lineTo(layout.botEdges[i], g.bottomY);
+  // 3. The material: floor grain and lane dividers
+  SURFACES[stem](ctx, g);
+
+  // 4. Kerb beds, just outside the notes
+  for (const side of SIDES) {
+    strip(ctx, g, side * KERB_IN, side * KERB_OUT, KERB_BEDS[stem], 1);
   }
-  ctx.strokeStyle = dividerGrad;
-  ctx.lineWidth = 1;
-  ctx.stroke();
 }

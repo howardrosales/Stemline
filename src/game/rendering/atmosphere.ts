@@ -20,7 +20,6 @@ export interface StemTheme {
   glow: Rgb;
   spark: Rgb;
   line: Rgb;
-  rail: Rgb;
   deck: readonly [string, string, string];
 }
 
@@ -31,8 +30,7 @@ export const STEM_THEMES: Record<StemId, StemTheme> = {
     glow: [255, 82, 36],
     spark: [255, 160, 70],
     line: [255, 196, 170],
-    rail: [255, 107, 69],
-    deck: ['#1D100E', '#1A1212', '#110C0D'],
+    deck: ['#1D1F23', '#191B1E', '#111215'],
   },
   bass: {
     zone: 'Low-End Floor',
@@ -40,8 +38,7 @@ export const STEM_THEMES: Record<StemId, StemTheme> = {
     glow: [105, 84, 255],
     spark: [170, 160, 255],
     line: [190, 186, 255],
-    rail: [139, 124, 255],
-    deck: ['#100F27', '#121128', '#0B0A19'],
+    deck: ['#100F20', '#0E0D1D', '#0A0915'],
   },
   guitar: {
     zone: 'Amp Wall',
@@ -49,8 +46,7 @@ export const STEM_THEMES: Record<StemId, StemTheme> = {
     glow: [255, 150, 40],
     spark: [255, 214, 120],
     line: [255, 224, 180],
-    rail: [255, 176, 58],
-    deck: ['#21131A', '#1B1417', '#120E11'],
+    deck: ['#2B1A11', '#231610', '#170F0B'],
   },
   piano: {
     zone: 'Key Rig',
@@ -58,8 +54,7 @@ export const STEM_THEMES: Record<StemId, StemTheme> = {
     glow: [150, 205, 250],
     spark: [232, 242, 255],
     line: [220, 234, 250],
-    rail: [169, 203, 232],
-    deck: ['#141B25', '#151B24', '#0E1218'],
+    deck: ['#0E1522', '#0C121D', '#080C13'],
   },
 };
 

@@ -1,14 +1,24 @@
 /** The strike zone: judgment line, one receptor per lane and the key labels. */
-import { LANE_COUNT, LANE_KEYS_4 } from '../../types';
+import { LANE_COUNT, LANE_KEYS_4, StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { laneRgba, whiteRgba } from '../palette';
-import { AnyCanvasCtx, strokeSegment, trapezoidQuadPath } from './canvas';
+import { AnyCanvasCtx, strokeSegment } from './canvas';
 import type { LaneEffects } from './effects';
+import { ReceptorShape, drawReceptorFace, receptorPath } from './receptorFace';
+
+/** The unlit pad: gunmetal, matte, dark wood, black lacquer. */
+const RECEPTOR_BASE: Record<StemId, string> = {
+  drums: '#252A31',
+  bass: '#16152B',
+  guitar: '#2D1C10',
+  piano: '#10151F',
+};
 
 export function drawJudgmentLine(
   ctx: AnyCanvasCtx,
   g: HighwayGeometry,
   layout: LaneLayoutCache,
+  part: StemId,
   pressedMask: number,
   duckVisual: number,
   effects: LaneEffects
@@ -34,6 +44,7 @@ export function drawJudgmentLine(
   const rimBackPad = 2.5 * u;
   const rimFrontPad = 3 * u;
   const rimYPad = 2 * u;
+  const shape: ReceptorShape = { backCx: 0, frontCx: 0, backHalfW: 0, frontHalfW: 0, backY: 0, frontY: 0 };
 
   for (let i = 0; i < LANE_COUNT; i++) {
     const backCx = layout.receptorBackCx[i];
@@ -45,32 +56,26 @@ export function drawJudgmentLine(
     const pressDrop = (pressed ? 2.2 : -pop * 1.6) * u;
 
     // Outer recessed rim
-    trapezoidQuadPath(
-      ctx,
-      backCx - backHalfW - rimBackPad - popExpand,
-      backCx + backHalfW + rimBackPad + popExpand,
-      backY - rimYPad + pressDrop,
-      frontCx - frontHalfW - rimFrontPad - popExpand,
-      frontCx + frontHalfW + rimFrontPad + popExpand,
-      frontY + rimYPad + pressDrop
-    );
+    shape.backCx = backCx;
+    shape.frontCx = frontCx;
+    shape.backHalfW = backHalfW + rimBackPad + popExpand;
+    shape.frontHalfW = frontHalfW + rimFrontPad + popExpand;
+    shape.backY = backY - rimYPad + pressDrop;
+    shape.frontY = frontY + rimYPad + pressDrop;
+    receptorPath(ctx, part, shape);
     ctx.fillStyle = '#07090C';
     ctx.fill();
 
     // Inner receptor housing
-    trapezoidQuadPath(
-      ctx,
-      backCx - backHalfW - popExpand * 0.7,
-      backCx + backHalfW + popExpand * 0.7,
-      backY + pressDrop,
-      frontCx - frontHalfW - popExpand * 0.7,
-      frontCx + frontHalfW + popExpand * 0.7,
-      frontY + pressDrop
-    );
+    shape.backHalfW = backHalfW + popExpand * 0.7;
+    shape.frontHalfW = frontHalfW + popExpand * 0.7;
+    shape.backY = backY + pressDrop;
+    shape.frontY = frontY + pressDrop;
+    receptorPath(ctx, part, shape);
     if (pressed || glow > 0.08) {
       ctx.fillStyle = laneRgba(i, pressed ? 0.90 : Math.max(0.20, glow * 0.72));
     } else {
-      ctx.fillStyle = '#191E27';
+      ctx.fillStyle = RECEPTOR_BASE[part];
     }
     ctx.fill();
 
@@ -78,18 +83,7 @@ export function drawJudgmentLine(
     ctx.lineWidth = Math.max(1.1, (pressed ? 2.2 : 1.7) * u);
     ctx.stroke();
 
-    // Center strike bar
-    const midY = g.receptorMidY + pressDrop;
-    const midCx = (backCx + frontCx) * 0.5;
-    strokeSegment(
-      ctx,
-      midCx - midHalf,
-      midY,
-      midCx + midHalf,
-      midY,
-      pressed ? 'rgba(11,13,16,0.58)' : 'rgba(244,242,237,0.22)',
-      Math.max(1.0, 1.6 * u)
-    );
+    drawReceptorFace(ctx, part, shape, midHalf, pressed, u, laneRgba(i, receptorStrokeBase * 0.85));
   }
 }
 

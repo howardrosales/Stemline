@@ -18,8 +18,8 @@ import { IDLE_ROAD, MAX_ROAD_LEVEL, RoadImpact, RoadSignals } from './roadProgre
 import type { RoadSong } from './roadStyle';
 
 /** Offsets from the centre line, in road half widths. */
-const LAMP_AT = 1.09;
-const RAIL_AT = 1.19;
+const LAMP_AT = 1.14;
+const RAIL_AT = 1.23;
 const BUILD_SEC = 1.1;
 const SINK_SEC = 1.8;
 const WAVE_SEC = 0.8;
