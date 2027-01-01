@@ -88,6 +88,8 @@ export class HighwayRenderer {
   private flowSource: ((song: EngineState['song']) => FlowKeys | null) | null = null;
   private motion = true;
   private needsWakeDraw = true;
+  /** The last song time read while the clock ran, and when. */
+  private reading = { songTime: Number.NaN, at: 0, running: false };
   private mode: 'worker' | 'main';
   private cachedRectLeft = 0;
   private cachedRectTop = 0;
@@ -336,7 +338,7 @@ export class HighwayRenderer {
     this.lastFrameSignature = '';
   }
 
-  /** A milestone: rumble the road and, for the big ones, play a set piece. */
+  /** A milestone: send light down the road and, for the big ones, play a set piece. */
   roadImpact(impact: RoadImpact): void {
     if (!this.motion) return;
     this.needsWakeDraw = true;
@@ -427,6 +429,19 @@ export class HighwayRenderer {
     this.refreshFlow();
   }
 
+  /**
+   * A tap or miss sends the same reading again between frames. It keeps its
+   * first timestamp, so old news is never taken for the current position.
+   */
+  private readingTime(songTime: number, running: boolean, now: number): number {
+    const last = this.reading;
+    if (running && last.running && songTime === last.songTime && now - last.at < 500) {
+      return last.at;
+    }
+    this.reading = { songTime, at: now, running };
+    return now;
+  }
+
   private buildSnapshot(state: EngineState, clockRate = 0): RenderFrameSnapshot {
     const stem = state.activeStem;
     const runtime = state.stems[stem];
@@ -436,6 +451,8 @@ export class HighwayRenderer {
       if (pressed[i]) pressedMask |= 1 << i;
     }
 
+    const now = performance.now();
+    const readAt = this.readingTime(state.songTime, clockRate > 0, now);
     const snapshot: RenderFrameSnapshot = {
       phase: state.phase,
       activeStem: stem,
@@ -445,6 +462,8 @@ export class HighwayRenderer {
       pressedMask,
       clockRate,
       motion: this.motion,
+      ageMs: now - readAt,
+      sampledAt: readAt,
     };
     // Every snapshot built here is delivered, apart from a repeat of a frame
     // already sent, and a changed road never counts as a repeat.
@@ -546,7 +565,7 @@ export class HighwayRenderer {
     this.needsWakeDraw = false;
     this.sentRoad = this.road;
     this.painter.applySnapshot(snapshot);
-    this.painter.render(dt);
+    this.painter.render(dt, undefined, { at: performance.now() });
   }
 
   getGeometry(): HighwayGeometry {

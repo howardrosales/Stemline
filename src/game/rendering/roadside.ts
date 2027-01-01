@@ -15,7 +15,7 @@
  *   - everything stands OUTSIDE the lanes and is painted under beat lines and notes
  *   - it is anchored to song time, so it travels at exactly note speed
  *   - a new level is built from the horizon toward the player; a lost one sinks
- *   - impacts shake scenery and roadside only, never notes or the judgment line
+ *   - impacts send light and set pieces down the road; nothing on screen is jolted
  *
  * Mobile budget: ~30 rows per side, plain fills and strokes, landmarks and
  * lights pre-rendered to sprites, gradients cached, no shadowBlur or filters.
@@ -98,10 +98,6 @@ export interface RoadFrame {
 }
 
 export class Roadside {
-  /** Scenery offset of the current rumble, in CSS pixels. */
-  shakeX = 0;
-  shakeY = 0;
-
   private song: RoadSong | null = null;
   private signals: RoadSignals = IDLE_ROAD;
   /** Build progress 0..1 of levels 1..4 (index 0 unused). */
@@ -109,15 +105,13 @@ export class Roadside {
   private heat = 0;
   private lockMix = new Float32Array(SPATIAL_STEM_ORDER.length);
   private stem: StemId | null = null;
-  private trauma = 0;
-  private rumbleClock = 0;
   private waveAge = -1;
   private waveSize = 0;
   private flashLeft = 0;
   private flashRight = 0;
   private deck = new SpectacleDeck(1);
   private deckSeed = 1;
-  private event: { kind: SpectacleKind; seed: number; age: number; label: string; passed: boolean } | null =
+  private event: { kind: SpectacleKind; seed: number; age: number; label: string } | null =
     null;
 
   // Row geometry, rebuilt only when the highway is resized.
@@ -185,10 +179,9 @@ export class Roadside {
           : hit.kind === 'regain'
             ? 0.45
             : 0.35;
-    this.trauma = Math.max(this.trauma, strength);
     this.waveAge = 0;
     this.waveSize = Math.max(this.waveSize, strength);
-    // Small wins rumble; only real milestones earn a set piece, one at a time.
+    // Small wins send a wave of light; only real milestones earn a set piece, one at a time.
     if (hit.kind === 'lock' || hit.kind === 'regain' || this.event) return;
     const label =
       hit.kind === 'fullband'
@@ -196,16 +189,16 @@ export class Roadside {
         : hit.kind === 'streak'
           ? 'ON A ROLL'
           : ROAD_LEVEL_NAMES[hit.level].toUpperCase();
-    this.event = { ...this.deck.next(), age: 0, label, passed: false };
+    this.event = { ...this.deck.next(), age: 0, label };
   }
 
-  /** True while anything is still building, sinking, shaking or passing by. */
+  /** True while anything is still building, sinking or passing by. */
   get busy(): boolean {
     for (let k = 1; k <= MAX_ROAD_LEVEL; k++) {
       if (this.grow[k] !== (this.signals.level >= k ? 1 : 0)) return true;
     }
     return (
-      this.trauma > 0 || this.waveAge >= 0 || this.event !== null || this.flashLeft > 0 || this.flashRight > 0
+      this.waveAge >= 0 || this.event !== null || this.flashLeft > 0 || this.flashRight > 0
     );
   }
 
@@ -215,8 +208,7 @@ export class Roadside {
       if (this.stem !== null && motion) this.grow.fill(0);
       this.stem = stem;
       this.deckSeed = -1;
-      // A rumble, shockwave or set piece belonged to the venue just left.
-      this.trauma = 0;
+      // A shockwave or set piece belonged to the venue just left.
       this.waveAge = -1;
       this.waveSize = 0;
       this.event = null;
@@ -248,7 +240,6 @@ export class Roadside {
     this.flashRight = this.flashRight * decay > 0.02 ? this.flashRight * decay : 0;
 
     if (!motion) {
-      this.trauma = 0;
       this.waveAge = -1;
       this.event = null;
     }
@@ -262,21 +253,8 @@ export class Roadside {
     if (this.event) {
       this.event.age += dt;
       const p = this.event.age / SPECTACLE_SEC[this.event.kind];
-      // The bridge thumps as it goes over your head.
-      if (this.event.kind === 'overpass' && !this.event.passed && p > 0.82) {
-        this.event.passed = true;
-        this.trauma = Math.max(this.trauma, 0.6);
-      }
       if (p >= 1) this.event = null;
     }
-
-    // A quick rattle, like driving over a rumble strip.
-    this.trauma = Math.max(0, this.trauma - dt * 1.7);
-    this.rumbleClock += dt;
-    const amp = this.trauma * this.trauma * (this.geom?.isCompact ? 7 : 10);
-    const beat = this.rumbleClock * TAU;
-    this.shakeX = amp > 0.2 ? Math.sin(beat * 11) * amp * 0.45 : 0;
-    this.shakeY = amp > 0.2 ? Math.sin(beat * 17) * amp : 0;
   }
 
   private style(): StemRoadStyle {

@@ -107,7 +107,7 @@ export class StageLayers {
 
   /**
    * The road surface, on its own layer above everything the venue does, so no
-   * effect tints it and no rumble can show a second, shifted copy of it.
+   * effect tints it.
    * With `crossfade`, a change of colour only is blended over from the old one.
    */
   ensureDeck(
@@ -144,12 +144,10 @@ export class StageLayers {
    * showed up as hard lines across the sky and haze. One full-frame copy has no
    * borders to show, and is cheap for any GPU.
    */
-  drawVenue(ctx: AnyCanvasCtx, g: HighwayGeometry, shaking: boolean): void {
+  drawVenue(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
     const layer = this.venueCanvas;
     if (!layer) return;
-    // A rumble over-sizes it; otherwise it is copied pixel for pixel.
-    if (shaking) ctx.drawImage(layer, -14, -14, g.w + 28, g.h + 28);
-    else copy(ctx, layer, g.dpr, 0, 0, layer.width, layer.height);
+    copy(ctx, layer, g.dpr, 0, 0, layer.width, layer.height);
   }
 
   /** Draws the road, advancing any colour blend by `dt`. */

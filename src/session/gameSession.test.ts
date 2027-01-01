@@ -290,3 +290,15 @@ test('a song that finishes decoding in a hidden tab waits paused', async () => {
   assert.equal(session.view.phase, 'paused');
   assert.equal(calls.at(-1), 'pause');
 });
+
+/** The main thread was busy: the audio is well past the last frame drawn. */
+for (const handledLate of [0, 150]) {
+  test(`a tap in a busy moment is judged when it was made (handled ${handledLate}ms late)`, async () => {
+    const { session, bundle, clock, playTo } = setup(LATE);
+    await session.launch(bundle);
+    playTo(19.8);
+    clock.songTime = 20 + handledLate / 1000;
+    session.laneDown(1, performance.now() - handledLate);
+    assert.equal(session.state.stems.guitar.noteStatus.n0, 'hit');
+  });
+}

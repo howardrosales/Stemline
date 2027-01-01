@@ -45,6 +45,13 @@ export interface RenderFrameSnapshot {
   motion?: boolean;
   /** 1 when songTime is actively advancing, 0 when frozen (pause, countdown hold, ended, title). */
   clockRate?: number;
+  /** How old `songTime` already was when this was sent, in milliseconds. */
+  ageMs?: number;
+  /**
+   * When `songTime` was read, on the painting thread's own performance.now().
+   * The worker sets it on arrival, so the two threads never compare clocks.
+   */
+  sampledAt?: number;
   /** Compact delta pairs [noteIdx, statusCode, ...] for activeStem only (empty on steady frames). */
   statusDeltas?: number[];
   /** Optional full status snapshot sent on stem switch / reset / restart. */

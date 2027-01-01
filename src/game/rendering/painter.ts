@@ -80,6 +80,7 @@ export class HighwayPainter {
   /** Something visible changed since the last frame that was painted. */
   private dirty = true;
   private heldDt = 0;
+  private heldElapsed = 0;
   private slowFrames = 0;
   private pipelineWarmed = false;
 
@@ -285,12 +286,24 @@ export class HighwayPainter {
 
   // ---- The frame -----------------------------------------------------------
 
-  render(frameDt: number, snapshotOverride?: RenderFrameSnapshot): void {
+  /**
+   * `frameDt` drives the effects and may be capped. `timing` places the frame on
+   * the real timeline for the song clock: its time, and the uncapped time since
+   * the last one.
+   */
+  render(
+    frameDt: number,
+    snapshotOverride?: RenderFrameSnapshot,
+    timing?: { at?: number; elapsed?: number }
+  ): void {
     this.heldDt += frameDt;
+    this.heldElapsed += timing?.elapsed ?? frameDt;
     if (!this.dirty && !snapshotOverride && this.heldDt < this.frameInterval()) return;
     // Time held back by a skipped frame is paid out here, so nothing slows down.
     const dt = this.heldDt;
     this.heldDt = 0;
+    const elapsed = this.heldElapsed;
+    this.heldElapsed = 0;
     this.dirty = false;
     if (this.lastSnapshot.phase === 'playing' && (this.lastSnapshot.clockRate ?? 0) > 0) {
       this.watchFrameRate(frameDt);
@@ -307,7 +320,7 @@ export class HighwayPainter {
     this.easeDuck(dt, snap);
     this.clock.tick(dt, snap);
     this.effects.decay(dt);
-    const songTime = this.clock.displayTime(dt, snap, song);
+    const songTime = this.clock.displayTime(elapsed, snap, song, timing?.at);
 
     // The player's speed is the baseline; the song's sections lean on it. Judging
     // never sees this: a note reaches the line at its own time whatever the speed.
@@ -354,12 +367,10 @@ export class HighwayPainter {
     this.laneGlow.ensure(g, layout);
     this.track.ensureTint(ctx, g, venueStem);
 
-    // Construction, set pieces and the rumble are settled before anything is drawn.
+    // Construction and set pieces are settled before anything is drawn.
     // The menu preview always shows the open road, not the last run's.
     this.road.setSignals(isTitle ? IDLE_ROAD : (snap.road ?? IDLE_ROAD));
     this.road.update(dt, venueStem, motion);
-    const { shakeX, shakeY } = this.road;
-    const shaking = shakeX !== 0 || shakeY !== 0;
 
     // Living venue, painted under everything the player has to read.
     // The venue keeps drifting while paused and through countdowns, when the chart is
@@ -379,13 +390,8 @@ export class HighwayPainter {
       motion,
     };
 
-    // 1. BACKDROP: everything behind the road. Only this jolts in a rumble,
-    // slightly over-sized so no screen edge shows.
-    if (shaking) {
-      ctx.save();
-      ctx.translate(shakeX, shakeY);
-    }
-    this.layers.drawVenue(ctx, g, shaking);
+    // 1. BACKDROP: everything behind the road.
+    this.layers.drawVenue(ctx, g);
     this.atmosphere.draw(ctx, g, venueStem, {
       energy: Math.min(1, this.road.energy),
       pulse,
@@ -401,7 +407,6 @@ export class HighwayPainter {
       });
     }
     this.road.drawBackdrop(ctx, g, venueStem, roadFrame);
-    if (shaking) ctx.restore();
     if (veil > 0.004) this.layers.drawVeil(ctx, g, snap.activeStem, sceneNow, veil);
 
     // 2. GROUND: the deck, then the kerbs and roadside attached to its edges.

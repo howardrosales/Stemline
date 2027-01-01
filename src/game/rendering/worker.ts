@@ -31,10 +31,14 @@ function tick(now: number): void {
     stopLoop();
     return;
   }
-  const dt = lastTime > 0 ? Math.min(0.033, Math.max(0.001, (now - lastTime) / 1000)) : 1 / 60;
+  const elapsed = lastTime > 0 ? Math.max(0.001, (now - lastTime) / 1000) : 1 / 60;
   lastTime = now;
 
-  painter.render(dt);
+  // Effects take small steps; the song clock needs the time that really passed.
+  painter.render(Math.min(0.033, elapsed), undefined, {
+    at: now,
+    elapsed: Math.min(0.25, elapsed),
+  });
 
   if (painter.isIdle()) {
     // Sleep worker rAF completely when paused & all particles/glows have settled (0% battery drain)
@@ -115,6 +119,7 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
     }
     case 'frame': {
       if (!painter) return;
+      msg.snapshot.sampledAt = performance.now() - (msg.snapshot.ageMs ?? 0);
       painter.applySnapshot(msg.snapshot);
       if (
         (msg.snapshot.phase === 'paused' || msg.snapshot.phase === 'ended') &&

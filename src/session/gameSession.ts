@@ -54,6 +54,9 @@ import type { PlayableSongBundle, RealStemSongBundle } from '../model/bundle';
 export const END_FADE_SEC = 1.8;
 
 export type Transition = 'launch' | 'pause' | 'resume' | 'restart' | 'toMenu' | 'end';
+/** A tap can wait this long for a busy main thread and still be timed truly. */
+const MAX_INPUT_DELAY_SEC = 1;
+
 /** `drillPass` starts a drill loop again; `update` is any other visible change. */
 export type SessionChange = Transition | 'drillPass' | 'update';
 
@@ -781,10 +784,11 @@ export class GameSession {
     const { songTime } = this.engine;
     if (songTime < 0 || this.countdownLeft > 0 || !this.audio) return songTime;
     const now = heardSongTime(songTime, this.audio.getSongTime(), this.outputLagSec());
-    const live = now > songTime && now - songTime < 0.1 ? now : songTime;
+    // The last frame can be well behind when the main thread was busy.
+    const live = now > songTime && now - songTime < MAX_INPUT_DELAY_SEC ? now : songTime;
     const waited = (performance.now() - eventMs) / 1000;
     // Ignore timestamps from another time base.
-    if (!(waited > 0 && waited < 0.1) || this.clockHeld) return live;
+    if (!(waited > 0 && waited < MAX_INPUT_DELAY_SEC) || this.clockHeld) return live;
     return live - waited * (this.currentDrill?.view.rate ?? 1);
   }
 

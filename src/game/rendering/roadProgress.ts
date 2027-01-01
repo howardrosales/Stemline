@@ -40,7 +40,7 @@ export interface RoadSignals {
 export const IDLE_ROAD: RoadSignals = { level: 0, heat: 0, locked: 0, band: 0, scar: 0, trail: [] };
 
 /**
- * A moment worth shaking the road for.
+ * A moment worth marking on the road.
  * 'level' = a level reached for the first time this run, 'regain' = won back.
  */
 export interface RoadImpact {
