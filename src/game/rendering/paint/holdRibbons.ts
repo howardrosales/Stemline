@@ -17,6 +17,7 @@ import {
 } from '../palette';
 import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
 import { lowerBound } from '../sceneBuilder';
+import { bassPadPath } from './bassShape';
 import { AnyCanvasCtx, laneCenterX, trapezoidQuadPath } from './canvas';
 import { DRUM_TILT, drumHeadPath } from './drumShape';
 import type { NoteFrame } from './noteFrame';
@@ -212,6 +213,9 @@ export class HoldRibbons {
       const capH = Math.max(1.2, 4.5 * tailScale * u);
       if (frame.part === 'drums') {
         drumHeadPath(ctx, tailX, tailY, tailHalfW * 1.25, tailHalfW * 1.25 * DRUM_TILT);
+      } else if (frame.part === 'bass') {
+        const half = tailHalfW * 1.2;
+        bassPadPath(ctx, tailX, half, tailY - capH, tailX, half, tailY + capH * 0.6);
       } else {
         trapezoidQuadPath(
           ctx,

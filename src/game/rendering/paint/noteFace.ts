@@ -1,9 +1,9 @@
 /**
- * The finish on top of a note, one per instrument (drum notes are round and
- * drawn whole by drumShape.ts). It is drawn inside the cap,
+ * The finish on top of a guitar or piano note. Drum and bass notes have shapes
+ * of their own and are drawn whole (drumShape.ts, bassShape.ts). The finish is
+ * drawn inside the cap,
  * so a note's colour, size, outline and timing position are the same everywhere.
  *
- *   bass    one thick rounded bar
  *   guitar  a fret wire with a pearl inlay
  *   piano   an ivory key face under a glass glint
  */
@@ -45,7 +45,7 @@ function capBand(
   ctx.fill();
 }
 
-export function drawNoteFace(ctx: AnyCanvasCtx, part: Exclude<StemId, 'drums'>, cap: NoteCap): void {
+export function drawNoteFace(ctx: AnyCanvasCtx, part: Exclude<StemId, 'drums' | 'bass'>, cap: NoteCap): void {
   const h = cap.height;
   if (h <= 1.2) return;
   // Far-off notes are a few pixels tall: a plain highlight reads better there.
@@ -57,17 +57,7 @@ export function drawNoteFace(ctx: AnyCanvasCtx, part: Exclude<StemId, 'drums'>, 
   const cy = cap.topY + h / 2;
   const half = (cap.backHalfW + cap.frontHalfW) / 2;
 
-  if (part === 'bass') {
-    const prevCap = ctx.lineCap;
-    ctx.beginPath();
-    ctx.moveTo(cx - half * 0.6, cy);
-    ctx.lineTo(cx + half * 0.6, cy);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,0.62)';
-    ctx.lineWidth = h * 0.42;
-    ctx.stroke();
-    ctx.lineCap = prevCap;
-  } else if (part === 'guitar') {
+  if (part === 'guitar') {
     capBand(ctx, cap, 0.38, 0.5, 0.92, 'rgba(255,244,214,0.9)');
     capBand(ctx, cap, 0.5, 0.62, 0.92, 'rgba(20,10,2,0.55)');
     ctx.beginPath();

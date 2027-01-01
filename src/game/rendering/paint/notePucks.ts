@@ -1,4 +1,4 @@
-/** Note pass 3: the solid 3D note gems (round drums on the drum highway), drawn back to front from pooled slots. */
+/** Note pass 3: the solid 3D note gems (round drums on the drum highway, rounded pads on bass), drawn back to front from pooled slots. */
 import { projectTimeToDepth } from '../../engine';
 import { LANE_COUNT } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
@@ -7,6 +7,7 @@ import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
 import { lowerBound } from '../sceneBuilder';
 import { AnyCanvasCtx, halfSpanAtY, laneCenterX, trapezoidQuadPath } from './canvas';
 import type { NoteFrame } from './noteFrame';
+import { drawBassNote } from './bassShape';
 import { drawNoteFace } from './noteFace';
 import { DRUM_WALL, drawDrumNote } from './drumShape';
 
@@ -148,6 +149,27 @@ export class NotePucks {
     const outlineW = Math.max(0.9, 1.8 * frontScale * u);
 
     ctx.globalAlpha = alpha;
+
+    // Bass notes are the rounded pad they land on (see bassShape.ts).
+    if (frame.part === 'bass') {
+      drawBassNote(
+        ctx,
+        {
+          backCx,
+          backHalfW,
+          topY: capTopY,
+          frontCx,
+          frontHalfW,
+          botY: capBotY,
+          baseCx,
+          baseHalfW,
+          baseY: frontY,
+          scale: frontScale * u,
+        },
+        pal
+      );
+      return;
+    }
 
     // 1) Deck contact shadow
     trapezoidQuadPath(

@@ -63,13 +63,32 @@ function paintHoop(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
   }
 }
 
-/** Smooth matte slab: flat panels parted by broad soft grooves. */
-function paintMatte(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+/**
+ * Half width of each lane's string, lowest (thickest) on the left, in road half
+ * widths. Four lanes, four strings.
+ */
+const STRING_GAUGE = [0.0125, 0.0105, 0.0088, 0.0072] as const;
+
+/**
+ * A bass neck under stage light: a dark matte slab with one heavy string down
+ * the middle of each lane, running into its pad.
+ */
+function paintBassStrings(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+  for (let lane = 0; lane < LANE_COUNT; lane++) {
+    const mid = dividerAt(lane + 0.5);
+    const gauge = STRING_GAUGE[lane];
+    // A low pool of light under the string, so each lane reads as a soft channel.
+    strip(ctx, g, mid - 0.17, mid + 0.17, '139,124,255', 0.022);
+    strip(ctx, g, mid - 0.09, mid + 0.09, '139,124,255', 0.026);
+    // Shadow, steel, then the light along its upper side.
+    strip(ctx, g, mid - gauge * 0.4, mid + gauge * 2, '0,0,0', 0.6);
+    strip(ctx, g, mid - gauge, mid + gauge, '126,119,168', 0.43);
+    strip(ctx, g, mid - gauge * 0.6, mid - gauge * 0.05, '214,208,255', 0.28);
+  }
   for (let i = 1; i < LANE_COUNT; i++) {
     const at = dividerAt(i);
-    strip(ctx, g, at - 0.042, at + 0.042, '0,0,0', 0.3);
-    strip(ctx, g, at - 0.022, at + 0.022, '0,0,0', 0.42);
-    strip(ctx, g, at - 0.004, at + 0.004, '139,124,255', 0.2);
+    strip(ctx, g, at - 0.016, at + 0.016, '0,0,0', 0.5);
+    strip(ctx, g, at - 0.0035, at + 0.0035, '139,124,255', 0.24);
   }
 }
 
@@ -124,7 +143,7 @@ function paintLacquer(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
 
 const SURFACES: Record<StemId, (ctx: AnyCanvasCtx, g: HighwayGeometry) => void> = {
   drums: paintRiser,
-  bass: paintMatte,
+  bass: paintBassStrings,
   guitar: paintWood,
   piano: paintLacquer,
 };

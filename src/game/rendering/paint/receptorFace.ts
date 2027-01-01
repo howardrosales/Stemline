@@ -10,6 +10,7 @@
  */
 import type { StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
+import { bassPadPath } from './bassShape';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 import {
   DRUM_CHROME,
@@ -138,14 +139,7 @@ export function receptorPath(ctx: AnyCanvasCtx, part: StemId, s: ReceptorShape):
     );
     return;
   }
-  const r = (s.frontY - s.backY) * 0.42;
-  ctx.beginPath();
-  ctx.moveTo(s.backCx, s.backY);
-  ctx.arcTo(s.backCx + s.backHalfW, s.backY, s.frontCx + s.frontHalfW, s.frontY, r);
-  ctx.arcTo(s.frontCx + s.frontHalfW, s.frontY, s.frontCx - s.frontHalfW, s.frontY, r);
-  ctx.arcTo(s.frontCx - s.frontHalfW, s.frontY, s.backCx - s.backHalfW, s.backY, r);
-  ctx.arcTo(s.backCx - s.backHalfW, s.backY, s.backCx + s.backHalfW, s.backY, r);
-  ctx.closePath();
+  bassPadPath(ctx, s.backCx, s.backHalfW, s.backY, s.frontCx, s.frontHalfW, s.frontY);
 }
 
 /** Details over the filled and outlined housing. */
