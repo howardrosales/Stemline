@@ -56,7 +56,7 @@ The **Shared library** tab lets players tick any of their saved songs and share 
 
 - **Storage:** PostgreSQL (Cloud SQL in AI Studio, or any database via `DATABASE_URL`). Songs are kept in 4 MB chunks, so they survive restarts and republishing. Do not store uploads on the server disk; Cloud Run erases it.
 - **Server:** `server.ts` serves the game and `/api/library` (`server/library/`). Tables are created on first use and are never dropped.
-- **Limits:** 60 MB per song and 500 MB total by default (about 15 MP3 bundles of 32 MB).
+- **Limits:** No per-song size limit; 500 MB total library storage cap by default.
 
 ### Setup in AI Studio
 

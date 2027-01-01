@@ -346,7 +346,6 @@ export function LibraryPanel({ savedTracks, savedReady, onImport }: LibraryPanel
         <ShareSongSheet
           tracks={savedTracks}
           sharedTitles={new Set(listing.songs.map((s) => normalizeTrackTitle(s.title)))}
-          maxSongBytes={listing.maxSongBytes}
           isOwner={listing.isOwner}
           onClose={() => setSharing(false)}
         />

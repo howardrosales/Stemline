@@ -46,7 +46,7 @@ function mark(id: string, status: ShareStatus): void {
   share.set((s) => ({ ...s, statuses: { ...s.statuses, [id]: status } }));
 }
 
-export function shareTracks(tracks: RealStemSongBundle[], maxSongBytes: number): void {
+export function shareTracks(tracks: RealStemSongBundle[]): void {
   if (!tracks.length) return;
   for (const track of tracks) mark(track.song.id, { state: 'waiting' });
   queue.push(...tracks);
@@ -65,7 +65,7 @@ export function shareTracks(tracks: RealStemSongBundle[], maxSongBytes: number):
     action: { label: 'Stop', run: stopSharing },
   });
   controller = new AbortController();
-  void run(controller, maxSongBytes);
+  void run(controller);
 }
 
 export function stopSharing(): void {
@@ -97,7 +97,7 @@ export function clearShareResults(): void {
   share.set((s) => ({ ...s, statuses: {}, summary: null }));
 }
 
-async function run(mine: AbortController, maxSongBytes: number): Promise<void> {
+async function run(mine: AbortController): Promise<void> {
   const { signal } = mine;
   let position = 0;
   let shared = 0;
@@ -122,11 +122,6 @@ async function run(mine: AbortController, maxSongBytes: number): Promise<void> {
       const entry = savedTrackEntry(track);
       const bundle = await buildShareZipInBackground(entry, entry.title);
       if (signal.aborted) return;
-      if (bundle.size > maxSongBytes) {
-        throw new Error(
-          `${Math.round(bundle.size / 1048576)} MB is over the ${Math.round(maxSongBytes / 1048576)} MB limit`
-        );
-      }
       updateActivity(activity, { detail: 'Uploading 0%', progress: 0 });
       await uploadSong(
         entry.title,

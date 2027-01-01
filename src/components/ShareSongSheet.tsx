@@ -11,7 +11,6 @@ interface ShareSongSheetProps {
   tracks: RealStemSongBundle[];
   /** Normalized titles already in the shared library. */
   sharedTitles: Set<string>;
-  maxSongBytes: number;
   isOwner: boolean;
   onClose: () => void;
 }
@@ -23,7 +22,7 @@ const duration = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`;
 const plural = (n: number) => `${n} ${n === 1 ? 'song' : 'songs'}`;
 
-export function ShareSongSheet({ tracks, sharedTitles, maxSongBytes, isOwner, onClose }: ShareSongSheetProps) {
+export function ShareSongSheet({ tracks, sharedTitles, isOwner, onClose }: ShareSongSheetProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [rights, setRights] = useState(false);
   // The uploads themselves live outside the sheet and carry on without it.
@@ -71,7 +70,7 @@ export function ShareSongSheet({ tracks, sharedTitles, maxSongBytes, isOwner, on
     e.preventDefault();
     if (queue.length === 0 || !rights) return;
     setSelected(new Set());
-    shareTracks(queue, maxSongBytes);
+    shareTracks(queue);
   };
 
   const finished = summary !== null && queue.length === 0 && !sending;

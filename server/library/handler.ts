@@ -80,7 +80,6 @@ function clientAddress(req: Request): string {
 }
 
 export function createLibraryHandler({ db, ensureSchema, env = process.env }: LibraryOptions) {
-  const maxSongBytes = 60 * 1024 * 1024;
   const capBytes = 500 * 1024 * 1024;
 
   let schemaReady: Promise<void> | null = null;
@@ -192,7 +191,6 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
       songs,
       usedBytes: await usedBytes(),
       capBytes,
-      maxSongBytes,
       isOwner,
     };
     return json(listing);
@@ -213,10 +211,7 @@ export function createLibraryHandler({ db, ensureSchema, env = process.env }: Li
     const size = Number(body?.size);
     if (!title || title.length > 80) throw new HttpError(400, 'Give the song a name (up to 80 characters).');
     if (body?.rightsConfirmed !== true) throw new HttpError(400, 'Please confirm you may share this song.');
-    if (!Number.isInteger(size) || size < 100) throw new HttpError(400, 'Invalid file size.');
-    if (size > maxSongBytes) {
-      throw new HttpError(413, `Songs are limited to ${Math.round(maxSongBytes / 1048576)} MB. Use MP3 stems.`);
-    }
+    if (!Number.isSafeInteger(size) || size < 100) throw new HttpError(400, 'Invalid file size.');
 
     // Abandoned uploads would otherwise hold space forever.
     await db

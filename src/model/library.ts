@@ -22,7 +22,6 @@ export interface LibraryListing {
   songs: LibrarySong[];
   usedBytes: number;
   capBytes: number;
-  maxSongBytes: number;
   isOwner: boolean;
 }
 
