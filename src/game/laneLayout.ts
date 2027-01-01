@@ -179,10 +179,14 @@ export function relaneNotes(
       held = held.filter((h) => h.end > time - THUMB_RELEASE_SEC);
       const lanes = lineLanes(line, map, from, to, drums, chordShapes && stem === 'guitar');
       const taken = new Set(held.map((h) => h.lane));
+      // A chord with a lane clear of the sustain is hit from there, so its taps
+      // may lie over the sustain and the chord keeps its shape.
+      const reachable = line.length > 1 && lanes.some((l) => !taken.has(l));
       line.forEach((note, i) => {
         let lane = lanes[i];
-        // A lane under a running sustain is busy: take the nearest free one.
-        for (let d = 1; !drums && taken.has(lane) && d < to; d++) {
+        // Otherwise a lane under a running sustain is busy: take the nearest free one.
+        const stays = reachable && note.type !== 'hold';
+        for (let d = 1; !drums && !stays && taken.has(lane) && d < to; d++) {
           const free = [lanes[i] + d, lanes[i] - d].find((l) => l >= 0 && l < to && !taken.has(l));
           if (free !== undefined) lane = free;
         }

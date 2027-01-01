@@ -780,6 +780,18 @@ export function finishPitched(
       // A note only the second model wrote brings its release with it. The ring
       // must still be heard, as for any written sustain.
       written: (k) => writtenLength(sorted, hits[k].t) || writtenLength(second, hits[k].t),
+      chordRing: (k) => {
+        const { t, root } = hits[k];
+        const first = strokeAt(sorted, t);
+        const stroke = first.length ? first : strokeAt(second, t);
+        const length = (e: SourceEvent) => (e.offset ?? e.onset) - e.onset;
+        return {
+          low: Math.max(0, ...stroke.filter((e) => e.pitch === root).map(length)),
+          all: stroke.length ? Math.min(...stroke.map(length)) : 0,
+        };
+      },
+      carriedOver: (k, sec) =>
+        sorted.some((e) => e.onset < hits[k].t - 0.07 && (e.offset ?? e.onset) >= hits[k].t + sec),
     });
   }
 

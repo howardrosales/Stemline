@@ -555,7 +555,7 @@ export function pianoSustains(hits: readonly Slot[], lanes: readonly number[][],
       len,
       chord: false,
       over: last - k,
-      ...(tap === undefined ? {} : { tap }),
+      ...(tap === undefined ? {} : { tap: [tap] }),
     };
     moving.forEach((p, n) => {
       const j = k + 1 + n;

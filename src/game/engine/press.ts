@@ -90,7 +90,12 @@ function strikeNotes(state: EngineState, members: readonly ChartNote[], lane: nu
   const hitLanes: number[] = [];
   const changedNotes: NoteStatusDelta[] = [];
   let startedHold = false;
-  const chordLanes = Array.from(new Set(members.map((m) => screenLane(state, m.lane))));
+  // A bar may lie over a running sustain. The finger holding that one must not
+  // count as a spare for a sustain started by this bar.
+  const taken = new Set(runtime.activeHolds.map((h) => h.triggerLane));
+  const chordLanes = Array.from(new Set(members.map((m) => screenLane(state, m.lane)))).filter(
+    (l) => l === lane || !taken.has(l)
+  );
 
   for (const m of members) {
     if (noteStatus[m.id] !== 'pending') continue;

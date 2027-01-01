@@ -606,3 +606,25 @@ test('a three-note chord keeps its joined pair on the other lane count', () => {
     assert.equal(out.filter((n) => n.chordId).length, 2);
   }
 });
+
+test('a short note under a ringing chord does not borrow its ring as a sustain', () => {
+  // E5 let ring for the bar, short melody notes over it.
+  const song = part(100, 6, [[0, [40, 47], 16], [4, [64], 2], [8, [67], 2], [12, [69], 2]]);
+  for (const lanes of [4, 5] as const) {
+    const bar = barOfOutput(chart(song, lanes), 100, 2);
+    assert.ok(bar[1].list.every((n) => n.type === 'tap'), 'the melody note is a tap');
+  }
+});
+
+test('a ringing chord under a melody keeps one of its voices held', () => {
+  const song = part(100, 6, [[0, [40, 47], 16], [4, [64], 2], [8, [67], 2], [12, [69], 2]]);
+  for (const lanes of [4, 5] as const) {
+    const bar = barOfOutput(chart(song, lanes), 100, 2);
+    const chord = bar[0].list;
+    assert.equal(chord.length, 2);
+    assert.equal(chord.filter((n) => n.type === 'hold').length, 1);
+    const held = chord.find((n) => n.type === 'hold')!;
+    assert.ok(held.length > bar[1].t - bar[0].t, 'still held under the melody');
+    assert.notEqual(bar[1].list[0].lane, held.lane);
+  }
+});

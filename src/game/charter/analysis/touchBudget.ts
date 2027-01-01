@@ -140,6 +140,27 @@ function freeThumbs(budget: Budget, incoming: TouchGroup[], onsetTime: number): 
   }
 }
 
+/**
+ * With one thumb on a sustain, the other takes everything that arrives as one
+ * bar (`twoThumbs.ts` draws it), and the bar may lie over the held lane. So the
+ * sustain is not cut for that, as long as one incoming lane is clear of it and
+ * no new sustain would start on top of it.
+ */
+function shareFreeThumb(budget: Budget, incoming: TouchGroup[], onsetTime: number): void {
+  const [hold, ...more] = budget.active;
+  if (!hold || more.length || incoming.length < 2 || hold.endTime <= onsetTime + 1e-3) return;
+  const held = new Set(hold.notes.filter((n) => n.type === 'hold').map((n) => n.lane));
+  const notes = incoming.flatMap((g) => g.notes);
+  if (notes.every((n) => held.has(n.lane)) || notes.some((n) => n.type === 'hold' && held.has(n.lane))) return;
+  incoming.splice(0, incoming.length, {
+    startTime: onsetTime,
+    endTime: Math.max(...incoming.map((g) => g.endTime)),
+    notes,
+    representative: incoming.map((g) => g.representative).reduce((a, b) => (comparePriorityDesc(b, a) < 0 ? b : a)),
+    isHold: incoming.some((g) => g.isHold),
+  });
+}
+
 export function enforceActiveTouchBudget(
   notes: ChartNote[],
   candidateById: ReadonlyMap<string, CandidateNote>,
@@ -172,6 +193,7 @@ export function enforceActiveTouchBudget(
     while (incoming.length > maxTouchGroups) {
       dropGroup(budget, incoming, weakestIndex(incoming));
     }
+    shareFreeThumb(budget, incoming, onsetTime);
     freeThumbs(budget, incoming, onsetTime);
     budget.active.push(...incoming.filter((g) => g.isHold));
   }

@@ -170,15 +170,18 @@ function toNotes(stem: StemId, strikes: Strike[], duration: number, laneCount: L
     .filter((s) => s.t >= 0 && s.t < duration - 0.05)
     .flatMap((s, i) => {
       const len = Math.max(0, Math.min(s.len, duration - s.t - 0.05));
-      return s.lanes.map((lane) => ({
-        id: `${stem}_a${i}_${lane}`,
-        stem,
-        spotTime: Number(s.t.toFixed(4)),
-        lane,
-        type: len > 0 && lane !== s.tap ? ('hold' as const) : ('tap' as const),
-        length: lane === s.tap ? 0 : Number(len.toFixed(4)),
-        ...(s.chord ? { chordId: `${stem}_c${i}` } : {}),
-      }));
+      return s.lanes.map((lane) => {
+        const held = len > 0 && !s.tap?.includes(lane);
+        return {
+          id: `${stem}_a${i}_${lane}`,
+          stem,
+          spotTime: Number(s.t.toFixed(4)),
+          lane,
+          type: held ? ('hold' as const) : ('tap' as const),
+          length: held ? Number(len.toFixed(4)) : 0,
+          ...(s.chord ? { chordId: `${stem}_c${i}` } : {}),
+        };
+      });
     });
   return enforceTwoThumbs(notes, laneCount);
 }

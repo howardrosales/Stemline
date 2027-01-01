@@ -9,6 +9,8 @@ import {
 } from './charting';
 import { countIndependentGroupsAtTime, getAvailableStems, getEffectiveLane } from './engine';
 import { SPATIAL_STEM_ORDER } from './types';
+import type { ChartNote } from './types';
+import { enforceActiveTouchBudget } from './charter/analysis/touchBudget';
 
 function makeRealStyleAnalysis(): AnalysisJson {
   // Mirrors real StateOfMind_Full_Preview.mp3 Kaggle output shape (142.86 BPM, pickup hits before beat 0)
@@ -644,3 +646,13 @@ test('dedupeRawEvents keeps the stronger velocity duplicate within dedupeMs', ()
   assert.equal(at0[0].id, 'drums_1');
 });
 
+
+test('the fallback charter keeps a sustain when the free thumb can take the notes as one bar', () => {
+  const held: ChartNote = { id: 'h', stem: 'guitar', spotTime: 1, lane: 0, type: 'hold', length: 2 };
+  const tap = (id: string, lane: number): ChartNote => ({ id, stem: 'guitar', spotTime: 2, lane, type: 'tap', length: 0 });
+  const notes = [held, tap('t', 0), tap('u', 2)];
+  const candidates = new Map(notes.map((n) => [n.id, { id: n.id, priority: 1, strength: 1 } as never]));
+  const out = enforceActiveTouchBudget(notes, candidates, [], { maxTouchGroups: 2, collisionGapMs: 70, holdMinMs: 200 } as never);
+  assert.equal(out.length, 3);
+  assert.equal(out.find((n) => n.id === 'h')!.length, 2);
+});

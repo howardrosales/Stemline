@@ -9,8 +9,6 @@
  */
 import type { PatternBars, SourceEvent, Strike } from './common';
 import type { Slot } from './pitched';
-import { getEffectiveLane } from '../engine/lanes';
-import type { LaneCount } from '../types';
 
 /**
  * Chord shapes, lowest chord first, one finger on each half of the highway: a
@@ -331,6 +329,10 @@ export interface SustainContext {
   ring: (k: number, gap: number, floor?: number) => number;
   /** Longest transcribed note starting on hit `k` (s), 0 when none. */
   written: (k: number) => number;
+  /** Guitar: how long the chord on hit `k` is written: its lowest note, and its shortest (s). */
+  chordRing?: (k: number) => { low: number; all: number };
+  /** Guitar: is a note struck earlier written ringing at least `sec` past hit `k`? */
+  carriedOver?: (k: number, sec: number) => boolean;
   /** Smallest gap to the next note that may hold at all (beats). */
   holdGapBeats: number;
   /** Lanes of the whole grid's bars, for "repeats are sustained alike". */
@@ -356,10 +358,13 @@ export function guitarSustains(hits: readonly Slot[], lanes: number[][], ctx: Su
     let len = 0;
     /** Seconds the note is heard at all, for lending a repeat's sustain. */
     let heard = 0;
-    if (gap >= period * ctx.holdGapBeats && room >= min - 0.005) {
+    const written = ctx.written(k);
+    // A short written note under an older one still ringing: what is heard
+    // belongs to the older note, so this one is a tap.
+    const borrowed = written > 0 && written < min && Boolean(ctx.carriedOver?.(k, min));
+    if (!borrowed && gap >= period * ctx.holdGapBeats && room >= min - 0.005) {
       const ring = ctx.ring(k, gap);
       if (ring >= Math.min(gap * FILLS_GAP, period * FILLS_BEATS)) len = ring;
-      const written = ctx.written(k);
       heard = ring;
       if (written >= period * WRITTEN_BEATS) {
         heard = Math.min(written, ctx.ring(k, gap, WRITTEN_RING_FLOOR));
@@ -372,11 +377,13 @@ export function guitarSustains(hits: readonly Slot[], lanes: number[][], ctx: Su
   });
 
   alikeInRepeats(hits, lanes, plan, ctx);
-  const over = holdUnder(hits, lanes, plan, ctx);
+  const { over, held } = holdUnder(hits, lanes, plan, ctx);
 
   return hits.map((s, k) => ({
     t: s.t, lanes: lanes[k], len: plan[k].len, chord: lanes[k].length > 1,
     ...(over[k] ? { over: over[k] } : {}),
+    // A chord held under others: one of its notes is held, the rest are tapped.
+    ...(over[k] && lanes[k].length > 1 ? { tap: lanes[k].filter((l) => l !== held[k]) } : {}),
   }));
 }
 
@@ -391,36 +398,42 @@ const UNDER_SEC = 0.8;
 /**
  * A note written ringing on while others are played (a pedal tone, an open
  * string under a melody) stays held: one thumb keeps it down and the other
- * plays what comes over it. Two-note chords there are joined into one bar by
- * the two-thumb pass. The hold ends before anything one thumb could not do: a
- * note in its lane, its own pitch struck again, or two notes too close together.
- * Where the notes above would cover its lane, the held note takes the nearest
- * lane they leave free. Returns how many strikes each hold runs under.
+ * plays what comes over it. Chords there are joined into one bar by the
+ * two-thumb pass, and that bar may lie over the held lane. A chord whose lowest
+ * note rings on is struck as a chord, with only that note held. The hold ends
+ * before anything one thumb could not do: a single note in its lane, its own
+ * pitch struck again, or two strikes too close together. Where single notes
+ * above would cover its lane, a held single note takes the nearest lane they
+ * leave free; a chord keeps its shape, and may hold its other note instead when
+ * the whole chord rings. Returns how many strikes each hold runs under, and
+ * the lane it is held on.
  */
 function holdUnder(
   hits: readonly Slot[],
   lanes: number[][],
   plan: Planned[],
   ctx: SustainContext & { laneCount: number },
-): number[] {
+): { over: number[]; held: number[] } {
   const over = hits.map(() => 0);
+  const held = lanes.map((l) => l[0]);
   for (let k = 0; k + 1 < hits.length; k++) {
     const s = hits[k];
-    if (lanes[k].length > 1) continue;
+    const chord = lanes[k].length > 1;
     const period = ctx.period(k);
-    const written = ctx.written(k);
+    const ring = chord ? ctx.chordRing?.(k) : undefined;
+    const written = chord ? (ring?.low ?? 0) : ctx.written(k);
     // It has to ring at least a beat past the next note, not just overlap it.
-    if (written < Math.max(UNDER_BEATS * period, hits[k + 1].t - s.t + period)) continue;
+    const needed = Math.max(UNDER_BEATS * period, hits[k + 1].t - s.t + period);
+    if (written < needed) continue;
     const full = Math.min(written, MAX_SUSTAIN_BEATS * period);
     if (ctx.ring(k, full, WRITTEN_RING_FLOOR) < full * 0.75) continue;
 
-    // Lanes clash if they are one lane on either highway (`enforceTwoThumbs`).
-    const view = (l: number) => getEffectiveLane(l, 4, ctx.laneCount >= 5 ? 5 : (4 as LaneCount));
     /** How long lane `lane` can stay down before one thumb could not cope. */
     const lasts = (lane: number): number => {
       for (let j = k + 1; j < hits.length && hits[j].t < s.t + full + BUSY_RELEASE_SEC; j++) {
         const blocked =
-          lanes[j].some((l) => view(l) === view(lane)) || hits[j].root === s.root ||
+          // A chord bar is reached from its other end; a single note is not.
+          lanes[j].every((l) => l === lane) || hits[j].root === s.root ||
           (j > k + 1 && hits[j].t - hits[j - 1].t < ONE_THUMB_SEC) ||
           // Too close to its end to be clearly over it or after it.
           hits[j].t > s.t + full - RELEASE_SEC;
@@ -431,25 +444,33 @@ function holdUnder(
     const own = lanes[k][0];
     let lane = own;
     let len = lasts(own);
-    for (let d = 1; d < ctx.laneCount; d++) {
-      for (const l of [own - d, own + d]) {
-        if (l < 0 || l >= ctx.laneCount || lasts(l) <= len + 0.005) continue;
-        lane = l;
-        len = lasts(l);
-      }
+    /** Chords that would sit on top of the sustain in `lane`: playable, but busier to read. */
+    const covers = (lane: number, until: number) =>
+      hits.filter((h, j) => j > k && h.t < s.t + until && lanes[j].includes(lane)).length;
+    // A chord keeps its shape, so it can only hold another of its own lanes.
+    const nearest = Array.from({ length: ctx.laneCount - 1 }, (_, d) => [own - d - 1, own + d + 1]).flat();
+    const others = !chord ? nearest : (ring?.all ?? 0) >= needed ? lanes[k].slice(1) : [];
+    for (const l of others) {
+      if (l < 0 || l >= ctx.laneCount) continue;
+      const longer = lasts(l) > len + 0.005;
+      const clearer = lasts(l) > len - 0.005 && covers(l, len) < covers(lane, len);
+      if (!longer && !clearer) continue;
+      lane = l;
+      len = lasts(l);
     }
     if (len < Math.max(UNDER_BEATS * period, UNDER_SEC)) continue;
     let n = 0;
     while (k + 1 + n < hits.length && hits[k + 1 + n].t < s.t + len) n++;
     if (!n) continue;
-    lanes[k] = [lane];
+    if (!chord) lanes[k] = [lane];
+    held[k] = lane;
     plan[k].len = onLine(ctx.lines, s, len, len);
     over[k] = n;
     // The free thumb taps: no second sustain under this one.
     for (let j = k + 1; j <= k + n; j++) plan[j].len = 0;
     k += n;
   }
-  return over;
+  return { over, held };
 }
 
 /** The sustain ends on the 16th line nearest its release, inside `room`. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEMO_SONGS } from './demoSongs';
-import { createInitialState, getEffectiveLane, handleLanePress } from './engine';
+import { createInitialState, handleLanePress, handleLaneRelease } from './engine';
 import { enforceTwoThumbs, THUMB_RELEASE_SEC } from './twoThumbs';
 import { ChartNote, SPATIAL_STEM_ORDER } from './types';
 
@@ -101,4 +101,74 @@ test('neighbouring 5-lane notes stay two separate notes in the 4-lane view', () 
   const state = createInitialState(song, 4);
   const [a, b] = state.song.stems.guitar;
   assert.notEqual(a.lane, b.lane);
+});
+
+/** The lanes of each touch on a line, e.g. "01|23". */
+const touches = (notes: ChartNote[], t: number) => {
+  const groups = new Map<string, number[]>();
+  for (const n of notes.filter((x) => x.spotTime === t).sort((a, b) => a.lane - b.lane)) {
+    const key = n.chordId ?? n.id;
+    groups.set(key, [...(groups.get(key) ?? []), n.lane]);
+  }
+  return [...groups.values()].map((lanes) => lanes.join('')).join('|');
+};
+const find = (notes: ChartNote[], id: string) => notes.find((n) => n.id === id)!;
+
+test('three or more notes are split into the easiest two bars', () => {
+  const split = (lanes: number[]) => touches(enforceTwoThumbs(lanes.map((l) => note(`n${l}`, 1, l)), 5), 1);
+  assert.equal(split([0, 1, 2]), '01|2', 'the top voice stands alone');
+  assert.equal(split([0, 2, 3]), '0|23', 'the wide gap is where it splits');
+  assert.equal(split([0, 1, 2, 3]), '01|23', 'shared evenly, not three and one');
+  assert.equal(split([0, 1, 2, 3, 4]), '012|34');
+});
+
+test('holds in a big chord stay together, so one thumb stays free', () => {
+  const out = enforceTwoThumbs([note('a', 1, 0, 1), note('b', 1, 1), note('c', 1, 2, 1), note('d', 1, 3)], 4);
+  const holding = new Set(out.filter((n) => n.type === 'hold').map((n) => n.chordId));
+  assert.equal(holding.size, 1);
+});
+
+test('a chord bar may lie over a running sustain, which keeps its length', () => {
+  const out = enforceTwoThumbs([note('h', 1, 0, 2), note('t', 2, 0), note('u', 2, 2)], 4);
+  assert.equal(find(out, 'h').length, 2);
+  assert.ok(find(out, 't').chordId && find(out, 't').chordId === find(out, 'u').chordId);
+});
+
+test('a new sustain is never drawn on top of a running one', () => {
+  const out = enforceTwoThumbs([note('h', 1, 0, 2), note('t', 2, 0, 1), note('u', 2, 2)], 4);
+  assert.ok(find(out, 'h').length < 1);
+  assert.equal(find(out, 't').length, 1);
+});
+
+test('a tap barred with a sustain does not block its own lane afterwards', () => {
+  const out = enforceTwoThumbs(
+    [note('a', 1, 0, 3), note('b', 1, 1), note('c', 1, 2), note('d', 1, 3), note('t', 2, 3)],
+    4
+  );
+  assert.equal(find(out, 'a').length, 3);
+});
+
+test('a held chord becomes one barred hold when the other thumb is needed', () => {
+  const out = enforceTwoThumbs([note('a', 1, 0, 2), note('b', 1, 2, 2), note('t', 2, 3)], 4);
+  assert.equal(find(out, 'a').length, 2);
+  assert.equal(find(out, 'b').length, 2);
+  assert.ok(find(out, 'a').chordId && find(out, 'a').chordId === find(out, 'b').chordId);
+  assert.deepEqual(enforceTwoThumbs(out, 4), out);
+});
+
+test('5-lane neighbours are separate lanes: no sustain is cut for the other layout', () => {
+  const out = enforceTwoThumbs([note('h', 1, 1, 2), note('t', 2, 2)], 5);
+  assert.equal(find(out, 'h').length, 2);
+});
+
+test('the thumb on an earlier sustain cannot carry one struck by a bar over it', () => {
+  const notes = enforceTwoThumbs([note('h', 1, 0, 3), note('t', 2, 0), note('u', 2, 2, 1.5)], 4);
+  const song = { ...DEMO_SONGS[0].song, nativeLaneCount: 4 as const, stems: { drums: [], bass: [], piano: [], guitar: notes } };
+  let state = { ...createInitialState(song, 4), phase: 'playing' as const, activeStem: 'guitar' as const };
+  const press = (lane: number, t: number) => (state = handleLanePress(state, lane, t).state as typeof state);
+  press(0, 1);
+  press(2, 2);
+  state = handleLaneRelease(state, 2, 2.2).state as typeof state;
+  assert.equal(state.stems.guitar.noteStatus.u, 'missed');
+  assert.equal(state.stems.guitar.noteStatus.h, 'holding');
 });

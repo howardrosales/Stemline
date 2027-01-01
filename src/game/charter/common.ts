@@ -24,8 +24,8 @@ export interface Strike {
   chord: boolean;
   /** Piano and guitar: how many of the following strikes are tapped while this one is held. */
   over?: number;
-  /** Piano: the lane of this strike that is only tapped while the other is held. */
-  tap?: number;
+  /** Piano and guitar: lanes of this strike that are only tapped while the other is held. */
+  tap?: readonly number[];
 }
 
 export interface Grid {
