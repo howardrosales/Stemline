@@ -71,10 +71,10 @@ function playing(times: number[]) {
     id: `n${i}`, stem: 'drums', spotTime, lane: 0, type: 'tap', length: 0,
   }));
   const song: HighwaySong = {
-    id: 's', title: 's', bpm: 120, duration: 20, nativeLaneCount: 4, beats: [], downbeats: [], sections: [],
+    id: 's', title: 's', bpm: 120, duration: 20, beats: [], downbeats: [], sections: [],
     stems: { drums, bass: [], guitar: [], piano: [] },
   };
-  return { ...createInitialState(song, 4), phase: 'playing' as const };
+  return { ...createInitialState(song), phase: 'playing' as const };
 }
 
 const struck = (state: ReturnType<typeof playing>, at: number) =>

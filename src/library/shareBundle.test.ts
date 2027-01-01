@@ -41,7 +41,6 @@ const saved = {
     title: '  My   Saved Song ',
     bpm: 100,
     duration: 12,
-    nativeLaneCount: 4 as const,
     charterVersion: CHARTER_VERSION,
     beats: [0, 0.6],
     downbeats: [0],

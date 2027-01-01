@@ -1,5 +1,6 @@
 /** Note pass 3: the solid 3D note gems, drawn back to front from pooled slots. */
-import { getEffectiveLane, projectTimeToDepth } from '../../engine';
+import { projectTimeToDepth } from '../../engine';
+import { LANE_COUNT } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
 import { LANE_PALETTE, MISSED_PALETTE } from '../palette';
 import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
@@ -69,7 +70,7 @@ export class NotePucks {
       slot.backDepth = rawBack < 0 ? 0 : rawBack;
       slot.frontDepth = rawFront > exitCullDepth + 0.08 ? exitCullDepth + 0.08 : rawFront;
       slot.status = status;
-      slot.effLane = getEffectiveLane(stem.rawLanes[i], frame.laneCount, frame.nativeLaneCount);
+      slot.effLane = stem.rawLanes[i];
     }
   }
 
@@ -97,7 +98,7 @@ export class NotePucks {
     const { frontDepth, backDepth, centerDepth, effLane: lane } = item;
     if (frontDepth <= backDepth) return;
 
-    const { laneCount, stageAlpha, dimFactor } = frame;
+    const { stageAlpha, dimFactor } = frame;
     const u = g.unitScale;
     const fade = centerDepth < 0.606 ? centerDepth * 1.65 : 1;
     const isMissed = item.status === NOTE_MISSED;
@@ -124,12 +125,12 @@ export class NotePucks {
     const topSpan = halfSpanAtY(g, capTopY);
     const botSpan = halfSpanAtY(g, capBotY);
     const baseSpan = halfSpanAtY(g, frontY);
-    const backCx = laneCenterX(g, topSpan, lane, laneCount);
-    const frontCx = laneCenterX(g, botSpan, lane, laneCount);
-    const baseCx = laneCenterX(g, baseSpan, lane, laneCount);
-    const backHalfW = ((topSpan * 2) / laneCount) * 0.34;
-    const frontHalfW = ((botSpan * 2) / laneCount) * 0.35;
-    const baseHalfW = ((baseSpan * 2) / laneCount) * 0.34;
+    const backCx = laneCenterX(g, topSpan, lane);
+    const frontCx = laneCenterX(g, botSpan, lane);
+    const baseCx = laneCenterX(g, baseSpan, lane);
+    const backHalfW = ((topSpan * 2) / LANE_COUNT) * 0.34;
+    const frontHalfW = ((botSpan * 2) / LANE_COUNT) * 0.35;
+    const baseHalfW = ((baseSpan * 2) / LANE_COUNT) * 0.34;
     const outlineW = Math.max(0.9, 1.8 * frontScale * u);
 
     ctx.globalAlpha = stageAlpha * (isMissed ? 0.44 * fade : fade * (0.66 + 0.34 * dimFactor));

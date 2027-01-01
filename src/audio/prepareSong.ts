@@ -1,7 +1,7 @@
 /** The CPU part of importing a song that needs no audio. Runs in a worker. */
 import { AnalysisJson, buildChartFromAnalysis } from '../game/charting';
 import { makeTwoThumbPlayable } from '../game/twoThumbs';
-import type { HighwaySong, LaneCount } from '../game/types';
+import type { HighwaySong } from '../game/types';
 import { unpackChart } from '../library/sharedChart';
 
 export interface PrepareSongInput {
@@ -9,7 +9,6 @@ export interface PrepareSongInput {
   /** A finished chart that travelled with the song, unchecked. */
   carried: unknown;
   identity: { id: string; title: string };
-  laneCount: LaneCount;
 }
 
 export interface PreparedSong {
@@ -18,8 +17,8 @@ export interface PreparedSong {
   charted: boolean;
 }
 
-export function prepareSong({ analysis, carried, identity, laneCount }: PrepareSongInput): PreparedSong {
-  const base = buildChartFromAnalysis(analysis, { ...identity, config: { laneCount } });
+export function prepareSong({ analysis, carried, identity }: PrepareSongInput): PreparedSong {
+  const base = buildChartFromAnalysis(analysis, identity);
   const chart = unpackChart(carried);
   return chart
     ? { song: makeTwoThumbPlayable({ ...base, ...chart }), charted: true }

@@ -1,5 +1,5 @@
 /** Fingers coming off (or being noted without judging). */
-import { ActiveHold, EngineFeedbackEvent, EngineState, StemId } from '../types';
+import { ActiveHold, EngineFeedbackEvent, EngineState, LANE_COUNT, StemId } from '../types';
 import { EngineResult } from './result';
 import { isCarried, sustainHeldSec } from './sustain';
 
@@ -38,7 +38,7 @@ export function handleLaneRelease(
   lane: number,
   songTime: number
 ): EngineResult {
-  if (lane < 0 || lane >= state.laneCount) {
+  if (lane < 0 || lane >= LANE_COUNT) {
     return { state, events: [] };
   }
 
@@ -119,13 +119,13 @@ export function clearAllPressedLanes(state: EngineState): EngineState {
           [state.activeStem]: { ...runtime, activeHolds: runtime.activeHolds.map(lift) },
         }
       : state.stems,
-    pressedLanes: Array(state.laneCount).fill(false),
+    pressedLanes: Array(LANE_COUNT).fill(false),
   };
 }
 
 /** Records a finger going down or up without judging it (during a countdown). */
 export function setLanePressed(state: EngineState, lane: number, pressed: boolean): EngineState {
-  if (lane < 0 || lane >= state.laneCount || state.pressedLanes[lane] === pressed) return state;
+  if (lane < 0 || lane >= LANE_COUNT || state.pressedLanes[lane] === pressed) return state;
   const pressedLanes = state.pressedLanes.slice();
   pressedLanes[lane] = pressed;
   return { ...state, pressedLanes };

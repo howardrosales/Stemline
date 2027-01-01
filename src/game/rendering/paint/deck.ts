@@ -1,5 +1,5 @@
 /** Paints the static road surface onto its cached layer. */
-import type { LaneCount, StemId } from '../../types';
+import { LANE_COUNT, StemId } from '../../types';
 import type { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
@@ -7,7 +7,6 @@ import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 export function paintDeck(
   ctx: AnyCanvasCtx,
   g: HighwayGeometry,
-  laneCount: LaneCount,
   layout: LaneLayoutCache,
   theme: (typeof STEM_THEMES)[StemId]
 ): void {
@@ -39,7 +38,7 @@ export function paintDeck(
   stripGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.018)');
   stripGrad.addColorStop(1, 'rgba(255, 255, 255, 0.018)');
   ctx.fillStyle = stripGrad;
-  for (let i = 1; i < laneCount; i += 2) {
+  for (let i = 1; i < LANE_COUNT; i += 2) {
     trapezoidQuadPath(
       ctx,
       layout.topEdges[i],
@@ -58,7 +57,7 @@ export function paintDeck(
   dividerGrad.addColorStop(0.22, 'rgba(244, 242, 237, 0.08)');
   dividerGrad.addColorStop(1, 'rgba(244, 242, 237, 0.08)');
   ctx.beginPath();
-  for (let i = 1; i < laneCount; i++) {
+  for (let i = 1; i < LANE_COUNT; i++) {
     ctx.moveTo(layout.topEdges[i], g.topY);
     ctx.lineTo(layout.botEdges[i], g.bottomY);
   }

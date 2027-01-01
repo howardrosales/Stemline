@@ -3,8 +3,6 @@ import { test } from 'node:test';
 import {
   BASS_LIMITS, applyBassDynamics, bassDynamics, bassLanes, cleanBassEvents, dropBassOvertones, limitSpeed,
 } from './bass';
-import { arrangements } from '../tiers';
-import type { ChartNote, HighwaySong } from '../types';
 import type { Slot } from './pitched';
 
 /** Bars of 16th slots at `bpm`; `roots(bar, k)` gives the pitch there, or null. */
@@ -58,24 +56,20 @@ test('a line that is already comfortable is left alone', () => {
 test('same notes share a lane, higher is further right, repeats are identical', () => {
   const riff = [28, 40, 31, 33];
   const hits = slots(110, 8, (b, k) => (k % 4 ? null : riff[k / 4] + (b % 4 === 3 ? 5 : 0))).filter((s) => s.on);
-  for (const lanes of [4, 5]) {
-    const out = bassLanes(hits, lanes, 0, () => 1).map((l) => l[0]);
-    assert.ok(out.every((l) => l >= 0 && l < lanes));
-    for (let b = 0; b < 8; b++) {
-      const [low, octave, mid, high] = out.slice(b * 4, b * 4 + 4);
-      assert.ok(low < mid && mid < high && high < octave);
-    }
-    assert.deepEqual(out.slice(16, 28), out.slice(0, 12));
+  const out = bassLanes(hits, 4, 0, () => 1).map((l) => l[0]);
+  assert.ok(out.every((l) => l >= 0 && l < 4));
+  for (let b = 0; b < 8; b++) {
+    const [low, octave, mid, high] = out.slice(b * 4, b * 4 + 4);
+    assert.ok(low < mid && mid < high && high < octave);
   }
+  assert.deepEqual(out.slice(16, 28), out.slice(0, 12));
 });
 
 test('a bar with more notes than lanes is split, and stays on the highway', () => {
   const hits = slots(100, 2, (_, k) => (k % 2 ? null : 28 + k / 2));
-  for (const lanes of [4, 5]) {
-    const out = bassLanes(hits.filter((s) => s.on), lanes, 0, () => 1);
-    assert.equal(out.length, 16);
-    out.forEach(([l]) => assert.ok(Number.isInteger(l) && l >= 0 && l < lanes));
-  }
+  const out = bassLanes(hits.filter((s) => s.on), 4, 0, () => 1);
+  assert.equal(out.length, 16);
+  out.forEach(([l]) => assert.ok(Number.isInteger(l) && l >= 0 && l < 4));
 });
 
 const pluck = (onset: number, velocity: number, pitch = 40) => ({ onset, offset: onset + 0.1, pitch, velocity });
@@ -132,26 +126,4 @@ test('an overtone over a ringing note is not a second note', () => {
   assert.deepEqual(out.map((e) => e.onset), [1, 2.5]);
 });
 
-test('harder bass tiers keep each pitch on its Standard lane', () => {
-  const pitches = [28, 28, 31, 31, 33, 33, 35, 35];
-  const played = Array.from({ length: 128 }, (_, i) => pluck(1 + i * 0.3, 90, pitches[i % 8]));
-  const lane: Record<number, number> = { 28: 0, 31: 1, 33: 3, 35: 4 };
-  const none: ChartNote[] = [];
-  const bass = played.flatMap((e, i): ChartNote[] =>
-    i % 2 ? [] : [{ id: `b${i}`, stem: 'bass', spotTime: e.onset, lane: lane[e.pitch], type: 'tap', length: 0 }]
-  );
-  const beats = Array.from({ length: 70 }, (_, i) => 1 + i * 0.6);
-  const song = {
-    bpm: 100, duration: 42, beats, downbeats: beats.filter((_, i) => i % 4 === 0), sections: [],
-    stems: { drums: none, bass, guitar: none, piano: none, other: none }, nativeLaneCount: 5,
-  } as unknown as HighwaySong;
-  const harder = arrangements(song, () => ({ bass: played })).songs[2]!.stems.bass;
-  assert.ok(harder.length > bass.length);
-  const onsets = new Map<number, number>();
-  for (const n of harder) onsets.set(n.spotTime, (onsets.get(n.spotTime) ?? 0) + 1);
-  // Two-thumb accents are meant to add a second lane; single notes are not.
-  for (const n of harder.filter((x) => onsets.get(x.spotTime) === 1)) {
-    const e = played.find((x) => Math.abs(x.onset - n.spotTime) < 0.05)!;
-    assert.equal(n.lane, lane[e.pitch], `pitch ${e.pitch} at ${n.spotTime}`);
-  }
-});
+

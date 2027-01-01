@@ -1,5 +1,6 @@
 /** Note pass 1: perspective ribbons for sustained notes. */
-import { getEffectiveLane, projectTimeToDepth } from '../../engine';
+import { projectTimeToDepth } from '../../engine';
+import { LANE_COUNT } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
 import {
   HOLD_RIBBON_MISSED,
@@ -77,7 +78,7 @@ export class HoldRibbons {
    * O(log H + K) via max-tail prefix binary search.
    */
   draw(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: NoteFrame, holds: ActiveHolds): void {
-    const { stem, songTime, lookahead, laneCount, maxSearchTime } = frame;
+    const { stem, songTime, lookahead, maxSearchTime } = frame;
     if (stem.holdCount === 0) return;
     const q = g.perspectiveRatio;
 
@@ -92,7 +93,7 @@ export class HoldRibbons {
       if (status === NOTE_HIT) continue;
 
       const spotTime = stem.spotTimes[ni];
-      const effLane = getEffectiveLane(stem.rawLanes[ni], laneCount, frame.nativeLaneCount);
+      const effLane = stem.rawLanes[ni];
       // A held tail drains into the receptor, however early it was struck.
       const headTime = status === NOTE_HOLDING ? songTime : spotTime;
       if (status === NOTE_HOLDING) {
@@ -135,17 +136,17 @@ export class HoldRibbons {
     const clampedTail = tailDepth < 0 ? 0 : tailDepth;
     if (clampedHead <= clampedTail) return;
 
-    const { laneCount, stageAlpha, dimFactor } = frame;
+    const { stageAlpha, dimFactor } = frame;
     const u = g.unitScale;
     const headHalfSpanW = halfWidthAtDepth(g, clampedHead);
     const tailHalfSpanW = halfWidthAtDepth(g, clampedTail);
-    const headX = laneCenterX(g, headHalfSpanW, lane, laneCount);
-    const tailX = laneCenterX(g, tailHalfSpanW, lane, laneCount);
+    const headX = laneCenterX(g, headHalfSpanW, lane);
+    const tailX = laneCenterX(g, tailHalfSpanW, lane);
     const headY = depthToY(g, clampedHead);
     const tailY = depthToY(g, clampedTail);
 
-    const headHalfW = ((headHalfSpanW * 2) / laneCount) * 0.15;
-    const tailHalfW = ((tailHalfSpanW * 2) / laneCount) * 0.14;
+    const headHalfW = ((headHalfSpanW * 2) / LANE_COUNT) * 0.15;
+    const tailHalfW = ((tailHalfSpanW * 2) / LANE_COUNT) * 0.14;
 
     const isHolding = status === NOTE_HOLDING;
     const isMissed = status === NOTE_MISSED;

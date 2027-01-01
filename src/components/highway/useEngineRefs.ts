@@ -1,13 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
 import { scrollSpeedFor } from '../../game/meta/scrollSpeed';
 import type { PlayableSongBundle } from '../../model/bundle';
-import { loadScrollPrefs, loadTierPrefs, loadUserPrefs } from '../../storage/preferences';
-import { loadRecords } from '../../storage/records';
+import { loadScrollPrefs, loadUserPrefs } from '../../storage/preferences';
 import { DEMO_SONGS } from '../../game/demoSongs';
 import { createInitialState } from '../../game/engine';
 import type { HighwayRenderer } from '../../game/renderer';
 import { GameSession } from '../../session/gameSession';
-import { arrangedSong } from './helpers';
 
 /**
  * What the player had saved at launch, and the session and objects the
@@ -24,15 +22,13 @@ export function useEngineRefs() {
     return DEMO_SONGS[0];
   }, [initialPrefs.lastSongId]);
   const initialScrollPrefs = useMemo(() => loadScrollPrefs(), []);
-  const initialTierPrefs = useMemo(() => loadTierPrefs(loadRecords()), []);
 
   // Built once: laying out a chart is too much work to repeat on every render.
   const [session] = useState(
     () =>
       new GameSession(
         createInitialState(
-          arrangedSong(initialTierPrefs, initialBundle),
-          initialPrefs.laneCount,
+          initialBundle.song,
           scrollSpeedFor(initialScrollPrefs, initialBundle.song)
         )
       )
@@ -42,7 +38,6 @@ export function useEngineRefs() {
     initialPrefs,
     initialBundle,
     initialScrollPrefs,
-    initialTierPrefs,
     /** The current run: engine state, countdown, held pointers and audio. */
     session,
     /** The song selected on the menu, or being played. */

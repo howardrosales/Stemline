@@ -12,6 +12,7 @@
  * Mobile budget: the beam and blade are sprites built once per lane and size;
  * per frame it is a few blits, fills and strokes. No shadowBlur or filters.
  */
+import { LANE_COUNT } from '../types';
 import { HighwayGeometry, LaneLayoutCache, halfWidthAtDepth } from './geometry';
 import { darkRgba, laneRgba, whiteRgba } from './palette';
 
@@ -50,7 +51,6 @@ export interface HoldFrame {
 export class HoldFx {
   private sprites = new Map<number, LaneSprites>();
   private geom: HighwayGeometry | null = null;
-  private laneCount = 0;
 
   constructor(private createSurface: (w: number, h: number) => Surface) {}
 
@@ -60,9 +60,8 @@ export class HoldFx {
   }
 
   draw(ctx: Ctx, g: HighwayGeometry, layout: LaneLayoutCache, hold: LaneHold, frame: HoldFrame): void {
-    if (this.geom !== g || this.laneCount !== layout.laneCount) {
+    if (this.geom !== g) {
       this.geom = g;
-      this.laneCount = layout.laneCount;
       this.sprites.clear();
     }
     const pulse = frame.motion ? 0.5 + 0.5 * Math.sin(frame.clock * 14 + hold.lane * 1.7) : 0.5;
@@ -107,14 +106,14 @@ export class HoldFx {
       if (span > 0.04) {
         ctx.lineWidth = Math.max(1.2, 2.6 * u);
         ctx.lineCap = 'round';
-        const laneFrac = (lane + 0.5) / layout.laneCount;
+        const laneFrac = (lane + 0.5) / LANE_COUNT;
         for (let i = 0; i < CHEVRONS; i++) {
           const p = (frame.clock * 1.9 + i / CHEVRONS) % 1;
           const depth = from + span * p;
           const half = halfWidthAtDepth(g, depth);
           const x = g.centerX - half + laneFrac * half * 2;
           const y = g.topY + depth * g.depthSpan;
-          const reach = ((half * 2) / layout.laneCount) * 0.12;
+          const reach = ((half * 2) / LANE_COUNT) * 0.12;
           ctx.beginPath();
           ctx.moveTo(x - reach, y - reach * 0.7);
           ctx.lineTo(x, y);
@@ -253,14 +252,14 @@ export class HoldFx {
     let found = this.sprites.get(lane);
     if (found) return found;
 
-    const laneFrac = (lane + 0.5) / layout.laneCount;
+    const laneFrac = (lane + 0.5) / LANE_COUNT;
     const top = g.judgeY - g.depthSpan * BEAM_LENGTH;
     const topDepth = 1 - BEAM_LENGTH;
     const centerAt = (half: number) => g.centerX - half + laneFrac * half * 2;
     const topHalfSpan = halfWidthAtDepth(g, topDepth);
     const topCx = centerAt(topHalfSpan);
     const botCx = centerAt(g.judgeHalfW);
-    const topLane = (topHalfSpan * 2) / layout.laneCount;
+    const topLane = (topHalfSpan * 2) / LANE_COUNT;
     const botLane = layout.judgeLaneW;
 
     const beamX = Math.floor(Math.min(topCx - topLane / 2, botCx - botLane / 2));

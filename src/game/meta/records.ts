@@ -13,12 +13,11 @@ export function chartSignature(song: HighwaySong): string {
   return SPATIAL_STEM_ORDER.map((s) => song.stems[s].length).join('.');
 }
 
-/** Each tier keeps its own bests. */
-export function recordKey(song: Pick<HighwaySong, 'id' | 'tier'>): string {
-  return songKey(song.id, song.tier);
+export function recordKey(song: Pick<HighwaySong, 'id'>): string {
+  return songKey(song.id);
 }
 
-/** Each song's best rating across its tiers, so one song never counts twice. */
+/** Each song's best rating. */
 export function songRatings(records: RecordsMap): number[] {
   const best = new Map<string, number>();
   for (const [key, record] of Object.entries(records)) {

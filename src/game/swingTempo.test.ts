@@ -59,22 +59,20 @@ function plucks(times: number[], duration: number): Float32Array {
   return pcm;
 }
 
-test('a shuffle is charted on its swung notes at slow and fast tempos, on 4 and 5 lanes', () => {
+test('a shuffle is charted on its swung notes at slow and fast tempos', () => {
   for (const bpm of [80, 120, 150]) {
     const beats = beatsAt(bpm, 64);
     const played = inBeats(beats, [0, 2 / 3]);
     const duration = beats[63] + 1.5;
-    for (const laneCount of [4, 5] as const) {
-      const out = chartSongFromAudio({
-        pcm: { guitar: plucks(played, duration) }, events: {}, bpm, beats: frames(beats),
-        downbeats: frames(beats.filter((_, i) => i % 4 === 0)), duration, laneCount,
-      });
-      assert.equal(out.grid, 'model', `${bpm} BPM`);
-      assert.ok(Math.abs(out.swing! - 2 / 3) < 0.04, `${bpm} BPM read as ${out.swing}`);
-      const times = out.stems.guitar!.map((n) => n.spotTime);
-      const hit = played.filter((t) => times.some((x) => Math.abs(x - t) < 0.035)).length;
-      assert.ok(hit > played.length * 0.95, `${bpm} BPM, ${laneCount} lanes: ${hit}/${played.length}`);
-    }
+    const out = chartSongFromAudio({
+      pcm: { guitar: plucks(played, duration) }, events: {}, bpm, beats: frames(beats),
+      downbeats: frames(beats.filter((_, i) => i % 4 === 0)), duration,
+    });
+    assert.equal(out.grid, 'model', `${bpm} BPM`);
+    assert.ok(Math.abs(out.swing! - 2 / 3) < 0.04, `${bpm} BPM read as ${out.swing}`);
+    const times = out.stems.guitar!.map((n) => n.spotTime);
+    const hit = played.filter((t) => times.some((x) => Math.abs(x - t) < 0.035)).length;
+    assert.ok(hit > played.length * 0.95, `${bpm} BPM: ${hit}/${played.length}`);
   }
 });
 
@@ -101,7 +99,7 @@ test('drum speed limits follow a tempo change, whichever tempo is the usual one'
     const out = chartSongFromAudio({
       pcm: { drums: kit(hits, duration) },
       events: { drums: hits.map((h) => ({ onset: h.t, class: h.kick ? 36 : 38, velocity: 90 })) },
-      bpm: 90, beats: frames(beats), downbeats: frames(beats.filter((_, i) => i % 4 === 0)), duration, laneCount: 4,
+      bpm: 90, beats: frames(beats), downbeats: frames(beats.filter((_, i) => i % 4 === 0)), duration,
     });
     const times = [...new Set(out.stems.drums!.map((n) => n.spotTime))];
     for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] > 0.09, `gap at ${times[i]}`);

@@ -83,7 +83,7 @@ function guitar(
   );
   // Sections of equal length.
   const span = (bars * 16 * six) / (sections?.length ?? 1);
-  const chart = (lanes: 4 | 5 = 4): ChartNote[][] => {
+  const chart = (): ChartNote[][] => {
     const notes = chartSongFromAudio({
       pcm: { [stem]: pcm },
       events: { [stem]: events },
@@ -92,7 +92,6 @@ function guitar(
       beats: Array.from({ length: bars * 4 + 1 }, (_, i) => 1 + i * 4 * six),
       downbeats: Array.from({ length: bars }, (_, i) => 1 + i * 16 * six),
       duration,
-      laneCount: lanes,
     }).stems[stem]!;
     const out: ChartNote[][] = Array.from({ length: bars }, () => []);
     for (const n of notes) out[Math.floor((n.spotTime - 1 + six / 2) / (16 * six))]?.push(n);
@@ -108,16 +107,14 @@ test('a guitar riff is as busy in the verse as the song plays it', () => {
   assert.deepEqual(out.map((b) => b.length), Array(8).fill(9));
 });
 
-test('a strummed chord stream is charted as chords, on 4 and 5 lanes', () => {
+test('a strummed chord stream is charted as chords on 4 lanes', () => {
   const chug = [0, 2, 4, 6, 8, 10, 12, 14].map((at) => [at, [52, 59], 2] as [number, number[], number]);
-  for (const lanes of [4, 5] as const) {
-    for (const bar of guitar(4, chug).chart(lanes).slice(1)) {
-      const counts = new Map<number, number[]>();
-      for (const n of bar) counts.set(n.spotTime, [...(counts.get(n.spotTime) ?? []), n.lane]);
-      const rows = [...counts.values()];
-      assert.deepEqual(rows.map((r) => r.length), Array(8).fill(2));
-      assert.equal(new Set(rows.map((r) => r.join())).size, 1, 'one chord, one shape');
-    }
+  for (const bar of guitar(4, chug).chart().slice(1)) {
+    const counts = new Map<number, number[]>();
+    for (const n of bar) counts.set(n.spotTime, [...(counts.get(n.spotTime) ?? []), n.lane]);
+    const rows = [...counts.values()];
+    assert.deepEqual(rows.map((r) => r.length), Array(8).fill(2));
+    assert.equal(new Set(rows.map((r) => r.join())).size, 1, 'one chord, one shape');
   }
 });
 

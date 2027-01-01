@@ -4,7 +4,6 @@ import { thinDrumStrikes, easeRolls, drumThumbs, DRUM_LIMITS } from './charter/d
 import { applyTranscription } from './charter/drumTranscription';
 import type { DrumHit, DrumKind } from './charter/drums';
 import { drumBarStarts } from './charter/drumBars';
-import { relaneNotes } from './laneLayout';
 import { buildChartFromAnalysis } from './charting';
 
 /** A 16th grid at 120 bpm; `heard` lines have an audio attack read as `kinds`. */
@@ -93,19 +92,12 @@ test('drum bars follow the model downbeats, even where the grid phase disagrees'
   assert.ok(drumBarStarts(SIXTEENTHS, [], 0.5, 1).includes(4));
 });
 
-test('the middle pad of five belongs to the right thumb, as on four lanes', () => {
-  // Snare (left), then a hat in the middle lane closer than one thumb could follow.
+test('the middle pad belongs to the right thumb on four lanes', () => {
+  // Snare (left), then a hat in lane 2 closer than one thumb could follow.
   const strikes = [{ t: 0, lanes: [1], weight: 2 }, { t: 0.07, lanes: [2], weight: 1 }];
   assert.equal(thinDrumStrikes(strikes).length, 2);
   // The same pad twice is still one thumb.
   assert.equal(thinDrumStrikes([{ ...strikes[1], t: 0 }, strikes[1]]).length, 1);
-});
-
-test('tom and crash together stay off the hi-hat pad on four lanes', () => {
-  const notes = [3, 4].map((lane) => ({
-    id: `d${lane}`, stem: 'drums' as const, spotTime: 1, lane, type: 'tap' as const, length: 0,
-  }));
-  assert.deepEqual(relaneNotes(notes, 5, 4, 'drums', [0]).map((n) => n.lane), [3, 3]);
 });
 
 test('the right thumb is never asked for hi-hat then tom faster than it can move', () => {

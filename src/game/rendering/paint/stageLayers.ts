@@ -2,7 +2,7 @@
  * The two full-screen cached layers, venue and road deck, plus the haze that
  * covers a venue change. Each is repainted only when what it shows changes.
  */
-import type { LaneCount, StemId } from '../../types';
+import type { StemId } from '../../types';
 import { STEM_THEMES, paintVenue } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { PALETTES, StemScene } from '../sceneMood';
@@ -112,17 +112,15 @@ export class StageLayers {
    */
   ensureDeck(
     g: HighwayGeometry,
-    laneCount: LaneCount,
     layout: LaneLayoutCache,
     stem: StemId,
     crossfade: boolean
   ): void {
-    const key = `${stem}|${laneCount}`;
+    const key = stem;
     if (this.deckKey === key && this.deckCanvas) return;
     const pw = Math.max(1, Math.floor(g.w * g.dpr));
     const ph = Math.max(1, Math.floor(g.h * g.dpr));
-    const recolour =
-      this.deckCanvas !== null && this.deckKey.endsWith(`|${laneCount}`) && crossfade;
+    const recolour = this.deckCanvas !== null && crossfade;
     if (recolour) {
       const spare = this.prevDeckCanvas;
       this.prevDeckCanvas = this.deckCanvas;
@@ -137,7 +135,7 @@ export class StageLayers {
     this.deckKey = key;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect?.(0, 0, pw, ph);
-    paintDeck(ctx, g, laneCount, layout, STEM_THEMES[stem]);
+    paintDeck(ctx, g, layout, STEM_THEMES[stem]);
   }
 
   /**

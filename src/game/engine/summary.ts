@@ -1,5 +1,5 @@
 /** End of song: closing the state and counting what was hit. */
-import { EngineFeedbackEvent, EngineState, StemId } from '../types';
+import { EngineFeedbackEvent, EngineState, LANE_COUNT, StemId } from '../types';
 import { EngineResult } from './result';
 
 export interface StemMissSummary {
@@ -60,7 +60,7 @@ export function finalizeSongEnd(
       ...state,
       phase: 'ended',
       songTime: finishAt,
-      pressedLanes: Array(state.laneCount).fill(false),
+      pressedLanes: Array(LANE_COUNT).fill(false),
       stems,
     },
     events,

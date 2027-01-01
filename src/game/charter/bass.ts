@@ -42,7 +42,7 @@ export type SpeedLimits = { [K in keyof typeof BASS_LIMITS]: number };
  * opinion, no ring), never because the line is fast. What is left here only
  * stops a double detection: under a swung 16th at 160 BPM.
  *
- * `BASS_LIMITS` above stays as it was for piano, the harder tiers and older charts.
+ * `BASS_LIMITS` above stays as it was for piano and older charts.
  */
 export const BASS_CHART_LIMITS: SpeedLimits = {
   minGap: 0.06,
@@ -366,9 +366,8 @@ function shareLanes(
   return groups;
 }
 
-/** Which thumb plays a lane: 0 left, 1 right, undefined for the middle of five. */
-function thumbOf(lane: number, laneCount: number): 0 | 1 | undefined {
-  if (laneCount % 2 && lane === (laneCount - 1) / 2) return undefined;
+/** Which thumb plays a lane: 0 left (lanes 0-1), 1 right (lanes 2-3). */
+function thumbOf(lane: number, laneCount: number): 0 | 1 {
   return lane < laneCount / 2 ? 0 : 1;
 }
 

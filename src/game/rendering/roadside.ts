@@ -20,7 +20,7 @@
  * Mobile budget: ~30 rows per side, plain fills and strokes, landmarks and
  * lights pre-rendered to sprites, gradients cached, no shadowBlur or filters.
  */
-import { SPATIAL_STEM_ORDER, StemId } from '../types';
+import { LANE_COUNT, SPATIAL_STEM_ORDER, StemId } from '../types';
 import { STEM_THEMES, rgba } from './atmosphere';
 import { HighwayGeometry } from './geometry';
 import {
@@ -167,8 +167,8 @@ export class Roadside {
     return (this.grow[1] + this.grow[2] + this.grow[3] + this.grow[4]) / MAX_ROAD_LEVEL;
   }
 
-  hit(lane: number, laneCount: number): void {
-    const right = (lane + 0.5) / Math.max(1, laneCount);
+  hit(lane: number): void {
+    const right = (lane + 0.5) / LANE_COUNT;
     const amount = 0.75;
     this.flashLeft = Math.max(this.flashLeft, amount * (right < 0.6 ? 1 : 0));
     this.flashRight = Math.max(this.flashRight, amount * (right > 0.4 ? 1 : 0));

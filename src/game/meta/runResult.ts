@@ -1,13 +1,11 @@
 /**
- * What a finished run earns: grade, record, fewest misses, career XP and tier
- * unlock. Pure: everything it needs is passed in and nothing is saved (see
+ * What a finished run earns: grade, record, fewest misses and career XP.
+ * Pure: everything it needs is passed in and nothing is saved (see
  * storage/runs.ts for that).
  */
 import type { PlayableSongBundle } from '../../model/bundle';
 import type { SongRecord } from '../../model/records';
 import type { RunReport } from '../scoring/report';
-import { bundleArrangements } from '../tierEvents';
-import type { Tier } from '../tiers';
 import type { HighwaySong } from '../types';
 import { Career, CareerGain, applyRun, setlistSongs, withSetlist } from './career';
 import { RunGrade, gradeRun, nextTarget, typicalTargets } from './grade';
@@ -21,7 +19,6 @@ import {
   recordFor,
   recordKey,
 } from './records';
-import { TierPrefs, applyUnlock, unlockedTier } from './tierPrefs';
 
 /** Everything the results screen shows. */
 export interface RunResult {
@@ -37,14 +34,6 @@ export interface RunResult {
     target: string | null;
     gain: CareerGain;
     weak: WeakSpot | null;
-    tier: {
-      /** The tier this run was played on. */
-      played: Tier;
-      /** Just unlocked by this run. */
-      opened: Tier | null;
-      /** The next tier, when this song has one and it is still closed. */
-      locked: Tier | null;
-    };
   };
 }
 
@@ -61,9 +50,7 @@ export interface FinishedRun {
   report: RunReport;
   /** Song time the run ended at. */
   duration: number;
-  bundle: PlayableSongBundle;
   library: readonly PlayableSongBundle[];
-  tierPrefs: TierPrefs;
   saved: SavedProgress;
   /** The player's local date, YYYY-MM-DD. */
   today: string;
@@ -77,17 +64,13 @@ export interface RunOutcome {
   record: { key: string; value: SongRecord } | null;
   bestMisses: (BestMissesResult & { key: string }) | null;
   career: Career | null;
-  /** The new tier preferences, when this run unlocked a tier. */
-  unlockedPrefs: TierPrefs | null;
 }
 
 export function workOutRun({
   song,
   report,
   duration,
-  bundle,
   library,
-  tierPrefs,
   saved,
   today,
   now,
@@ -110,19 +93,6 @@ export function workOutRun({
     song.id
   );
 
-  const played: Tier = song.tier ?? 1;
-  const upNext = (played + 1) as Tier;
-  const { available } = bundleArrangements(bundle);
-  const unlock = counts
-    ? applyUnlock(tierPrefs, song.id, played, available, {
-        accuracy: report.accuracy,
-        participation: run.participation,
-        hits: report.totalHits,
-      })
-    : { prefs: tierPrefs, opened: null };
-  const stillLocked =
-    played < 3 && available.includes(upNext) && unlockedTier(unlock.prefs, song.id) < upNext;
-
   return {
     result: {
       report,
@@ -136,7 +106,6 @@ export function workOutRun({
         target: nextTarget(report, run, typicalTargets(song)),
         gain,
         weak: weakSpot(song, report.targets),
-        tier: { played, opened: unlock.opened, locked: stillLocked ? upNext : null },
       },
     },
     record,
@@ -144,6 +113,5 @@ export function workOutRun({
       ? { key, ...compareMisses(saved.bestMisses[key] ?? null, report.totalMissed) }
       : null,
     career: gain.xp > 0 ? gain.career : null,
-    unlockedPrefs: unlock.opened ? unlock.prefs : null,
   };
 }

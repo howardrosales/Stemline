@@ -2,20 +2,18 @@
 
 export type StemId = 'drums' | 'bass' | 'guitar' | 'piano';
 
-export type LaneCount = 4 | 5;
-
 export type NoteType = 'tap' | 'hold';
 
 /**
  * Exact charting-layer -> highway output contract from charting-rules.md:
- * spotTime (seconds), lane (0..4), type ('tap' | 'hold'), length (seconds, 0 for taps).
+ * spotTime (seconds), lane (0..3), type ('tap' | 'hold'), length (seconds, 0 for taps).
  * Every note is one press of its own lane.
  */
 export interface ChartNote {
   id: string;
   stem: StemId;
   spotTime: number;
-  lane: number; // 0..4 (remapped cleanly when testing 4 lanes)
+  lane: number; // 0..3
   type: NoteType;
   length: number; // 0 for tap, > 0 for hold (seconds)
 }
@@ -41,11 +39,8 @@ export interface HighwaySong {
   title: string;
   bpm: number;
   duration: number; // seconds per seamless loop
-  nativeLaneCount?: LaneCount;
   /** Set when the chart came from the audio-driven engines. */
   charterVersion?: number;
-  /** Set on a harder arrangement of the chart (see tiers.ts). Missing = Standard. */
-  tier?: 2 | 3;
   /** CHART_REVISION the notes were made with; missing on older charts. */
   chartRevision?: number;
   beats: number[];

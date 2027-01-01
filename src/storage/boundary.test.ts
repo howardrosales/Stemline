@@ -25,7 +25,6 @@ test('the names players already have data saved under have not changed', () => {
     records: 'stemline-records-v1',
     bestMisses: 'stemline-best-misses-v1',
     prefs: 'stemline-prefs-v1',
-    tiers: 'stemline-tiers-v1',
     scroll: 'stemline-scroll-v1',
     career: 'stemline-career-v1',
     sceneTake: 'stemline-scene-take',

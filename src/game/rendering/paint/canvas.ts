@@ -1,4 +1,5 @@
 /** Canvas types and the small path helpers shared by the highway paint modules. */
+import { LANE_COUNT } from '../../types';
 import type { HighwayGeometry } from '../geometry';
 
 export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
@@ -61,12 +62,7 @@ export function halfSpanAtY(g: HighwayGeometry, y: number): number {
 }
 
 /** Centre of a lane on a row where the highway's half-width is `halfSpan`. */
-export function laneCenterX(
-  g: HighwayGeometry,
-  halfSpan: number,
-  lane: number,
-  laneCount: number
-): number {
-  const laneFrac = (lane + 0.5) / laneCount;
+export function laneCenterX(g: HighwayGeometry, halfSpan: number, lane: number): number {
+  const laneFrac = (lane + 0.5) / LANE_COUNT;
   return g.centerX - halfSpan + laneFrac * halfSpan * 2;
 }

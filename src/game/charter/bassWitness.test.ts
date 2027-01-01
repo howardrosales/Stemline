@@ -38,7 +38,7 @@ function render(tones: Tone[], seconds: number): Float32Array {
 const written = (tones: Tone[]): SourceEvent[] =>
   tones.map((n) => ({ onset: n.t, offset: n.t + n.len, pitch: n.pitch, velocity: 90, agree: 2 }));
 
-function chart(tones: Tone[], events: SourceEvent[], candidates?: SourceEvent[], laneCount: 4 | 5 = 5) {
+function chart(tones: Tone[], events: SourceEvent[], candidates?: SourceEvent[]) {
   const seconds = Math.ceil(Math.max(...tones.map((n) => n.t + n.len))) + 2;
   const beats = Array.from({ length: seconds / BEAT }, (_, i) => i * BEAT);
   return chartSongFromAudio({
@@ -49,7 +49,6 @@ function chart(tones: Tone[], events: SourceEvent[], candidates?: SourceEvent[],
     beats,
     downbeats: beats.filter((_, i) => i % 4 === 0),
     duration: seconds,
-    laneCount,
   }).stems.bass!;
 }
 
@@ -95,11 +94,9 @@ const thumpSong = () => {
 
 test('unwritten thumps are dropped where the transcription follows the part', () => {
   const { line, all } = thumpSong();
-  for (const lanes of [4, 5] as const) {
-    const notes = chart(all, written(line), undefined, lanes);
-    assert.equal(notes.length, line.length, `${lanes} lanes`);
-    notes.forEach((n) => assert.ok(line.some((x) => Math.abs(x.t - n.spotTime) < 0.06)));
-  }
+  const notes = chart(all, written(line));
+  assert.equal(notes.length, line.length);
+  notes.forEach((n) => assert.ok(line.some((x) => Math.abs(x.t - n.spotTime) < 0.06)));
 });
 
 test('a short note either transcriber wrote stays, and so does everything without one', () => {
@@ -129,12 +126,10 @@ test('a note with no written pitch asks the second model, then the audio', () =>
 });
 
 test('a passage the transcription missed follows the line, not one lane', () => {
-  for (const lanes of [4, 5] as const) {
-    for (const second of [undefined, written(walk.slice(2))]) {
-      const notes = chart(walk, written(walk.slice(0, 2)), second, lanes);
-      assert.equal(notes.length, walk.length);
-      assert.equal(new Set(notes.map((n) => n.lane)).size, lanes, `${lanes} lanes`);
-    }
+  for (const second of [undefined, written(walk.slice(2))]) {
+    const notes = chart(walk, written(walk.slice(0, 2)), second);
+    assert.equal(notes.length, walk.length);
+    assert.equal(new Set(notes.map((n) => n.lane)).size, 4);
   }
 });
 

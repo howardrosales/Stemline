@@ -21,7 +21,6 @@ import {
   handleLaneRelease,
   hasVisibleNotesForCountdown,
   resetSongRuntime,
-  setLaneCount,
   setLanePressed,
   setScrollSpeed,
   shouldStartWithCountdown,
@@ -46,7 +45,6 @@ import {
   EngineState,
   GamePhase,
   HighwaySong,
-  LaneCount,
   SPATIAL_STEM_ORDER,
   StemId,
 } from '../game/types';
@@ -73,7 +71,7 @@ export interface DrillView {
 /** The running practice drill. `view` is the part React draws. */
 export interface Drill extends DrillSpot {
   full: PlayableSongBundle;
-  /** The whole chart at the tier played, and the slice of it that loops. */
+  /** The whole chart being practiced, and the slice of it that loops. */
   chart: HighwaySong;
   song: HighwaySong;
   hits: number;
@@ -131,7 +129,6 @@ export type SessionAudio = Pick<
  * the things that draw, score and save.
  */
 export interface SessionHost {
-  arranged(bundle: PlayableSongBundle): HighwaySong;
   scrollSpeedFor(song: HighwaySong): number;
   speedAt(state: EngineState, time: number): number;
   geometry(): ReturnType<HighwayRenderer['getGeometry']> | undefined;
@@ -274,12 +271,12 @@ export class GameSession {
       audio.pause();
     }
 
-    // Built after the decode, so a tier or lane change made while waiting counts.
+    // Built after the decode so the latest song state is used.
     const base = this.freshState(bundle);
     this.patch({ previewPaused: false });
     this.engine = base;
 
-    if (spot) this.startDrill(bundle, this.host.arranged(bundle), spot);
+    if (spot) this.startDrill(bundle, bundle.song, spot);
     else this.run(base, 'launch');
 
     // The tab can be left while a song decodes; do not play to nobody.
@@ -413,14 +410,6 @@ export class GameSession {
     this.publish('update', { previewPaused: false });
   }
 
-  /** Swaps the chart behind the menu (a tier pick). The audio preview carries on. */
-  showChart(song: HighwaySong): void {
-    const s = this.engine;
-    if (s.phase !== 'title') return;
-    this.engine = { ...createInitialState(song, s.laneCount, s.scrollSpeed), muted: s.muted };
-    this.publish('update');
-  }
-
   // ── The tab ────────────────────────────────────────────────────────────────
 
   hide(): void {
@@ -467,12 +456,6 @@ export class GameSession {
 
   setScrollSpeed(speed: number): void {
     this.engine = setScrollSpeed(this.engine, speed);
-    this.publish('update');
-  }
-
-  setLaneCount(count: LaneCount): void {
-    this.pointers.clear();
-    this.engine = setLaneCount(this.engine, count);
     this.publish('update');
   }
 
@@ -530,8 +513,6 @@ export class GameSession {
 
   /** A key coming up. Only releases what was actually pressed. */
   keyUp(lane: number, eventMs: number): void {
-    // The Space that resumes a paused 5-lane run must not drop the sustain
-    // waiting in the middle lane.
     if (this.engine.pressedLanes[lane]) this.laneUp(lane, eventMs);
   }
 
@@ -614,7 +595,6 @@ export class GameSession {
     this.engine = {
       ...createInitialState(
         drill.song,
-        this.engine.laneCount,
         this.host.scrollSpeedFor(drill.full.song)
       ),
       phase: 'playing',
@@ -679,11 +659,10 @@ export class GameSession {
     this.patch({ settingsOpen: false });
   }
 
-  /** A new engine state for `bundle` with the player's tier, speed, lanes and mute. */
+  /** A new engine state for `bundle` with the player's speed and mute. */
   private freshState(bundle: PlayableSongBundle): EngineState {
     const next = createInitialState(
-      this.host.arranged(bundle),
-      this.engine.laneCount,
+      bundle.song,
       this.host.scrollSpeedFor(bundle.song)
     );
     next.muted = this.engine.muted;

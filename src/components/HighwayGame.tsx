@@ -53,7 +53,7 @@ export function HighwayGame() {
   const feedback = useFeedback(refs, scoring);
   useSessionHost({ refs, library, progress, settings, scoring, feedback, stemUi });
   const bundles = useBundleDecode(refs);
-  const selection = useSongSelection({ refs, library, settings, bundles });
+  const selection = useSongSelection({ refs, library, bundles });
   const transport = useTransport({ refs, library, bundles });
   const songImport = useSongImport({ refs, screen, library, bundles, selection });
   const savedLibrary = useSavedLibrary({
@@ -102,15 +102,11 @@ export function HighwayGame() {
   const { importedBundles, libraryReady, allBundles } = library;
   const { records, bestMissesMap, career, refreshSetlist } = progress;
   const {
-    tierPrefs,
-    arranged,
     scrollPrefs,
     scrollPrefsRef,
     scrollSpeed,
     commitScrollPrefs,
     changeScrollSpeed,
-    laneCount,
-    changeLaneCount,
     inputOffsetMs,
     changeInputOffset,
     latencySync,
@@ -123,7 +119,7 @@ export function HighwayGame() {
   const { activeStem, availableStems, duckedMap } = stemUi;
   const { scorerRef, bestPaceRef, hudRef, meterRefs } = scoring;
   const { decoding, bundleLoading, bundleError } = bundles;
-  const { handlePreviewIconClick, handleRowSelectClick, handleChooseTier } = selection;
+  const { handlePreviewIconClick, handleRowSelectClick } = selection;
   const {
     togglePauseResume,
     resumeGame,
@@ -222,9 +218,6 @@ export function HighwayGame() {
           onDrill={(bundle, spot) => void playBundle(bundle, spot)}
           onDelete={(e, id) => void handleDeleteTrack(e, id)}
           playerChip={<PlayerChip rating={rating} career={career} onOpen={openCareer} />}
-          tierPrefs={tierPrefs}
-          arranged={arranged}
-          onChooseTier={handleChooseTier}
         />
       )}
 
@@ -232,7 +225,6 @@ export function HighwayGame() {
       {phase !== 'title' && (
         <GameHud
           title={currentSong.title}
-          tier={session.state.song.tier}
           scrollSpeed={scrollSpeed}
           phase={phase}
           muted={muted}
@@ -283,10 +275,6 @@ export function HighwayGame() {
           onMenu={goToMenu}
           onReplay={restartGame}
           onDrill={(spot) => void playBundle(bundleRef.current, spot)}
-          onPlayTier={(tier) => {
-            handleChooseTier(bundleRef.current, tier);
-            void playBundle(bundleRef.current);
-          }}
         />
       )}
 
@@ -317,14 +305,11 @@ export function HighwayGame() {
       {phase === 'title' && statsBundle && (
         <SongCard
           bundle={statsBundle}
-          arranged={arranged}
           records={records}
           bestMissesMap={bestMissesMap}
-          tierPrefs={tierPrefs}
           scrollPrefs={scrollPrefs}
           playDisabled={bundleLoading}
           rechartingId={rechartingId}
-          onChooseTier={handleChooseTier}
           onPlay={(bundle, spot) => void playBundle(bundle, spot)}
           onRechart={(id) => void handleRechart(id)}
           onClose={() => setStatsSongId(null)}
@@ -340,7 +325,6 @@ export function HighwayGame() {
           scrollSpeed={scrollSpeed}
           scrollPrefs={scrollPrefs}
           scrollPrefsRef={scrollPrefsRef}
-          laneCount={laneCount}
           inputOffsetMs={inputOffsetMs}
           latencySync={latencySync}
           latencyMs={latencySync ? session.outputLatencyMs() : undefined}
@@ -348,7 +332,6 @@ export function HighwayGame() {
           sectionFlow={sectionFlow}
           commitScrollPrefs={commitScrollPrefs}
           onScrollSpeed={changeScrollSpeed}
-          onLaneCount={changeLaneCount}
           onInputOffset={changeInputOffset}
           onToggleLatencySync={toggleLatencySync}
           onToggleVenueMotion={toggleVenueMotion}

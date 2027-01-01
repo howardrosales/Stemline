@@ -2,7 +2,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chartSongFromAudio } from './charter';
-import type { LaneCount } from './types';
 
 const SR = 22050;
 const KICK = 36;
@@ -38,7 +37,7 @@ function render(events: Array<{ onset: number; class: number }>, duration: numbe
 }
 
 /** Notes per bar as sorted "16th:lane" strings. */
-function chart(bpm: number, bar: Bar, laneCount: LaneCount, bars = 8): string[][] {
+function chart(bpm: number, bar: Bar, bars = 8): string[][] {
   const step = 60 / bpm / 4;
   const lead = 0.5;
   const events = Array.from({ length: bars }, (_, b) =>
@@ -53,7 +52,6 @@ function chart(bpm: number, bar: Bar, laneCount: LaneCount, bars = 8): string[][
     bpm,
     downbeats: Array.from({ length: bars }, (_, b) => lead + b * 16 * step),
     duration,
-    laneCount,
   }).stems.drums!;
   const out = Array.from({ length: bars }, () => [] as string[]);
   for (const n of notes) {
@@ -63,19 +61,17 @@ function chart(bpm: number, bar: Bar, laneCount: LaneCount, bars = 8): string[][
   return out;
 }
 
-for (const lanes of [4, 5] as LaneCount[]) {
-  test(`a syncopated groove keeps its beats, the same in every bar (${lanes} lanes)`, () => {
-    const busy: Bar = [0, 2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15].map((at) => [at, [3, 4, 10, 12, 15].includes(at) ? SNARE : KICK]);
-    const bars = chart(125, busy, lanes);
-    for (const bar of bars.slice(1)) assert.deepEqual(bar, bars[1]);
-    const steps = bars[1].map((n) => Number(n.split(':')[0]));
-    for (const beat of [0, 4, 8, 12]) assert.ok(steps.includes(beat), `beat ${beat / 4} missing: ${steps}`);
-  });
-}
+test('a syncopated groove keeps its beats, the same in every bar', () => {
+  const busy: Bar = [0, 2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15].map((at) => [at, [3, 4, 10, 12, 15].includes(at) ? SNARE : KICK]);
+  const bars = chart(125, busy);
+  for (const bar of bars.slice(1)) assert.deepEqual(bar, bars[1]);
+  const steps = bars[1].map((n) => Number(n.split(':')[0]));
+  for (const beat of [0, 4, 8, 12]) assert.ok(steps.includes(beat), `beat ${beat / 4} missing: ${steps}`);
+});
 
 test('a fast double kick loses the same notes in every bar', () => {
   const kicks: Bar = [...Array.from({ length: 16 }, (_, at): [number, number] => [at, KICK]), [4, SNARE], [12, SNARE]];
-  const bars = chart(170, kicks, 4);
+  const bars = chart(170, kicks);
   for (const bar of bars.slice(1, -1)) assert.deepEqual(bar, bars[1]);
 });
 
@@ -86,7 +82,7 @@ test('a slow shuffle keeps its swung hi-hats', () => {
     [beat * 4, HAT],
     [swung(beat), HAT],
   ]);
-  for (const bar of chart(80, shuffle, 4).slice(1, -1)) assert.equal(bar.length, 8);
+  for (const bar of chart(80, shuffle).slice(1, -1)) assert.equal(bar.length, 8);
 });
 
 const ROCK: Bar = [0, 2, 4, 6, 8, 10, 12, 14].flatMap(
@@ -94,9 +90,7 @@ const ROCK: Bar = [0, 2, 4, 6, 8, 10, 12, 14].flatMap(
 );
 
 test('a quick rock beat keeps the 8th hats the drummer plays', () => {
-  for (const lanes of [4, 5] as LaneCount[]) {
-    for (const bpm of [140, 160, 168]) assert.equal(chart(bpm, ROCK, lanes)[3].length, 8, `${bpm} BPM`);
-  }
+  for (const bpm of [140, 160, 168]) assert.equal(chart(bpm, ROCK)[3].length, 8, `${bpm} BPM`);
 });
 
 test('a tom fill inside a groove gets no snare that was not played', () => {
@@ -114,7 +108,6 @@ test('a tom fill inside a groove gets no snare that was not played', () => {
     beats: Array.from({ length: 33 }, (_, i) => 0.5 + i * 4 * step),
     downbeats: Array.from({ length: 8 }, (_, b) => 0.5 + b * 16 * step),
     duration,
-    laneCount: 5,
   }).stems.drums!;
   const at = 0.5 + (3 * 16 + 12) * step;
   assert.deepEqual(notes.filter((n) => Math.abs(n.spotTime - at) < step / 2).map((n) => n.lane), [3]);
@@ -128,11 +121,9 @@ const chords = (bar: string[]) => {
 
 test('8th-note crash and kick chug off the beat above 120 BPM, and only there', () => {
   const stabs: Bar = [0, 2, 4, 6, 8, 10, 12, 14].flatMap((at): Bar => [[at, KICK], [at, 49]]);
-  for (const lanes of [4, 5] as LaneCount[]) {
-    const fast = chart(140, stabs, lanes)[3];
-    assert.deepEqual(chords(fast), [0, 4, 8, 12]);
-    // The off-beat keeps the crash: every 8th still has a note.
-    assert.ok(fast.includes(`2:${lanes - 1}`), fast.join(' '));
-    assert.equal(chords(chart(110, stabs, lanes)[3]).length, 8);
-  }
+  const fast = chart(140, stabs)[3];
+  assert.deepEqual(chords(fast), [0, 4, 8, 12]);
+  // The off-beat keeps the crash: every 8th still has a note.
+  assert.ok(fast.includes('2:3'), fast.join(' '));
+  assert.equal(chords(chart(110, stabs)[3]).length, 8);
 });

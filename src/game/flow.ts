@@ -30,8 +30,8 @@ export interface Flow extends FlowKeys {
 
 export const NO_FLOW: Flow = { times: [], values: [], cues: [] };
 
-/** How much a chorus adds, per tier. Harder charts lean in a little further. */
-const AMOUNT: Record<1 | 2 | 3, number> = { 1: 0.1, 2: 0.13, 3: 0.16 };
+/** How much a chorus adds to the baseline scroll speed. */
+const CHORUS_AMOUNT = 0.1;
 
 /** Share of the chorus amount each section gets. */
 const WEIGHT: Record<SongSection['label'], number> = {
@@ -142,8 +142,7 @@ export function buildFlow(song: HighwaySong): Flow {
     steady.push(blocks[i]);
   }
 
-  const amount = AMOUNT[song.tier ?? 1];
-  const value = (weight: number) => Number((1 + weight * amount).toFixed(3));
+  const value = (weight: number) => Number((1 + weight * CHORUS_AMOUNT).toFixed(3));
   const times: number[] = [0];
   const values: number[] = [value(steady[0]?.weight ?? 0)];
   const cues: FlowCue[] = [];

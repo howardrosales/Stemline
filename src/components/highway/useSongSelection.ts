@@ -1,24 +1,19 @@
 import { MouseEvent, useCallback } from 'react';
 import type { PlayableSongBundle, RealStemSongBundle } from '../../model/bundle';
-import { chooseTier } from '../../game/meta/tierPrefs';
-import type { Tier } from '../../game/tiers';
 import type { BundleDecode } from './useBundleDecode';
 import type { EngineRefs } from './useEngineRefs';
 import type { LibraryStore } from './useLibraryStore';
-import type { PlayerSettings } from './usePlayerSettings';
 
 interface SongSelectionOptions {
   refs: EngineRefs;
   library: LibraryStore;
-  settings: PlayerSettings;
   bundles: BundleDecode;
 }
 
 /** The song menu's side of the game: choosing a song and previewing it. */
-export function useSongSelection({ refs, library, settings, bundles }: SongSelectionOptions) {
+export function useSongSelection({ refs, library, bundles }: SongSelectionOptions) {
   const { session, bundleRef } = refs;
   const { selectionTickRef } = library;
-  const { arranged, commitTierPrefs, tierPrefsRef } = settings;
   const { selectBundle, claimDecode, clearDecodeStatus, decode, debouncePreview } = bundles;
 
   const selectAndPreviewBundle = useCallback(
@@ -72,20 +67,10 @@ export function useSongSelection({ refs, library, settings, bundles }: SongSelec
     [bundleRef, selectAndPreviewBundle, selectionTickRef]
   );
 
-  /** The player picked a tier. On the menu the preview highway shows it at once. */
-  const handleChooseTier = useCallback(
-    (bundle: PlayableSongBundle, tier: Tier) => {
-      commitTierPrefs(chooseTier(tierPrefsRef.current, bundle.song.id, tier));
-      if (bundleRef.current.song.id === bundle.song.id) session.showChart(arranged(bundle));
-    },
-    [arranged, bundleRef, commitTierPrefs, session, tierPrefsRef]
-  );
-
   return {
     selectAndPreviewBundle,
     handlePreviewIconClick,
     handleRowSelectClick,
-    handleChooseTier,
   };
 }
 

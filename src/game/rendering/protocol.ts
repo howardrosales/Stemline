@@ -1,5 +1,5 @@
 import type { FlowKeys } from '../flow';
-import { GamePhase, LaneCount, StemId } from '../types';
+import { GamePhase, StemId } from '../types';
 import type { RoadImpact, RoadSignals } from './roadProgress';
 import type { RoadSong } from './roadStyle';
 
@@ -18,7 +18,6 @@ export function statusStringToCode(status: string | undefined): number {
 export interface SerializableSongPayload {
   id: string;
   duration: number;
-  nativeLaneCount: LaneCount;
   beats: number[];
   downbeats: number[];
   stems: Record<
@@ -36,7 +35,6 @@ export interface SerializableSongPayload {
 export interface RenderFrameSnapshot {
   phase: GamePhase;
   activeStem: StemId;
-  laneCount: LaneCount;
   scrollSpeed: number;
   songTime: number;
   ducked: boolean;
@@ -65,7 +63,7 @@ export type WorkerInMessage =
   | { type: 'setSong'; song: SerializableSongPayload }
   | { type: 'flow'; flow: FlowKeys | null }
   | { type: 'frame'; snapshot: RenderFrameSnapshot }
-  | { type: 'burst'; lane: number; laneCount: number }
+  | { type: 'burst'; lane: number }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }
   | { type: 'flare' }
   | { type: 'roadSong'; song: RoadSong | null }

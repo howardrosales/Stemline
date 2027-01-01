@@ -1,4 +1,4 @@
-import { HighwaySong, LaneCount, SPATIAL_STEM_ORDER, StemId } from '../types';
+import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
 import { SerializableSongPayload } from './protocol';
 
 export interface StemRenderIndex {
@@ -20,7 +20,6 @@ export interface StemRenderIndex {
 export interface SongRenderIndex {
   id: string;
   duration: number;
-  nativeLaneCount: LaneCount;
   beatCount: number;
   beats: Float64Array;
   beatIsDownbeat: Uint8Array;
@@ -131,7 +130,6 @@ export function buildSongRenderIndex(
   return {
     id: song.id,
     duration: song.duration,
-    nativeLaneCount: song.nativeLaneCount ?? 5,
     beatCount,
     beats,
     beatIsDownbeat,
@@ -153,7 +151,6 @@ export function serializeSongForWorker(song: HighwaySong): SerializableSongPaylo
   return {
     id: song.id,
     duration: song.duration,
-    nativeLaneCount: song.nativeLaneCount ?? 5,
     beats: song.beats,
     downbeats: song.downbeats,
     stems,

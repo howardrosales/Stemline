@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import { X } from 'lucide-react';
 import { ScrollPrefs, forgetSongSpeed } from '../../game/meta/scrollSpeed';
-import type { EngineState, GamePhase, LaneCount } from '../../game/types';
+import type { EngineState, GamePhase } from '../../game/types';
 import { KaggleNotebookSection } from './KaggleNotebookSection';
 
 interface SettingsModalProps {
@@ -11,7 +11,6 @@ interface SettingsModalProps {
   scrollSpeed: number;
   scrollPrefs: ScrollPrefs;
   scrollPrefsRef: RefObject<ScrollPrefs>;
-  laneCount: LaneCount;
   inputOffsetMs: number;
   latencySync: boolean;
   latencyMs: number | undefined;
@@ -19,7 +18,6 @@ interface SettingsModalProps {
   sectionFlow: boolean;
   commitScrollPrefs: (next: ScrollPrefs) => void;
   onScrollSpeed: (speed: number) => void;
-  onLaneCount: (count: LaneCount) => void;
   onInputOffset: (ms: number) => void;
   onToggleLatencySync: () => void;
   onToggleVenueMotion: () => void;
@@ -36,7 +34,6 @@ export function SettingsModal({
   scrollSpeed,
   scrollPrefs,
   scrollPrefsRef,
-  laneCount,
   inputOffsetMs,
   latencySync,
   latencyMs,
@@ -44,7 +41,6 @@ export function SettingsModal({
   sectionFlow,
   commitScrollPrefs,
   onScrollSpeed,
-  onLaneCount,
   onInputOffset,
   onToggleLatencySync,
   onToggleVenueMotion,
@@ -131,29 +127,6 @@ export function SettingsModal({
                     : 'Go back to per-song speeds'}
                 </button>
               </div>
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-2 text-xs font-medium text-[#F4F2ED]/85">Lanes</div>
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0C0F14] p-1">
-              {([4, 5] as const).map((count) => {
-                const selected = laneCount === count;
-                return (
-                  <button
-                    key={count}
-                    type="button"
-                    onClick={() => onLaneCount(count)}
-                    className={`min-h-[40px] rounded-md text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                      selected
-                        ? 'bg-[#232934] text-[#F4F2ED]'
-                        : 'text-[#F4F2ED]/55 hover:text-[#F4F2ED]'
-                    }`}
-                  >
-                    {count} lanes
-                  </button>
-                );
-              })}
             </div>
           </div>
 

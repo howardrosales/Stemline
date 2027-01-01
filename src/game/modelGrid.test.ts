@@ -73,20 +73,18 @@ function skank(): Float32Array {
   }
   return pcm;
 }
-const chart = (beats: number[] | undefined, laneCount: 4 | 5 = 4) =>
+const chart = (beats: number[] | undefined) =>
   chartSongFromAudio({
     pcm: { guitar: skank() }, events: {}, bpm: 90, beats,
-    downbeats: grid(0, 9, 4 * BEAT), duration: DURATION, laneCount,
+    downbeats: grid(0, 9, 4 * BEAT), duration: DURATION,
   });
 
-test("the model's beats put the grid on the real beat, at both lane counts", () => {
-  for (const lanes of [4, 5] as const) {
-    const out = chart(grid(0, 36, BEAT), lanes);
-    assert.equal(out.grid, 'model');
-    assert.ok(out.beats.every((b) => Math.abs(b / BEAT - Math.round(b / BEAT)) * BEAT < 0.04));
-    assert.ok(out.downbeats.every((d) => Math.abs(d / (4 * BEAT) - Math.round(d / (4 * BEAT))) < 0.02));
-    assert.ok(out.stems.guitar!.length > 20);
-  }
+test("the model's beats put the grid on the real beat", () => {
+  const out = chart(grid(0, 36, BEAT));
+  assert.equal(out.grid, 'model');
+  assert.ok(out.beats.every((b) => Math.abs(b / BEAT - Math.round(b / BEAT)) * BEAT < 0.04));
+  assert.ok(out.downbeats.every((d) => Math.abs(d / (4 * BEAT) - Math.round(d / (4 * BEAT))) < 0.02));
+  assert.ok(out.stems.guitar!.length > 20);
 });
 
 test('a model tempo that does not fit the audio is ignored', () => {
@@ -171,26 +169,20 @@ test('an odd bar in a very fast song moves the halved pulse with the downbeats',
 });
 
 /* Strummed 8ths through a tempo change, as audio. */
-test('a song that changes tempo is charted on the model grid at both lane counts', () => {
+test('a song that changes tempo is charted on the model grid', () => {
   const song = stretches([90, 40], [140, 56]);
   const pcm = new Float32Array(Math.ceil((song.end + 0.5) * SR));
   for (const t of song.beats) {
     const at = Math.round(t * SR);
     for (let i = 0; i < 0.18 * SR; i++) pcm[at + i] += 0.4 * Math.exp(-i / (0.04 * SR)) * Math.sin((2 * Math.PI * 220 * i) / SR);
   }
-  const charts = ([4, 5] as const).map((laneCount) =>
-    chartSongFromAudio({
-      pcm: { guitar: pcm }, events: {}, bpm: 90, beats: frames(song.beats),
-      downbeats: frames(everyFourth(song.beats)), duration: pcm.length / SR, laneCount,
-    }));
-  for (const out of charts) {
-    assert.equal(out.grid, 'model');
-    assert.ok(covered(song.beats, out.beats) > 0.95);
-    assert.ok(covered(song.beats, out.stems.guitar!.map((n) => n.spotTime)) > 0.9, 'a note on every strum');
-  }
-  // The tempo map does not depend on the lane count.
-  assert.deepEqual(charts[0].beats, charts[1].beats);
-  assert.deepEqual(charts[0].downbeats, charts[1].downbeats);
+  const out = chartSongFromAudio({
+    pcm: { guitar: pcm }, events: {}, bpm: 90, beats: frames(song.beats),
+    downbeats: frames(everyFourth(song.beats)), duration: pcm.length / SR,
+  });
+  assert.equal(out.grid, 'model');
+  assert.ok(covered(song.beats, out.beats) > 0.95);
+  assert.ok(covered(song.beats, out.stems.guitar!.map((n) => n.spotTime)) > 0.9, 'a note on every strum');
 });
 
 test('a short double-time stretch does not double the tempo of a slow song', () => {

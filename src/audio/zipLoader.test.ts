@@ -239,7 +239,7 @@ test('importStemlineBatch skips duplicate track names matching existing uploads 
   ]);
 
   const file = new File([zipBuf], 'stemline_batch.zip', { type: 'application/zip' });
-  const res = await importStemlineBatch([file], 4, undefined, {
+  const res = await importStemlineBatch([file], undefined, {
     existingTitles: ['existing track'],
   });
   assert.equal(res.bundles.length, 1);
@@ -247,7 +247,7 @@ test('importStemlineBatch skips duplicate track names matching existing uploads 
   assert.equal(res.duplicates.length, 2);
 
   // Uploading the exact same batch again should skip everything cleanly without throwing
-  const second = await importStemlineBatch([file], 4, undefined, {
+  const second = await importStemlineBatch([file], undefined, {
     existingTitles: ['Existing Track', 'Fresh Song'],
   });
   assert.equal(second.bundles.length, 0);

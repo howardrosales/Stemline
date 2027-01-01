@@ -140,9 +140,8 @@ export class RoadGrowth {
   note(ev: EngineFeedbackEvent, grade: number): void {
     if (ev.type === 'hit' || ev.type === 'hold_start') {
       for (const lane of ev.lanes) {
-        // Lane 2 sits in the middle of a 5-lane road, so it feeds both sides.
-        if (lane <= 2) this.leftHits += 1;
-        if (lane >= 2) this.rightHits += 1;
+        if (lane < 2) this.leftHits += 1;
+        else this.rightHits += 1;
         this.lanes |= 1 << lane;
       }
       this.gradeSum += grade;

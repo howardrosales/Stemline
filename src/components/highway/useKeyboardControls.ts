@@ -9,13 +9,6 @@ const KEY_MAP_4: Record<string, number> = {
   KeyJ: 2,
   KeyK: 3,
 };
-const KEY_MAP_5: Record<string, number> = {
-  KeyD: 0,
-  KeyF: 1,
-  Space: 2,
-  KeyJ: 3,
-  KeyK: 4,
-};
 
 interface KeyboardControls {
   session: GameSession;
@@ -34,8 +27,8 @@ interface KeyboardControls {
 }
 
 /**
- * Keyboard bindings: osu!mania 4K (D F J K) & 5K (D F Space J K), 1-4 stem switch,
- * Esc/P/Space(4K) pause toggle, M mute, R restart.
+ * Keyboard bindings: 4K (D F J K), 1-4 stem switch,
+ * Esc/P/Space pause toggle, M mute, R restart.
  */
 export function useKeyboardControls({
   session,
@@ -133,7 +126,7 @@ export function useKeyboardControls({
         return;
       }
 
-      if (e.code === 'Space' && (s.phase === 'paused' || (s.phase === 'playing' && s.laneCount === 4))) {
+      if (e.code === 'Space' && (s.phase === 'paused' || s.phase === 'playing')) {
         e.preventDefault();
         togglePauseResume();
         return;
@@ -159,17 +152,15 @@ export function useKeyboardControls({
         }
       }
 
-      const laneMap = s.laneCount === 4 ? KEY_MAP_4 : KEY_MAP_5;
-      const lane = laneMap[e.code];
-      if (lane !== undefined && lane < s.laneCount && s.phase === 'playing') {
+      const lane = KEY_MAP_4[e.code];
+      if (lane !== undefined && s.phase === 'playing') {
         e.preventDefault();
         session.laneDown(lane, e.timeStamp);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      const laneMap = session.state.laneCount === 4 ? KEY_MAP_4 : KEY_MAP_5;
-      const lane = laneMap[e.code];
+      const lane = KEY_MAP_4[e.code];
       if (lane !== undefined) session.keyUp(lane, e.timeStamp);
     };
 

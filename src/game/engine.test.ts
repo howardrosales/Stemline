@@ -7,13 +7,11 @@ import {
   createInitialState,
   finalizeSongEnd,
   getAvailableStems,
-  getEffectiveLane,
   getSpawnStem,
   handleLanePress,
   handleLaneRelease,
   hasVisibleNotesForCountdown,
   projectTimeToDepth,
-  setLaneCount,
   shouldStartWithCountdown,
   switchStem,
   getStartLeadInSec,
@@ -21,14 +19,13 @@ import {
 } from './engine';
 import { DEMO_SONGS } from './demoSongs';
 import {
-  ChartNote,
   EngineState,
   HIT_WINDOW_EARLY,
   HIT_WINDOW_LATE,
   HOLD_TAIL_GRACE,
   HighwaySong,
+  LANE_COUNT,
   LANE_KEYS_4,
-  LANE_KEYS_5,
   SPATIAL_STEM_ORDER,
 } from './types';
 
@@ -48,7 +45,7 @@ function makeFixtureSong(): HighwaySong {
       drums: [
         { id: 'd1', stem: 'drums', spotTime: 1.0, lane: 0, type: 'tap', length: 0 },
         { id: 'd2', stem: 'drums', spotTime: 1.5, lane: 2, type: 'tap', length: 0 },
-        { id: 'd3', stem: 'drums', spotTime: 2.0, lane: 4, type: 'tap', length: 0 },
+        { id: 'd3', stem: 'drums', spotTime: 2.0, lane: 3, type: 'tap', length: 0 },
       ],
       bass: [
         { id: 'b1', stem: 'bass', spotTime: 1.0, lane: 1, type: 'hold', length: 1.0 },
@@ -58,7 +55,7 @@ function makeFixtureSong(): HighwaySong {
         { id: 'g1', stem: 'guitar', spotTime: 1.0, lane: 1, type: 'tap', length: 0 },
         { id: 'g2', stem: 'guitar', spotTime: 1.0, lane: 3, type: 'tap', length: 0 },
         { id: 'g3', stem: 'guitar', spotTime: 2.0, lane: 2, type: 'hold', length: 0.8 },
-        { id: 'g4', stem: 'guitar', spotTime: 2.0, lane: 4, type: 'hold', length: 0.8 },
+        { id: 'g4', stem: 'guitar', spotTime: 2.0, lane: 3, type: 'hold', length: 0.8 },
       ],
       piano: [],
     },
@@ -73,7 +70,7 @@ test('presence rule only includes stems with notes and spawns on busiest stem in
 
 test('a tap with no note is a bad strum that cuts the part but counts no miss', () => {
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
 
   const { state: next, events } = handleLanePress(state, 3, 1.0);
@@ -85,7 +82,7 @@ test('a tap with no note is a bad strum that cuts the part but counts no miss', 
 
 test('missing a note ducks the active stem and hitting the next note restores it', () => {
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
 
   // Miss d1 (at 1.0s)
@@ -103,7 +100,7 @@ test('missing a note ducks the active stem and hitting the next note restores it
 
 test('only the part being played can be cut; a part you leave rejoins the mix', () => {
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
   state = advancePlayback(state, 1.25).state;
   assert.equal(state.stems.drums.ducked, true);
@@ -123,7 +120,7 @@ test('only the part being played can be cut; a part you leave rejoins the mix', 
 
 test('extra fingers and taps during a sustain are not bad strums', () => {
   const song = makeFixtureSong();
-  const start: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  const start: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
 
   const first = handleLanePress(start, 1, 1.0);
   const second = handleLanePress(first.state, 1, 1.02);
@@ -140,7 +137,7 @@ test('extra fingers and taps during a sustain are not bad strums', () => {
 
 test('notes struck together need a press each', () => {
   const song = makeFixtureSong();
-  let state = { ...createInitialState(song, 5, 1.0), phase: 'playing' as const };
+  let state = { ...createInitialState(song, 1.0), phase: 'playing' as const };
   // activeStem spawns on guitar
   const { state: next, events } = handleLanePress(state, 3, 1.01);
   assert.equal(events[0].type, 'hit');
@@ -151,7 +148,7 @@ test('notes struck together need a press each', () => {
 
 test('holds complete when held through tail and fail + duck when released early', () => {
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'bass').state;
 
   // Start hold b1 (1.0 -> 2.0)
@@ -176,7 +173,7 @@ test('holds complete when held through tail and fail + duck when released early'
 
 test('switching stem mid-hold fails the hold but the part left behind keeps playing', () => {
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'bass').state;
 
   const started = handleLanePress(state, 1, 1.0);
@@ -191,23 +188,10 @@ test('switching stem mid-hold fails the hold but the part left behind keeps play
 
 test('cannot switch to an absent stem chip', () => {
   const song = makeFixtureSong();
-  const state = { ...createInitialState(song, 5, 1.0), phase: 'playing' as const };
+  const state = { ...createInitialState(song, 1.0), phase: 'playing' as const };
   const result = switchStem(state, 'piano');
   assert.equal(result.state.activeStem, state.activeStem);
   assert.equal(result.events.length, 0);
-});
-
-test('4-lane remap clamps cleanly and stays ordered left-to-right', () => {
-  assert.equal(getEffectiveLane(0, 4), 0);
-  assert.equal(getEffectiveLane(1, 4), 1);
-  assert.equal(getEffectiveLane(2, 4), 1);
-  assert.equal(getEffectiveLane(3, 4), 2);
-  assert.equal(getEffectiveLane(4, 4), 3);
-
-  const song = makeFixtureSong();
-  const state = setLaneCount(createInitialState(song, 5, 1.0), 4);
-  assert.equal(state.laneCount, 4);
-  assert.equal(state.pressedLanes.length, 4);
 });
 
 test('perspective projection is true 1/Z pinhole, smooth at depth 1, and monotonic past camera', () => {
@@ -237,7 +221,7 @@ test('timing window is tightened to 75% (~101ms early/late, 120ms tail lift-off)
   assert.equal(HOLD_TAIL_GRACE, 0.12);
 
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
 
   // 120ms early used to hit under 135ms; now it is an empty tap
@@ -251,28 +235,27 @@ test('timing window is tightened to 75% (~101ms early/late, 120ms tail lift-off)
   assert.equal(validLate.state.stems.drums.noteStatus.d1, 'hit');
 });
 
-test('demo songs never put more than two notes on one instant', () => {
+test('demo songs never put more than two notes on one instant or collide on 4 lanes', () => {
   for (const bundle of DEMO_SONGS) {
     for (const stem of SPATIAL_STEM_ORDER) {
       const notes = bundle.song.stems[stem];
       for (const n of notes) {
+        assert.ok(n.lane >= 0 && n.lane < LANE_COUNT, `${bundle.song.id}/${stem} has out-of-range lane ${n.lane}`);
         const atTime = notes.filter((m) => Math.abs(m.spotTime - n.spotTime) <= 0.005);
         const where = `${bundle.song.id}/${stem} at ${n.spotTime.toFixed(3)}s`;
         assert.ok(atTime.length <= 2, `${where} has ${atTime.length} simultaneous notes`);
-        // Also ensure no two simultaneous notes collapse onto the same lane in 4-lane mode
-        const effLanes = atTime.map((m) => getEffectiveLane(m.lane, 4));
-        assert.equal(new Set(effLanes).size, effLanes.length, `${where} has colliding lanes in 4-lane mode`);
+        const lanes = atTime.map((m) => m.lane);
+        assert.equal(new Set(lanes).size, lanes.length, `${where} has colliding lanes in 4-lane mode`);
       }
     }
   }
 });
 test('default highway state uses 4 lanes, 0.8 scroll speed, and osu!mania key labels', () => {
   const s = createInitialState(makeFixtureSong());
-  assert.equal(s.laneCount, 4);
+  assert.equal(LANE_COUNT, 4);
   assert.equal(s.scrollSpeed, 0.8);
   assert.equal(s.pressedLanes.length, 4);
   assert.deepEqual([...LANE_KEYS_4], ['D', 'F', 'J', 'K']);
-  assert.deepEqual([...LANE_KEYS_5], ['D', 'F', 'SPC', 'J', 'K']);
 });
 
 test('shouldStartWithCountdown triggers only when notes are visible at t=0 on active stem', () => {
@@ -343,7 +326,7 @@ test('hasVisibleNotesForCountdown checks pending and active notes at resume time
 
 test('finalizeSongEnd completes active holds and computeSongSummary reports misses per present stem', () => {
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 4, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
   // Advance past d1 (1.0s) so drums records 1 miss
   state = advancePlayback(state, 1.5).state;
@@ -372,7 +355,7 @@ test('finalizeSongEnd completes active holds and computeSongSummary reports miss
 
 test('events emit signed timingDelta and exact changedNotes deltas for O(1) renderer sync', () => {
   const song = makeFixtureSong();
-  let state: EngineState = { ...createInitialState(song, 4, 1.0), phase: 'playing' };
+  let state: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   state = switchStem(state, 'drums').state;
 
   // Early hit on d1 (spotTime 1.0, pressed at 0.94 -> delta ~ -0.06)
@@ -399,7 +382,7 @@ test('one hit restores a cut part, and a rest alone does not', () => {
       id: `r${i}`, stem: 'drums' as const, spotTime: t, lane: 0, type: 'tap' as const, length: 0,
     })),
   });
-  let state: ReturnType<typeof createInitialState> = { ...createInitialState(song, 4), phase: 'playing', activeStem: 'drums' };
+  let state: ReturnType<typeof createInitialState> = { ...createInitialState(song), phase: 'playing', activeStem: 'drums' };
   state = advancePlayback(state, 1.3).state;
   assert.equal(state.stems.drums.ducked, true);
   state = handleLanePress(state, 0, 2).state;
@@ -434,7 +417,7 @@ test('start countdown holds the highway with a run-up for charts that open at 0:
 });
 
 test('a sustain does not play itself out after a pause: it waits for a finger', () => {
-  const base: EngineState = { ...createInitialState(makeFixtureSong(), 5, 1.0), phase: 'playing' };
+  const base: EngineState = { ...createInitialState(makeFixtureSong(), 1.0), phase: 'playing' };
   const held = handleLanePress(switchStem(base, 'bass').state, 1, 1.0).state;
   const paused = clearAllPressedLanes(advancePlayback(held, 1.3).state);
 
@@ -454,7 +437,7 @@ test('two sustains struck together each need their own finger', () => {
   song.stems.bass = [0, 2].map((lane) => (
     { id: `h${lane}`, stem: 'bass', spotTime: 1, lane, type: 'hold', length: 1 }
   ));
-  const base: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
+  const base: EngineState = { ...createInitialState(song, 1.0), phase: 'playing' };
   const first = handleLanePress(switchStem(base, 'bass').state, 0, 1.0).state;
   const second = handleLanePress(first, 2, 1.02).state;
   const lifted = handleLaneRelease(second, 0, 1.3);
@@ -465,10 +448,10 @@ test('two sustains struck together each need their own finger', () => {
 
 /** The fixture's bass sustain, struck and still running. */
 function holdingBass() {
-  const start: EngineState = { ...createInitialState(makeFixtureSong(), 4, 1.0), phase: 'playing' };
+  const start: EngineState = { ...createInitialState(makeFixtureSong(), 1.0), phase: 'playing' };
   const state = switchStem(start, 'bass').state;
   const note = state.song.stems.bass[0];
-  const lane = getEffectiveLane(note.lane, 4, state.song.nativeLaneCount);
+  const lane = note.lane;
   return { state: handleLanePress(state, lane, note.spotTime).state, note, lane };
 }
 

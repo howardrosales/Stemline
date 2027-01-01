@@ -8,7 +8,7 @@ import type { SongChartInput, SongChartResult } from '../game/charter';
 import type { AnalysisJson } from '../game/charting';
 import type { SourceEvent } from '../game/charter/common';
 import { applyBounds } from '../game/songBounds';
-import { HighwaySong, LaneCount, SongSection, SPATIAL_STEM_ORDER, StemId } from '../game/types';
+import { HighwaySong, SongSection, SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { AudioSourceData, BACKING_IDS, BackingTracks } from '../model/bundle';
 
 import { CHARTER_VERSION, CHART_REVISION } from '../game/charter/charterVersion';
@@ -126,7 +126,6 @@ export async function measureSongBounds(
           bpm: song.bpm,
           downbeats: [],
           duration: song.duration,
-          laneCount: song.nativeLaneCount ?? 5,
           measureOnly: true,
         },
         reload
@@ -145,7 +144,6 @@ export async function applyAudioCharts(
   song: HighwaySong,
   audio: Partial<Record<StemId, AudioSourceData>>,
   events: Partial<Record<StemId, SourceEvent[]>>,
-  laneCount: LaneCount,
   backingTracks?: BackingTracks,
   /** The beat model's own output. A charted song's beats are not it. */
   timing?: ModelTiming
@@ -166,7 +164,6 @@ export async function applyAudioCharts(
           beats: timing?.beats,
           downbeats: timing?.downbeats ?? song.downbeats,
           duration: song.duration,
-          laneCount,
           backing,
           sections: song.sections,
           silences: timing?.heardSilence,
@@ -183,7 +180,6 @@ export async function applyAudioCharts(
       const charted: HighwaySong = {
         ...song,
         stems,
-        nativeLaneCount: laneCount,
         ...(result.beats.length ? { beats: result.beats, downbeats: result.downbeats, bpm: result.bpm } : {}),
         charterVersion: CHARTER_VERSION,
         chartRevision: CHART_REVISION,

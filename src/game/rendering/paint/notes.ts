@@ -1,5 +1,4 @@
 /** Draws the chart's notes: sustain ribbons, then gems on top. */
-import type { LaneCount } from '../../types';
 import type { HighwayGeometry } from '../geometry';
 import type { StemRenderIndex } from '../sceneBuilder';
 import type { AnyCanvasCtx } from './canvas';
@@ -14,8 +13,6 @@ export interface NoteDrawRequest {
   dropped: Uint8Array;
   songTime: number;
   lookahead: number;
-  laneCount: LaneCount;
-  nativeLaneCount: LaneCount;
   duckVisual: number;
   stageAlpha: number;
   isTitle: boolean;
@@ -45,8 +42,6 @@ export class NoteLayer {
       dropped: request.dropped,
       songTime,
       lookahead,
-      laneCount: request.laneCount,
-      nativeLaneCount: request.nativeLaneCount,
       stageAlpha: request.stageAlpha,
       isTitle: request.isTitle,
       dimFactor: 1 - request.duckVisual * 0.42,

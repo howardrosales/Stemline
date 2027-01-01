@@ -1,5 +1,5 @@
 /** The charting pipeline for one stem, from raw transcription to playable notes. */
-import type { ChartNote, StemId } from '../../types';
+import { LANE_COUNT, type ChartNote, type StemId } from '../../types';
 import { buildCandidates } from './candidates';
 import { resolveLaneCollisions } from './collisions';
 import { thinToDensity } from './density';
@@ -56,7 +56,7 @@ export function chartSingleStem(
   const thinned = thinToDensity(clusterByOnset(candidates), context);
   const resolved = resolveLaneCollisions(
     thinned,
-    config.laneCount,
+    LANE_COUNT,
     config.collisionGapMs,
     spots,
     config.holdMinMs,

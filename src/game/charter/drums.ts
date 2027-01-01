@@ -19,9 +19,9 @@ import { easeRolls, thinDrumStrikes } from './drumPlayability';
 import { localPeriods, steadyTimes } from './feel';
 import { applyTranscription } from './drumTranscription';
 
-/** Lane layout. With 4 lanes toms and crashes share the right lane. */
-export function drumLanes(laneCount: number) {
-  return { kick: 0, snare: 1, hat: 2, tom: 3, crash: laneCount >= 5 ? 4 : 3 };
+/** 4-lane drum layout; toms and crashes share the right lane. */
+export function drumLanes(_laneCount?: number) {
+  return { kick: 0, snare: 1, hat: 2, tom: 3, crash: 3 };
 }
 export type DrumKind = 'kick' | 'snare' | 'hat' | 'tom' | 'crash';
 type Kind = DrumKind;

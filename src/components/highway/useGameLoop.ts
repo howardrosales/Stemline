@@ -52,7 +52,7 @@ export function useGameLoop({
     renderer.setMotion(venueMotionRef.current);
     renderer.setFlowSource(flowOf);
 
-    document.body.dataset.lanes = String(session.state.laneCount);
+    document.body.dataset.lanes = '4';
     syncBodyState(session.state.phase);
 
     // ?autostart=1 support for direct entry / automated verification

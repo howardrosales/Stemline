@@ -14,7 +14,7 @@ interface Pluck {
 }
 
 /** A plucked bass line that fades as a real string does, charted at `bpm`. */
-function chart(bpm: number, bar: Pluck[], { tau = 1.2, transcribed = true, lanes = 5 as 4 | 5 } = {}) {
+function chart(bpm: number, bar: Pluck[], { tau = 1.2, transcribed = true } = {}) {
   const beat = 60 / bpm;
   const bars = 8;
   const duration = 4 + bars * 4 * beat;
@@ -40,7 +40,6 @@ function chart(bpm: number, bar: Pluck[], { tau = 1.2, transcribed = true, lanes
     beats: Array.from({ length: Math.floor(duration / beat) }, (_, i) => (2 % beat) + i * beat),
     downbeats: Array.from({ length: bars + 1 }, (_, i) => 2 + i * 4 * beat),
     duration,
-    laneCount: lanes,
   }).stems.bass!;
   return { notes, beat };
 }
@@ -49,11 +48,9 @@ const whole: Pluck[] = [{ b: 0, len: 4, pitch: 33 }];
 
 test('a fading whole note is held to its end, at any tempo', () => {
   for (const bpm of [80, 120, 170]) {
-    for (const lanes of [4, 5] as const) {
-      const { notes, beat } = chart(bpm, whole, { lanes });
-      assert.equal(notes.length, 8);
-      for (const n of notes) assert.ok(n.length >= 3.4 * beat && n.length < 4 * beat, `${bpm}: ${n.length / beat}`);
-    }
+    const { notes, beat } = chart(bpm, whole);
+    assert.equal(notes.length, 8);
+    for (const n of notes) assert.ok(n.length >= 3.4 * beat && n.length < 4 * beat, `${bpm}: ${n.length / beat}`);
   }
 });
 

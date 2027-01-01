@@ -47,9 +47,9 @@ const NO_RETURN = 1;
 const NEW_SHAPE = 2;
 
 /** One thumb on each side, low to high. */
-const SHAPES = { 4: [[0, 2], [1, 2], [1, 3]], 5: [[0, 3], [1, 3], [1, 4]] } as const;
+const SHAPES: ReadonlyArray<readonly [number, number]> = [[0, 2], [1, 2], [1, 3]];
 /** Both hands full: the widest shape there is. */
-const WIDE = { 4: [0, 3], 5: [0, 4] } as const;
+const WIDE: readonly [number, number] = [0, 3];
 
 interface State {
   lanes: readonly number[];
@@ -135,8 +135,7 @@ export function pianoLanes(
   patterns?: PatternBars,
 ): number[][] {
   if (!hits.length) return [];
-  const size = laneCount >= 5 ? 5 : 4;
-  const shapes = SHAPES[size];
+  const shapes = SHAPES;
 
   // Where a chord's height puts it among the shapes.
   const byRange = (pitch: number) => Math.round((home(pitch) / (laneCount - 1)) * (shapes.length - 1));
@@ -157,7 +156,7 @@ export function pianoLanes(
       const at = h.root < 0 ? 1 : home(h.root);
       return Array.from({ length: laneCount }, (_, lane) => ({ lanes: [lane], own: REGISTER * Math.abs(lane - at) }));
     }
-    if (h.full) return [{ lanes: WIDE[size], own: 0 }];
+    if (h.full) return [{ lanes: WIDE, own: 0 }];
     const want = heightOf(h.root);
     const was = used.get(chordOf(h));
     return shapes.map((lanes, n) => ({

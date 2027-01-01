@@ -85,7 +85,6 @@ export function buildChartFromAnalysis(
     title: options.title ?? 'Imported Track',
     bpm,
     duration,
-    nativeLaneCount: config.laneCount,
     beats,
     downbeats,
     sections: context.sections as SongSection[],

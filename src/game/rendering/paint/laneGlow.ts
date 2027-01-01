@@ -1,5 +1,5 @@
 /** Pre-baked soft columns that light a lane when it is pressed or hit. */
-import type { LaneCount } from '../../types';
+import { LANE_COUNT } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { laneRgba } from '../palette';
 import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx, trapezoidQuadPath } from './canvas';
@@ -26,8 +26,8 @@ export class LaneGlowOverlays {
     this.layers = [];
   }
 
-  ensure(g: HighwayGeometry, laneCount: LaneCount, layout: LaneLayoutCache): void {
-    if (!this.stale && this.layers.length === laneCount) return;
+  ensure(g: HighwayGeometry, layout: LaneLayoutCache): void {
+    if (!this.stale && this.layers.length === LANE_COUNT) return;
     this.stale = false;
     this.layers = [];
 
@@ -36,7 +36,7 @@ export class LaneGlowOverlays {
     const boxH = Math.max(1, Math.ceil(glowBotY - glowTopY));
     const judgeStop = Math.min(0.95, Math.max(0.4, (g.judgeY + 30 - glowTopY) / boxH));
 
-    for (let i = 0; i < laneCount; i++) {
+    for (let i = 0; i < LANE_COUNT; i++) {
       const topL = layout.topEdges[i];
       const topR = layout.topEdges[i + 1];
       const botL = layout.botEdges[i];
@@ -64,8 +64,8 @@ export class LaneGlowOverlays {
     }
   }
 
-  draw(ctx: AnyCanvasCtx, laneCount: number, pressedMask: number, laneGlow: Float32Array): void {
-    for (let i = 0; i < laneCount; i++) {
+  draw(ctx: AnyCanvasCtx, pressedMask: number, laneGlow: Float32Array): void {
+    for (let i = 0; i < LANE_COUNT; i++) {
       const pressed = (pressedMask & (1 << i)) !== 0;
       const glow = laneGlow[i];
       if (!pressed && !(glow > 0.015)) continue;

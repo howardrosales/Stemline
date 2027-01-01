@@ -12,18 +12,11 @@ import type { Slot } from './pitched';
 
 /**
  * The chord ladder, lowest first: every step up sits further right than the one
- * before, so a rising progression climbs the highway. Entry `i` on 4 lanes is
- * the same chord as entry `i` on 5 (`laneLayout.ts`).
+ * before, so a rising progression climbs the 4-lane highway.
  */
-export const CHORD_SHAPES: Readonly<Record<4 | 5, ReadonlyArray<readonly [number, number]>>> = {
-  4: [[0, 1], [0, 2], [1, 2], [1, 3], [2, 3]],
-  5: [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4]],
-};
-/** The shapes of charts made before `GUITAR_LADDER_REVISION`, for their other-lane-count view. */
-export const OLD_CHORD_SHAPES: typeof CHORD_SHAPES = {
-  4: [[0, 2], [1, 2], [0, 3], [1, 3]],
-  5: [[0, 2], [1, 3], [0, 4], [2, 4]],
-};
+export const CHORD_SHAPES: ReadonlyArray<readonly [number, number]> = [
+  [0, 1], [0, 2], [1, 2], [1, 3], [2, 3],
+];
 /** Which rungs a song with this many chords uses: spread out, so a change is easy to see. */
 const RUNGS: ReadonlyArray<readonly number[]> = [[], [1], [1, 3], [0, 2, 4], [0, 1, 3, 4], [0, 1, 2, 3, 4]];
 
@@ -36,9 +29,9 @@ const RUNGS: ReadonlyArray<readonly number[]> = [[], [1], [1, 3], [0, 2, 4], [0,
  */
 export function chordShapeMap(
   strokes: ReadonlyArray<{ root: number }>,
-  laneCount: number,
+  _laneCount?: number,
 ): Map<number, readonly [number, number]> {
-  const all = CHORD_SHAPES[laneCount >= 5 ? 5 : 4];
+  const all = CHORD_SHAPES;
   const classes = strokes.filter((s) => s.root >= 0).map((s) => s.root % 12);
   const pitches = new Map<number, number[]>();
   for (const s of strokes) {

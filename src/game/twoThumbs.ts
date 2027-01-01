@@ -7,7 +7,7 @@
  *   - A sustain is shortened (or becomes a tap) only when nothing else works:
  *     a third thumb would be needed, or every next note sits on its lane.
  */
-import { ChartNote, HighwaySong, LaneCount, SPATIAL_STEM_ORDER } from './types';
+import { ChartNote, HighwaySong, SPATIAL_STEM_ORDER } from './types';
 
 /** Time a thumb needs between letting go of a sustain and its next note. */
 export const THUMB_RELEASE_SEC = 0.07;
@@ -44,11 +44,7 @@ function oneNote(line: readonly ChartNote[], heldLane: number): ChartNote {
   return line.reduce((best, n) => (score(n) > score(best) ? n : best));
 }
 
-/**
- * `_nativeLaneCount` is kept for callers: lanes are judged as charted, because
- * the other lane count is laid out (and passed through here) by `laneLayout.ts`.
- */
-export function enforceTwoThumbs(notes: readonly ChartNote[], _nativeLaneCount?: LaneCount): ChartNote[] {
+export function enforceTwoThumbs(notes: readonly ChartNote[]): ChartNote[] {
   const sorted = notes.map((n) => ({ ...n })).sort((a, b) => a.spotTime - b.spotTime || a.lane - b.lane);
   const result: ChartNote[] = [];
   let held: ChartNote[] = [];
@@ -108,7 +104,7 @@ export function enforceTwoThumbs(notes: readonly ChartNote[], _nativeLaneCount?:
 export function makeTwoThumbPlayable(song: HighwaySong): HighwaySong {
   const stems = { ...song.stems };
   for (const stem of SPATIAL_STEM_ORDER) {
-    stems[stem] = enforceTwoThumbs(stems[stem], song.nativeLaneCount ?? 5);
+    stems[stem] = enforceTwoThumbs(stems[stem]);
   }
   return { ...song, stems };
 }

@@ -2,9 +2,37 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildFlow, flowAt, NO_FLOW } from './flow';
 import { DEMO_SONGS } from './demoSongs';
-import { seededChart } from './tierFixture';
+import type { HighwaySong } from './types';
 
-const { song } = seededChart(2, 120, 4); // intro verse CHORUS verse CHORUS outro, 16 s each
+const song: HighwaySong = {
+  id: 'flow-test',
+  title: 'Flow Test',
+  bpm: 120,
+  duration: 96,
+  beats: Array.from({ length: 192 }, (_, i) => i * 0.5),
+  downbeats: Array.from({ length: 48 }, (_, i) => i * 2),
+  sections: [
+    { start: 0, end: 16, label: 'intro' },
+    { start: 16, end: 32, label: 'verse' },
+    { start: 32, end: 48, label: 'chorus' },
+    { start: 48, end: 64, label: 'verse' },
+    { start: 64, end: 80, label: 'chorus' },
+    { start: 80, end: 96, label: 'outro' },
+  ],
+  stems: {
+    drums: Array.from({ length: 96 }, (_, i) => ({
+      id: `d${i}`,
+      stem: 'drums',
+      spotTime: i,
+      lane: i % 4,
+      type: 'tap',
+      length: 0,
+    })),
+    bass: [],
+    guitar: [],
+    piano: [],
+  },
+};
 
 test('a chorus is faster, the last one most; verse is exactly the player speed', () => {
   const flow = buildFlow(song);
@@ -18,19 +46,16 @@ test('a chorus is faster, the last one most; verse is exactly the player speed',
 });
 
 test('the change is eased in before the downbeat, never jumps and stays gentle', () => {
-  for (const tier of [undefined, 2, 3] as const) {
-    const flow = buildFlow({ ...song, tier });
-    assert.equal(flowAt(flow, 32), flowAt(flow, 40), 'full speed by the chorus downbeat');
-    assert.ok(flowAt(flow, 31) > 1 && flowAt(flow, 31) < flowAt(flow, 32));
-    let prev = flowAt(flow, 0);
-    for (let t = 0; t <= song.duration; t += 1 / 60) {
-      const now = flowAt(flow, t);
-      assert.ok(Math.abs(now - prev) < 0.004, `jump at ${t}`);
-      assert.ok(now > 0.88 && now < 1.2);
-      prev = now;
-    }
+  const flow = buildFlow(song);
+  assert.equal(flowAt(flow, 32), flowAt(flow, 40), 'full speed by the chorus downbeat');
+  assert.ok(flowAt(flow, 31) > 1 && flowAt(flow, 31) < flowAt(flow, 32));
+  let prev = flowAt(flow, 0);
+  for (let t = 0; t <= song.duration; t += 1 / 60) {
+    const now = flowAt(flow, t);
+    assert.ok(Math.abs(now - prev) < 0.004, `jump at ${t}`);
+    assert.ok(now > 0.88 && now < 1.2);
+    prev = now;
   }
-  assert.ok(flowAt(buildFlow({ ...song, tier: 3 }), 40) > flowAt(buildFlow(song), 40));
 });
 
 test('without sections it follows how busy the chart is, or stays still', () => {

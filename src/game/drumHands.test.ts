@@ -6,8 +6,6 @@ import { highTomTest, padsFor, ridingCrashLines, singleNoteFills } from './chart
 import { CHART_REVISION, HAND_DRUMS_REVISION } from './charter/charterVersion';
 import { drumLanes, DrumKind } from './charter/drums';
 import { drumThumbs } from './charter/drumPlayability';
-import { arrangements } from './tiers';
-import type { ChartNote, HighwaySong, LaneCount } from './types';
 
 const SR = 22050;
 const KICK = 36;
@@ -52,7 +50,7 @@ function render(events: Array<{ onset: number; class: number }>, duration: numbe
 }
 
 /** Each bar as a map of 16th -> lanes, lowest first. */
-function chart(bpm: number, bars: Bar[], laneCount: LaneCount): Array<Record<number, number[]>> {
+function chart(bpm: number, bars: Bar[]): Array<Record<number, number[]>> {
   const step = 60 / bpm / 4;
   const lead = 0.5;
   const events = bars
@@ -66,7 +64,6 @@ function chart(bpm: number, bars: Bar[], laneCount: LaneCount): Array<Record<num
     beats: Array.from({ length: bars.length * 4 + 1 }, (_, i) => lead + i * 4 * step),
     downbeats: bars.map((_, b) => lead + b * 16 * step),
     duration,
-    laneCount,
   }).stems.drums!;
   const out = bars.map((): Record<number, number[]> => ({}));
   for (const n of notes) {
@@ -83,18 +80,16 @@ const ROCK: Bar = [...HATS, [0, KICK], [4, SNARE], [8, KICK], [12, SNARE]];
 const times = <T>(n: number, x: T) => Array.from({ length: n }, () => x);
 
 test('a two-pad hit is one piece for each thumb', () => {
-  for (const count of [4, 5] as LaneCount[]) {
-    const pads = drumLanes(count);
-    const all: DrumKind[] = ['kick', 'snare', 'hat', 'tom', 'crash'];
-    for (let mask = 1; mask < 32; mask++) {
-      const kinds = new Set(all.filter((_, k) => mask & (1 << k)));
-      for (const high of [false, true]) {
-        const lanes = padsFor(kinds, pads, high);
-        assert.ok(lanes.length === 1 || lanes.length === 2);
-        if (lanes.length === 2) {
-          assert.equal(drumThumbs([lanes[0]]), 1, `${[...kinds]} left`);
-          assert.equal(drumThumbs([lanes[1]]), 2, `${[...kinds]} right`);
-        }
+  const pads = drumLanes();
+  const all: DrumKind[] = ['kick', 'snare', 'hat', 'tom', 'crash'];
+  for (let mask = 1; mask < 32; mask++) {
+    const kinds = new Set(all.filter((_, k) => mask & (1 << k)));
+    for (const high of [false, true]) {
+      const lanes = padsFor(kinds, pads, high);
+      assert.ok(lanes.length === 1 || lanes.length === 2);
+      if (lanes.length === 2) {
+        assert.equal(drumThumbs([lanes[0]]), 1, `${[...kinds]} left`);
+        assert.equal(drumThumbs([lanes[1]]), 2, `${[...kinds]} right`);
       }
     }
   }
@@ -102,9 +97,7 @@ test('a two-pad hit is one piece for each thumb', () => {
 
 test('kick and snare together are one snare, not two pads on the left', () => {
   const bar: Bar = [...ROCK, [4, KICK], [12, KICK]];
-  for (const lanes of [4, 5] as LaneCount[]) {
-    assert.deepEqual(chart(110, times(8, bar), lanes)[3][4], [1]);
-  }
+  assert.deepEqual(chart(110, times(8, bar))[3][4], [1]);
 });
 
 test('high toms take the lane left of the low ones, only when the kit has both', () => {
@@ -124,12 +117,10 @@ test('a fill steps down the lanes as single notes, all of them, with no kick cho
     ...([11, 12, 13].map((at) => [at, MID]) as Bar),
     [14, FLOOR], [15, FLOOR], [8, KICK], [10, KICK], [12, KICK], [14, KICK],
   ];
-  for (const lanes of [4, 5] as LaneCount[]) {
-    const bar = chart(100, [ROCK, ROCK, ROCK, fill, ROCK, ROCK, ROCK, fill], lanes)[3];
-    assert.deepEqual([8, 9, 10, 11, 12, 13, 14, 15].map((at) => bar[at]?.join()), [
-      '2', '2', '2', '2', '2', '2', '3', '3',
-    ]);
-  }
+  const bar = chart(100, [ROCK, ROCK, ROCK, fill, ROCK, ROCK, ROCK, fill])[3];
+  assert.deepEqual([8, 9, 10, 11, 12, 13, 14, 15].map((at) => bar[at]?.join()), [
+    '2', '2', '2', '2', '2', '2', '3', '3',
+  ]);
 });
 
 test('a lone kick and tom keeps both pads when nothing crowds it', () => {
@@ -146,56 +137,19 @@ test('a ridden crash is a chord on the bar line only', () => {
     ...([0, 2, 4, 6, 8, 10, 12, 14].map((at) => [at, CRASH]) as Bar),
     [0, KICK], [4, SNARE], [8, KICK], [10, KICK], [12, SNARE],
   ];
-  for (const lanes of [4, 5] as LaneCount[]) {
-    const crash = lanes - 1;
-    const bar = chart(130, times(8, ride), lanes)[3];
-    assert.deepEqual(bar, {
-      0: [0, crash], 2: [crash], 4: [1], 6: [crash], 8: [0], 10: [0], 12: [1], 14: [crash],
-    });
-  }
+  const bar = chart(130, times(8, ride))[3];
+  assert.deepEqual(bar, {
+    0: [0, 3], 2: [3], 4: [1], 6: [3], 8: [0], 10: [0], 12: [1], 14: [3],
+  });
 });
 
 test('single crashes and band stabs keep their chords', () => {
   const stabs = [0, 4, 8, 12].map((i) => ({ i, on: true, kinds: new Set<DrumKind>(['kick', 'crash']) }));
   assert.equal(ridingCrashLines(stabs).size, 0);
   const landing: Bar = [...ROCK.filter(([at]) => at !== 0), [0, KICK], [0, CRASH]];
-  assert.deepEqual(chart(110, [ROCK, ROCK, ROCK, landing, ROCK], 5)[3][0], [0, 4]);
+  assert.deepEqual(chart(110, [ROCK, ROCK, ROCK, landing, ROCK])[3][0], [0, 3]);
 });
 
-/* --------------------------------- tiers ----------------------------------- */
-
-function tierSong(chartRevision: number | undefined): HighwaySong {
-  const beats = Array.from({ length: 64 }, (_, i) => i * 0.5);
-  const drums: ChartNote[] = beats.map((t, i) => ({
-    id: `d${i}`, stem: 'drums', spotTime: t, lane: i % 2 ? 1 : 0, type: 'tap', length: 0,
-  }));
-  return {
-    id: 'x', title: 'x', artist: 'x', duration: 33, bpm: 120, beats,
-    downbeats: beats.filter((_, i) => i % 4 === 0),
-    sections: [{ label: 'chorus', start: 0, end: 33 }],
-    stems: { drums, bass: [], guitar: [], piano: [] },
-    nativeLaneCount: 5, chartRevision,
-  } as unknown as HighwaySong;
-}
-
-test('harder tiers follow the hand rules only on charts made with them', () => {
+test('drum hand rules revision is active', () => {
   assert.ok(CHART_REVISION >= HAND_DRUMS_REVISION);
-  // Kick and snare on every beat: only a same-side accent is on offer.
-  const events = () => ({
-    drums: Array.from({ length: 64 }, (_, i) => [
-      { onset: i * 0.5, class: i % 2 ? SNARE : KICK, velocity: 110 },
-      { onset: i * 0.5, class: i % 2 ? KICK : SNARE, velocity: 100 },
-      // Off-beat hats, so Encore has enough to add to be offered.
-      { onset: i * 0.5 + 0.25, class: HAT, velocity: 100 },
-    ]).flat(),
-  });
-  const sameSide = (song: HighwaySong) => {
-    const encore = arrangements(song, events).songs[2];
-    assert.ok(encore, 'Encore is offered');
-    const hard = encore.stems.drums;
-    return hard.filter((n) => hard.some((o) => o !== n && o.spotTime === n.spotTime && o.lane < 2 && n.lane < 2)).length;
-  };
-  assert.equal(sameSide(tierSong(HAND_DRUMS_REVISION)), 0);
-  // An older saved chart keeps the arrangement its bests were set on.
-  assert.ok(sameSide(tierSong(HAND_DRUMS_REVISION - 1)) > 0);
 });

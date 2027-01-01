@@ -43,8 +43,8 @@ test('one speed for every song wins, and per-song choices come back afterwards',
 
 test('a speed set before this change is kept; the old default is not treated as a choice', () => {
   data.clear();
-  data.set('stemline-prefs-v1', JSON.stringify({ scrollSpeed: 1.3, laneCount: 4 }));
+  data.set('stemline-prefs-v1', JSON.stringify({ scrollSpeed: 1.3 }));
   assert.equal(scrollSpeedFor(loadScrollPrefs(), fast), 1.3);
-  data.set('stemline-prefs-v1', JSON.stringify({ scrollSpeed: 0.8, laneCount: 4 }));
+  data.set('stemline-prefs-v1', JSON.stringify({ scrollSpeed: 0.8 }));
   assert.equal(scrollSpeedFor(loadScrollPrefs(), fast), 1);
 });

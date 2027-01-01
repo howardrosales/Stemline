@@ -22,7 +22,6 @@ function song(): HighwaySong {
     title: 'S',
     bpm: 120,
     duration: 60,
-    nativeLaneCount: 4,
     beats: times,
     downbeats: times.filter((_, i) => i % 4 === 0),
     sections: [],

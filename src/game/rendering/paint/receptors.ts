@@ -1,5 +1,5 @@
 /** The strike zone: judgment line, one receptor per lane and the key labels. */
-import { LANE_KEYS_4, LANE_KEYS_5 } from '../../types';
+import { LANE_COUNT, LANE_KEYS_4 } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { laneRgba, whiteRgba } from '../palette';
 import { AnyCanvasCtx, strokeSegment, trapezoidQuadPath } from './canvas';
@@ -9,7 +9,6 @@ export function drawJudgmentLine(
   ctx: AnyCanvasCtx,
   g: HighwayGeometry,
   layout: LaneLayoutCache,
-  laneCount: number,
   pressedMask: number,
   duckVisual: number,
   effects: LaneEffects
@@ -36,7 +35,7 @@ export function drawJudgmentLine(
   const rimFrontPad = 3 * u;
   const rimYPad = 2 * u;
 
-  for (let i = 0; i < laneCount; i++) {
+  for (let i = 0; i < LANE_COUNT; i++) {
     const backCx = layout.receptorBackCx[i];
     const frontCx = layout.receptorFrontCx[i];
     const pressed = (pressedMask & (1 << i)) !== 0;
@@ -98,17 +97,15 @@ export function drawKeyLabels(
   ctx: AnyCanvasCtx,
   g: HighwayGeometry,
   layout: LaneLayoutCache,
-  laneCount: number,
   pressedMask: number
 ): void {
-  const keys = laneCount === 4 ? LANE_KEYS_4 : LANE_KEYS_5;
   ctx.font = '600 12px "IBM Plex Mono", ui-monospace, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const cy = g.judgeY + 34;
 
-  for (let i = 0; i < laneCount; i++) {
+  for (let i = 0; i < LANE_COUNT; i++) {
     ctx.fillStyle = (pressedMask & (1 << i)) !== 0 ? '#F4F2ED' : 'rgba(244, 242, 237, 0.45)';
-    ctx.fillText(keys[i], layout.judgeCenters[i], cy);
+    ctx.fillText(LANE_KEYS_4[i], layout.judgeCenters[i], cy);
   }
 }

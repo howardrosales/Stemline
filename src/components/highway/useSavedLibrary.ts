@@ -80,7 +80,6 @@ export function useSavedLibrary({
               bundle.song,
               bundle.audioBuffers,
               bundle.analysis ? normalizeDrumClasses(bundle.analysis).events : {},
-              session.state.laneCount,
               bundle.backingTracks,
               bundle.analysis
             )
@@ -124,7 +123,6 @@ export function useSavedLibrary({
           },
           bundle.audioBuffers,
           analysis.events,
-          bundle.song.nativeLaneCount ?? session.state.laneCount,
           bundle.backingTracks,
           analysis
         );

@@ -13,7 +13,6 @@ export function SongRecordLine({
   records: RecordsMap;
   bestMissed: number | undefined;
 }) {
-  // By tier: Encore and Virtuoso keep their own records.
   const rec = recordFor(records, song);
   if (!rec && bestMissed === undefined) return null;
   const stems = SPATIAL_STEM_ORDER.filter((s) => song.stems[s].length > 0);

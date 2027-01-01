@@ -13,7 +13,6 @@ function makeSong(id: string, title: string): HighwaySong {
     title,
     bpm: 124,
     duration: 12,
-    nativeLaneCount: 5,
     beats: [0, 0.5, 1],
     downbeats: [0],
     sections: [{ start: 0, end: 12, label: 'verse' }],
@@ -59,7 +58,7 @@ test('saveStoredTracks persists Blobs, preserves batch order, and deleteStoredTr
   }
 });
 
-test('loadUserPrefs and saveUserPrefs clamp scrollSpeed and sanitize laneCount', () => {
+test('loadUserPrefs and saveUserPrefs clamp scrollSpeed', () => {
   const storage = new Map<string, string>();
   const prevWindow = (globalThis as { window?: unknown }).window;
   (globalThis as { window?: unknown }).window = {
@@ -74,13 +73,11 @@ test('loadUserPrefs and saveUserPrefs clamp scrollSpeed and sanitize laneCount',
   try {
     assert.deepEqual(loadUserPrefs(), {
       scrollSpeed: 0.8,
-      laneCount: 4,
     });
 
-    saveUserPrefs({ scrollSpeed: 9.9, laneCount: 5, lastSongId: 'track-2' });
+    saveUserPrefs({ scrollSpeed: 9.9, lastSongId: 'track-2' });
     assert.deepEqual(loadUserPrefs(), {
       scrollSpeed: 2.2,
-      laneCount: 5,
       lastSongId: 'track-2',
     });
   } finally {

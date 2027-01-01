@@ -1,5 +1,7 @@
-import type { StemId, LaneCount, HighwaySong } from '../model/song';
-export type { StemId, LaneCount, NoteType, ChartNote, SongSection, HighwaySong } from '../model/song';
+import type { StemId, HighwaySong } from '../model/song';
+export type { StemId, NoteType, ChartNote, SongSection, HighwaySong } from '../model/song';
+
+export const LANE_COUNT = 4;
 
 export const SPATIAL_STEM_ORDER: readonly StemId[] = [
   'drums',
@@ -76,7 +78,6 @@ export interface EngineFeedbackEvent {
 
 export interface EngineState {
   song: HighwaySong;
-  laneCount: LaneCount;
   scrollSpeed: number; // multiplier: 0.6..2.2 (higher = faster approach)
   phase: GamePhase;
   activeStem: StemId;
@@ -97,10 +98,8 @@ export const LANE_COLORS: readonly string[] = [
   '#E5A93C', // 1: Amber Gold
   '#38B2AC', // 2: Sage Teal
   '#5B8DEF', // 3: Cobalt Slate
-  '#E6E1D6', // 4: Warm Ivory
 ] as const;
 
-export const LANE_KEYS_5: readonly string[] = ['D', 'F', 'SPC', 'J', 'K'] as const;
 export const LANE_KEYS_4: readonly string[] = ['D', 'F', 'J', 'K'] as const;
 
 export const HIT_WINDOW_EARLY = 0.101; // seconds before spotTime (75% of 0.135s)

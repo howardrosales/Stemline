@@ -1,6 +1,6 @@
 import { prepareSongInBackground } from '../background/tasks';
 import type { AnalysisJson } from '../game/charting';
-import { LaneCount, SPATIAL_STEM_ORDER, StemId } from '../game/types';
+import { SPATIAL_STEM_ORDER, StemId } from '../game/types';
 import { BACKING_IDS, RealStemSongBundle, AudioSourceData, BackingTracks } from '../model/bundle';
 import type { HighwaySong } from '../game/types';
 import { applyAudioCharts, measureSongBounds } from './audioCharting';
@@ -67,21 +67,19 @@ function yieldToMain(): Promise<void> {
 
 /**
  * A chart that came with the song is used as is, so everyone plays the sharer's
- * notes; the other lane count is laid out from it at play time (laneLayout.ts).
- * Without one, the audio is charted here.
+ * notes. Without one, the audio is charted here.
  */
 async function chartImportedSong(
   analysis: AnalysisJson,
   carried: unknown,
   identity: { id: string; title: string },
   stemAudio: Partial<Record<StemId, AudioSourceData>>,
-  laneCount: LaneCount,
   backingTracks?: BackingTracks
 ): Promise<HighwaySong> {
-  const prepared = await prepareSongInBackground({ analysis, carried, identity, laneCount });
+  const prepared = await prepareSongInBackground({ analysis, carried, identity });
   const song = prepared.charted
     ? await measureSongBounds(prepared.song, stemAudio, backingTracks, analysis.heardSilence)
-    : await applyAudioCharts(prepared.song, stemAudio, analysis.events, laneCount, backingTracks, analysis);
+    : await applyAudioCharts(prepared.song, stemAudio, analysis.events, backingTracks, analysis);
   // A song of nothing but vocals and accompaniment has no highway to play.
   if (SPATIAL_STEM_ORDER.every((stem) => song.stems[stem].length === 0)) {
     throw new Error('No drums, bass, guitar or piano notes to play in this song.');
@@ -104,7 +102,6 @@ async function chartImportedSong(
  */
 export async function importStemlineBatch(
   fileList: FileList | File[],
-  laneCount: LaneCount = 4,
   onProgress?: (progress: ImportProgress) => void,
   options: BatchImportOptions = {}
 ): Promise<BatchImportResult> {
@@ -174,7 +171,6 @@ export async function importStemlineBatch(
               carried,
               { id: nextImportId(entry.slug), title: entry.title },
               entry.stemAudio,
-              laneCount,
               entry.backingTracks
             );
             if (titleKey) seenTitles.add(titleKey);
@@ -260,7 +256,6 @@ export async function importStemlineBatch(
     carried,
     { id: nextImportId(title), title },
     stemAudio,
-    laneCount,
     backingTracks
   );
   onProgress?.({ phase: 'done', current: 1, total: 1, currentTitle: title });
@@ -275,9 +270,8 @@ export async function importStemlineBatch(
  * Legacy single-bundle helper kept for compatibility.
  */
 export async function importStemlineFiles(
-  fileList: FileList | File[],
-  laneCount: LaneCount = 4
+  fileList: FileList | File[]
 ): Promise<RealStemSongBundle> {
-  const { bundles } = await importStemlineBatch(fileList, laneCount);
+  const { bundles } = await importStemlineBatch(fileList);
   return bundles[0];
 }

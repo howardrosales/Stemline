@@ -4,10 +4,7 @@
  * All [pending] charting-rules.md tuning values live in one place so they can be
  * tuned against real songs without touching logic.
  */
-import type { LaneCount } from '../../types';
-
 export interface ChartConfig {
-  laneCount: LaneCount;
   /** Notes farther than this from the nearest 4-spot subdivision are dropped (ms). */
   snapToleranceMs: number;
   /** Same pitch/class within this onset gap collapses to one event (ms). */
@@ -39,7 +36,6 @@ export interface ChartConfig {
 }
 
 export const DEFAULT_CHART_CONFIG: ChartConfig = {
-  laneCount: 4,
   snapToleranceMs: 55,
   dedupeMs: 35,
   holdMinMs: 240,

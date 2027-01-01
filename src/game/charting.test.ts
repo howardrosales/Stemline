@@ -7,7 +7,7 @@ import {
   mapDrumClassToLane,
   mapPitchToLane,
 } from './charting';
-import { getAvailableStems, getEffectiveLane } from './engine';
+import { getAvailableStems } from './engine';
 import { SPATIAL_STEM_ORDER } from './types';
 import type { ChartNote } from './types';
 import { enforceActiveTouchBudget } from './charter/analysis/touchBudget';
@@ -113,10 +113,10 @@ test('silence section removes notes and intro/bridge/outro reduce density withou
 });
 
 test('global pitch scale and drum class map order left-to-right across 4 lanes', () => {
-  assert.ok(mapPitchToLane(36, 36, 76, 4) < mapPitchToLane(76, 36, 76, 4));
-  assert.equal(mapDrumClassToLane(36, 4), 0); // kick leftmost
-  assert.equal(mapDrumClassToLane(42, 4), 3); // hi-hat rightmost
-  assert.equal(mapDrumClassToLane(49, 4), 3); // crash rightmost
+  assert.ok(mapPitchToLane(36, 36, 76) < mapPitchToLane(76, 36, 76));
+  assert.equal(mapDrumClassToLane(36), 0); // kick leftmost
+  assert.equal(mapDrumClassToLane(42), 3); // hi-hat rightmost
+  assert.equal(mapDrumClassToLane(49), 3); // crash rightmost
 });
 
 test('charted stems obey <= 2 simultaneous notes and no simultaneous lane collisions', () => {
@@ -129,8 +129,8 @@ test('charted stems obey <= 2 simultaneous notes and no simultaneous lane collis
       assert.ok(n.lane >= 0 && n.lane < 4);
       const sameTime = notes.filter((m) => Math.abs(m.spotTime - n.spotTime) <= 0.005);
       assert.ok(sameTime.length <= 2, `${stem} at ${n.spotTime} has ${sameTime.length} simultaneous notes`);
-      const eff = sameTime.map((m) => getEffectiveLane(m.lane, 4, song.nativeLaneCount));
-      assert.equal(new Set(eff).size, eff.length, `${stem} at ${n.spotTime} collides on 4-lane layout`);
+      const lanes = sameTime.map((m) => m.lane);
+      assert.equal(new Set(lanes).size, lanes.length, `${stem} at ${n.spotTime} collides on 4-lane layout`);
     }
   }
 });
@@ -412,12 +412,12 @@ test('three-tier density rules scale macro sections, gate meso bleed, and thin h
 });
 
 test('same-lane same-beat collisions drop the weaker impact note instead of nudging', () => {
-  // 5-lane drum mapping keeps low-to-high order across distinct bands
-  assert.equal(mapDrumClassToLane(36, 5), 0); // kick
-  assert.equal(mapDrumClassToLane(38, 5), 1); // snare
-  assert.equal(mapDrumClassToLane(48, 5), 2); // mid tom
-  assert.equal(mapDrumClassToLane(42, 5), 4); // hi-hat
-  assert.equal(mapDrumClassToLane(49, 5), 4); // crash
+  // 4-lane drum mapping keeps low-to-high order across distinct bands
+  assert.equal(mapDrumClassToLane(36), 0); // kick
+  assert.equal(mapDrumClassToLane(38), 1); // snare
+  assert.equal(mapDrumClassToLane(48), 2); // mid tom
+  assert.equal(mapDrumClassToLane(42), 3); // hi-hat
+  assert.equal(mapDrumClassToLane(49), 3); // crash
 
   // On 4 lanes, hi-hat (42, vel 60) and crash (49, vel 120) both map to lane 3 at t=0.
   // Crash has stronger impact velocity, so hi-hat must be dropped (not nudged into lane 2).

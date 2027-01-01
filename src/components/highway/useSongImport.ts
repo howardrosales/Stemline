@@ -86,7 +86,6 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
             duplicates,
           } = await importStemlineBatch(
             files,
-            session.state.laneCount,
             ({ phase: step, current, total, currentTitle }) => {
               if (step === 'done') return;
               const verb = step === 'reading' ? 'Reading' : 'Charting';

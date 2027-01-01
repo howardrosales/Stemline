@@ -11,8 +11,6 @@ import { STEM_THEMES } from '../game/rendering/atmosphere';
 import { LAMP_LABELS } from '../game/meta/grade';
 import { WeakSpot } from '../game/meta/practice';
 import { GradeBadge } from './GradeBadge';
-import { TIER_BLURBS, TIER_COLORS, TIER_NAMES, Tier } from '../game/tiers';
-import { unlockRule } from './TierPicker';
 import {
   MASTERY_ACCURACY,
   MASTERY_COVERAGE,
@@ -241,7 +239,6 @@ export function ResultsScreen({
   onMenu,
   onReplay,
   onDrill,
-  onPlayTier,
 }: {
   title: string;
   result: RunResult;
@@ -251,7 +248,6 @@ export function ResultsScreen({
   onMenu: () => void;
   onReplay: () => void;
   onDrill: (spot: WeakSpot) => void;
-  onPlayTier: (tier: Tier) => void;
 }) {
   const { report, previous, record } = result;
   const [tab, setTab] = useState<Tab>('highlights');
@@ -311,15 +307,7 @@ export function ResultsScreen({
         <div className="scroll-slim min-h-0 flex-1 overflow-y-auto wide:grid wide:grid-cols-[18rem_minmax(0,1fr)] wide:grid-rows-[minmax(0,1fr)] wide:overflow-hidden">
           {/* The whole story at a glance */}
           <div className="scroll-slim px-4 pb-3 pt-4 text-center compact:pb-1 compact:pt-2.5 wide:overflow-y-auto wide:border-r wide:border-[#F4F2ED]/8">
-            <p className="truncate text-xs text-[#F4F2ED]/55">
-              {title}
-              {meta && meta.tier.played > 1 && (
-                <span className="font-semibold" style={{ color: TIER_COLORS[meta.tier.played] }}>
-                  {' '}
-                  · {TIER_NAMES[meta.tier.played]}
-                </span>
-              )}
-            </p>
+            <p className="truncate text-xs text-[#F4F2ED]/55">{title}</p>
             <h2 className="mt-0.5 text-2xl font-bold leading-tight text-[#F4F2ED] compact:text-xl">{headline(report)}</h2>
 
             {meta && report.totalHits > 0 && (
@@ -334,29 +322,6 @@ export function ResultsScreen({
                     {meta.ratingGain > 0 && <span className="font-bold text-[#63D9C9]"> +{num(meta.ratingGain)}</span>}
                   </p>
                 </div>
-              </div>
-            )}
-
-            {meta?.tier.opened && (
-              <div
-                data-testid="results-unlock"
-                role="status"
-                className="mt-3 rounded-2xl bg-[#F4F2ED]/[0.06] px-3 py-2.5 ring-1 compact:mt-2"
-                style={{ ['--tw-ring-color' as string]: TIER_COLORS[meta.tier.opened] }}
-              >
-                <p className="text-sm font-bold" style={{ color: TIER_COLORS[meta.tier.opened] }}>
-                  {TIER_NAMES[meta.tier.opened]} unlocked
-                </p>
-                <p className="text-xs text-[#F4F2ED]/60">{TIER_BLURBS[meta.tier.opened]}</p>
-                <button
-                  type="button"
-                  data-testid="results-play-tier"
-                  onClick={() => onPlayTier(meta.tier.opened!)}
-                  className="mt-2 min-h-[40px] w-full rounded-xl text-sm font-semibold text-[#0B0D10] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-                  style={{ background: TIER_COLORS[meta.tier.opened] }}
-                >
-                  Play {TIER_NAMES[meta.tier.opened]}
-                </button>
               </div>
             )}
 
@@ -432,16 +397,6 @@ export function ResultsScreen({
                   >
                     <Target className="mt-0.5 h-4 w-4 shrink-0 text-[#63D9C9]" aria-hidden="true" />
                     {meta.target}
-                  </p>
-                )}
-
-                {meta?.tier.locked && report.accuracy >= 0.6 && (
-                  <p data-testid="results-tier-rule" className="px-1 text-xs leading-snug text-[#F4F2ED]/55">
-                    <span className="font-semibold" style={{ color: TIER_COLORS[meta.tier.locked] }}>
-                      {TIER_NAMES[meta.tier.locked]} is next.
-                    </span>{' '}
-                    {unlockRule(meta.tier.locked)} This run: {percent(report.accuracy)} accuracy,{' '}
-                    {percent(Math.min(1, meta.run.participation))} of a part.
                   </p>
                 )}
 

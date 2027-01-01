@@ -65,8 +65,8 @@ export function buildCandidates(
     const pitchOrClass = isDrum ? (ev as RawDrumEvent).class : (ev as RawPitchedEvent).pitch;
     const { minPitch, maxPitch } = pitchBounds;
     const lane = isDrum
-      ? mapDrumClassToLane(pitchOrClass, config.laneCount)
-      : mapPitchToLane(pitchOrClass, minPitch, maxPitch, config.laneCount);
+      ? mapDrumClassToLane(pitchOrClass)
+      : mapPitchToLane(pitchOrClass, minPitch, maxPitch);
     const { type, length } = sustainFor(isDrum, ev, spot, context);
 
     candidates.push({

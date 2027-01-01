@@ -1,6 +1,6 @@
 import { getLookaheadSec } from '../engine';
 import { FlowKeys, flowAt } from '../flow';
-import { GamePhase, LaneCount } from '../types';
+import { GamePhase } from '../types';
 import { Atmosphere } from './atmosphere';
 import { HighwayGeometry, LaneLayoutCache, computeGeometry, computeLaneLayout } from './geometry';
 import { HoldFx } from './holdFx';
@@ -38,10 +38,6 @@ const TITLE_FRAME_SEC = 1 / 75;
 const SLOW_FRAME_SEC = 0.0215;
 const SLOW_FRAMES_ALLOWED = 90;
 
-function computeLayouts(g: HighwayGeometry): Record<LaneCount, LaneLayoutCache> {
-  return { 4: computeLaneLayout(g, 4), 5: computeLaneLayout(g, 5) };
-}
-
 /**
  * Pure, DOM-free Canvas2D / OffscreenCanvas highway renderer.
  * Runs identically inside a Dedicated Web Worker (OffscreenCanvas) or on the main thread.
@@ -53,7 +49,7 @@ function computeLayouts(g: HighwayGeometry): Record<LaneCount, LaneLayoutCache> 
 export class HighwayPainter {
   private ctx: AnyCanvasCtx;
   private geom: HighwayGeometry;
-  private layouts: Record<LaneCount, LaneLayoutCache>;
+  private layout: LaneLayoutCache;
 
   // Parts of the picture
   private layers: StageLayers;
@@ -91,7 +87,6 @@ export class HighwayPainter {
   private lastSnapshot: RenderFrameSnapshot = {
     phase: 'title',
     activeStem: 'drums',
-    laneCount: 4,
     scrollSpeed: 0.8,
     songTime: 0,
     ducked: false,
@@ -115,7 +110,7 @@ export class HighwayPainter {
     this.holdFx = new HoldFx(createSurface);
     this.sustains = new SustainLights(this.holdFx, this.effects);
     this.geom = computeGeometry(width, height, dpr);
-    this.layouts = computeLayouts(this.geom);
+    this.layout = computeLaneLayout(this.geom);
     this.applyCanvasSize();
   }
 
@@ -158,7 +153,7 @@ export class HighwayPainter {
       return;
     }
     this.geom = computeGeometry(width, height, safeDpr);
-    this.layouts = computeLayouts(this.geom);
+    this.layout = computeLaneLayout(this.geom);
     this.applyCanvasSize();
   }
 
@@ -201,7 +196,6 @@ export class HighwayPainter {
     if (
       snapshot.phase !== last.phase ||
       snapshot.activeStem !== last.activeStem ||
-      snapshot.laneCount !== last.laneCount ||
       snapshot.scrollSpeed !== last.scrollSpeed ||
       snapshot.songTime !== last.songTime ||
       snapshot.pressedMask !== last.pressedMask ||
@@ -229,11 +223,10 @@ export class HighwayPainter {
     if (this.lastSnapshot.motion !== false) this.road.impact(impact);
   }
 
-  spawnHitBurst(lane: number, laneCount: number): void {
+  spawnHitBurst(lane: number): void {
     this.dirty = true;
-    if (this.lastSnapshot.motion !== false) this.road.hit(lane, laneCount);
-    const layout = this.layouts[laneCount as LaneCount] ?? this.layouts[4];
-    const cx = layout.judgeCenters[lane] ?? this.geom.centerX;
+    if (this.lastSnapshot.motion !== false) this.road.hit(lane);
+    const cx = this.layout.judgeCenters[lane] ?? this.geom.centerX;
     this.effects.burst(lane, cx, this.geom.judgeY);
   }
 
@@ -343,8 +336,7 @@ export class HighwayPainter {
   ): void {
     const ctx = this.ctx;
     const g = this.geom;
-    const { laneCount } = snap;
-    const layout = this.layouts[laneCount];
+    const layout = this.layout;
     const isTitle = snap.phase === 'title';
     const motion = snap.motion !== false;
 
@@ -358,8 +350,8 @@ export class HighwayPainter {
     const veil = this.transition.veil;
     const venueStem = venue.stem;
     this.layers.ensureVenue(g, venue);
-    this.layers.ensureDeck(g, laneCount, layout, venueStem, this.lastSnapshot.motion !== false);
-    this.laneGlow.ensure(g, laneCount, layout);
+    this.layers.ensureDeck(g, layout, venueStem, this.lastSnapshot.motion !== false);
+    this.laneGlow.ensure(g, layout);
     this.track.ensureTint(ctx, g, venueStem);
 
     // Construction, set pieces and the rumble are settled before anything is drawn.
@@ -422,7 +414,7 @@ export class HighwayPainter {
   private drawRoadMarkings(snap: RenderFrameSnapshot): void {
     const ctx = this.ctx;
     const g = this.geom;
-    this.laneGlow.draw(ctx, snap.laneCount, snap.pressedMask, this.effects.laneGlow);
+    this.laneGlow.draw(ctx, snap.pressedMask, this.effects.laneGlow);
     this.track.drawRails(ctx, g, this.duckVisual, this.road.energy);
 
     // Subtle global stage dim when active stem is ducked
@@ -442,12 +434,12 @@ export class HighwayPainter {
   ): void {
     const ctx = this.ctx;
     const g = this.geom;
-    const { laneCount, pressedMask, activeStem } = snap;
-    const layout = this.layouts[laneCount];
+    const { pressedMask, activeStem } = snap;
+    const layout = this.layout;
     const isTitle = snap.phase === 'title';
 
     this.track.drawGrid(ctx, g, song, songTime, lookahead);
-    drawJudgmentLine(ctx, g, layout, laneCount, pressedMask, this.duckVisual, this.effects);
+    drawJudgmentLine(ctx, g, layout, pressedMask, this.duckVisual, this.effects);
 
     // The menu preview shows every note pending, and faded back.
     this.notes.draw(ctx, g, {
@@ -456,19 +448,17 @@ export class HighwayPainter {
       dropped: isTitle ? NO_STATUSES : this.statuses.droppedFor(activeStem),
       songTime,
       lookahead,
-      laneCount,
-      nativeLaneCount: song.nativeLaneCount,
       duckVisual: isTitle ? 0.25 : this.duckVisual,
       stageAlpha: isTitle ? 0.42 : 1.0,
       isTitle,
     });
 
     if (!isTitle) {
-      this.sustains.draw(ctx, g, layout, laneCount, this.notes.holds, snap, songTime, dt);
+      this.sustains.draw(ctx, g, layout, this.notes.holds, snap, songTime, dt);
     }
     this.effects.draw(ctx, g, layout, dt);
 
     // Key labels beneath receptors on desktop
-    if (!g.isCompact) drawKeyLabels(ctx, g, layout, laneCount, pressedMask);
+    if (!g.isCompact) drawKeyLabels(ctx, g, layout, pressedMask);
   }
 }

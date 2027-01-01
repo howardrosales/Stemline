@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialState } from '../game/engine';
-import type { ChartNote, HighwaySong, LaneCount } from '../game/types';
+import type { ChartNote, HighwaySong } from '../game/types';
 import type { PlayableSongBundle } from '../model/bundle';
 import { GameSession, SessionAudio, SessionChange, SessionHost } from './gameSession';
 
@@ -36,12 +36,12 @@ const SOON = chart([{ type: 'hold', length: 6 }]);
 /** Nothing to see for a long while, so a run starts at once. */
 const LATE = chart([{ spotTime: 20 }]);
 
-function setup(song = SOON, lanes: LaneCount = 4) {
+function setup(song = SOON) {
   const calls: string[] = [];
   const changes: SessionChange[] = [];
   const scored: string[] = [];
   const clock = { songTime: 0, wrapped: false };
-  const host = { hidden: false, ready: true, laneCount: lanes };
+  const host = { hidden: false, ready: true };
 
   const log =
     (name: string) =>
@@ -70,7 +70,6 @@ function setup(song = SOON, lanes: LaneCount = 4) {
     playOverstrum: log('overstrum'),
   };
   const sessionHost: SessionHost = {
-    arranged: (bundle) => bundle.song,
     scrollSpeedFor: () => 1,
     speedAt: (s) => s.scrollSpeed,
     geometry: () => undefined,
@@ -91,7 +90,7 @@ function setup(song = SOON, lanes: LaneCount = 4) {
   };
 
   const bundle: PlayableSongBundle = { song, synthEvents: [] };
-  const session = new GameSession(createInitialState(song, lanes, 1));
+  const session = new GameSession(createInitialState(song, 1));
   session.connect(sessionHost);
   session.attachAudio(audio, bundle);
   session.subscribe((c) => changes.push(c));
@@ -277,19 +276,6 @@ test('a launch whose decode is superseded starts nothing', async () => {
   await session.launch(REAL, { decode: async () => false });
   assert.equal(session.view.phase, 'title');
   assert.ok(!scored.includes('start'));
-});
-
-test('a lane count changed during a decode applies to the run', async () => {
-  const { session, host } = setup();
-  host.ready = false;
-  await session.launch(REAL, {
-    decode: async () => {
-      session.setLaneCount(5);
-      return true;
-    },
-  });
-  assert.equal(session.state.laneCount, 5);
-  assert.equal(session.view.phase, 'playing');
 });
 
 test('a song that finishes decoding in a hidden tab waits paused', async () => {

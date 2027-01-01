@@ -13,7 +13,6 @@ import { CHARTER_VERSION } from '../game/charter/charterVersion';
 import { DEMO_SONGS } from '../game/demoSongs';
 import { getAvailableStems } from '../game/engine';
 import { recordFor } from '../game/meta/records';
-import { demoEvents } from '../game/tierEvents';
 import { HighwaySong, SPATIAL_STEM_ORDER } from '../game/types';
 import { buildShareZip, savedTrackEntry } from '../library/shareBundle';
 import { unpackChart } from '../library/sharedChart';
@@ -32,7 +31,7 @@ const legacyTrack = {
   id: 'old',
   createdAt: 1,
   song: {
-    id: 'old', title: 'Old', bpm: 120, duration: 12, nativeLaneCount: 4, charterVersion: CHARTER_VERSION,
+    id: 'old', title: 'Old', bpm: 120, duration: 12, charterVersion: CHARTER_VERSION,
     beats: [0, 0.5], downbeats: [0], sections: [],
     stems: { drums: [note('drums')], bass: [], guitar: [], piano: [], other: [note('other')] },
   },
@@ -120,8 +119,8 @@ test('bests earned on a five-part chart still belong to the four-part song', () 
 });
 
 test('a shared chart with a fifth part is read without it', () => {
-  const { nativeLaneCount, bpm, beats, downbeats, stems, charterVersion } = legacyTrack.song;
-  const chart = unpackChart({ nativeLaneCount, bpm, beats, downbeats, stems, charterVersion })!;
+  const { bpm, beats, downbeats, stems, charterVersion } = legacyTrack.song;
+  const chart = unpackChart({ bpm, beats, downbeats, stems, charterVersion })!;
   assert.deepEqual(Object.keys(chart.stems), [...SPATIAL_STEM_ORDER]);
 });
 
@@ -134,7 +133,7 @@ test('backing audio is never charted, but still counts when finding where the so
     return pcm;
   };
   const input = {
-    pcm: { bass: tone(8, 18) }, events: {}, bpm: 120, downbeats: [], duration: 20, laneCount: 4 as const,
+    pcm: { bass: tone(8, 18) }, events: {}, bpm: 120, downbeats: [], duration: 20,
   };
   const alone = chartSongFromAudio(input);
   const backed = chartSongFromAudio({ ...input, backing: { other: tone(2, 18) } });
@@ -160,7 +159,6 @@ test('demo songs offer only the four parts, and keep their accompaniment', () =>
   const [full] = DEMO_SONGS;
   assert.deepEqual(getAvailableStems(full.song), [...SPATIAL_STEM_ORDER]);
   assert.ok(full.synthEvents.some((e) => e.stem === 'backing'));
-  assert.ok(!('backing' in demoEvents(full.synthEvents)));
 });
 
 test('a song with nothing but backing is refused with a reason', async () => {

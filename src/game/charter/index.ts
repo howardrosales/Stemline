@@ -14,7 +14,7 @@ import { Bars, CleanBeats, barsFromDownbeats, cleanBeats, patternBars } from './
 import { enforceTwoThumbs } from '../twoThumbs';
 import { SongBounds, analyseBounds, mixDown } from '../songBounds';
 import { carveSilence, quietSpans } from '../edgeGate';
-import type { ChartNote, LaneCount, SongSection, StemId } from '../types';
+import { ChartNote, LANE_COUNT, SongSection, StemId } from '../types';
 import type { BackingTracks } from '../../model/bundle';
 
 export interface SongChartInput {
@@ -28,7 +28,6 @@ export interface SongChartInput {
   beats?: number[];
   downbeats: number[];
   duration: number;
-  laneCount: LaneCount;
   /** Backing PCM: never charted, but it counts as music when finding the start and end. */
   backing?: BackingTracks<Float32Array>;
   /**
@@ -166,7 +165,7 @@ function barPhase(beats: number[], slots: Slot[], downbeats: number[]): number {
   return votes.indexOf(Math.max(...votes));
 }
 
-function toNotes(stem: StemId, strikes: Strike[], duration: number, laneCount: LaneCount): ChartNote[] {
+function toNotes(stem: StemId, strikes: Strike[], duration: number): ChartNote[] {
   const notes = strikes
     .filter((s) => s.t >= 0 && s.t < duration - 0.05)
     .flatMap((s, i) => {
@@ -183,7 +182,7 @@ function toNotes(stem: StemId, strikes: Strike[], duration: number, laneCount: L
         };
       });
     });
-  return enforceTwoThumbs(notes, laneCount);
+  return enforceTwoThumbs(notes);
 }
 
 export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId) => void): SongChartResult {
@@ -253,18 +252,18 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
     // Guitar and bass: moving onto the attacks must not eat the room to let go.
     if (stem === 'guitar' || stem === 'bass') to = guitarReleases(to, grid.period);
     placed.set(stem, { from: strikes, to });
-    stems[stem] = toNotes(stem, to, input.duration, input.laneCount);
+    stems[stem] = toNotes(stem, to, input.duration);
   };
   for (const d of detected) {
     place(d.stem, finishPitched(
-      d.slots, d.f, input.pcm[d.stem]!, events[d.stem] ?? [], grid, PROFILES[d.stem], phase, input.laneCount, patterns, calm,
+      d.slots, d.f, input.pcm[d.stem]!, events[d.stem] ?? [], grid, PROFILES[d.stem], phase, LANE_COUNT, patterns, calm,
       witnessFor(d.stem),
     ));
   }
   const drums = playing.find(([stem]) => stem === 'drums');
   if (drums) {
     place('drums', chartDrums(
-      input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, input.laneCount, input.downbeats,
+      input.pcm.drums!, drums[1], input.events.drums ?? [], grid, phase, LANE_COUNT, input.downbeats,
     ));
   }
 

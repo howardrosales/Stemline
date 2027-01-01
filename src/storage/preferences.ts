@@ -1,5 +1,5 @@
 /**
- * Reads and writes what the player chose: settings, scroll speeds, tier picks,
+ * Reads and writes what the player chose: settings, scroll speeds,
  * the next menu scene and the shared library's access codes.
  * The rules behind them live in game/meta/.
  */
@@ -10,17 +10,12 @@ import {
   forgetSongSpeed,
   isSpeed,
 } from '../game/meta/scrollSpeed';
-import { TierPrefs, forgetSongTier, tierPrefsFromRecords } from '../game/meta/tierPrefs';
-import type { RecordsMap } from '../game/meta/records';
-import type { Tier } from '../game/tiers';
-import type { LaneCount } from '../game/types';
 import { STORAGE_KEYS } from './keys';
 
 // --- General settings -------------------------------------------------------
 
 export interface UserPrefs {
   scrollSpeed: number;
-  laneCount: LaneCount;
   lastSongId?: string;
   /** Timing calibration in ms. Positive = taps arrive late. */
   inputOffsetMs?: number;
@@ -34,7 +29,6 @@ export interface UserPrefs {
 
 const DEFAULT_PREFS: UserPrefs = {
   scrollSpeed: BASE_SPEED,
-  laneCount: 4,
 };
 
 const sanitizeScrollSpeed = (v: unknown): number =>
@@ -55,10 +49,6 @@ function optionalPrefs(p: Partial<UserPrefs>): Partial<UserPrefs> {
   return out;
 }
 
-function sanitizeLaneCount(v: unknown): LaneCount {
-  return v === 5 ? 5 : 4;
-}
-
 export function loadUserPrefs(): UserPrefs {
   if (typeof window === 'undefined') return { ...DEFAULT_PREFS };
   try {
@@ -67,7 +57,6 @@ export function loadUserPrefs(): UserPrefs {
     const parsed = JSON.parse(raw) as Partial<UserPrefs>;
     return {
       scrollSpeed: sanitizeScrollSpeed(parsed.scrollSpeed),
-      laneCount: sanitizeLaneCount(parsed.laneCount),
       lastSongId: typeof parsed.lastSongId === 'string' ? parsed.lastSongId : undefined,
       ...optionalPrefs(parsed),
     };
@@ -82,7 +71,6 @@ export function saveUserPrefs(patch: Partial<UserPrefs>): void {
     const current = loadUserPrefs();
     const next: UserPrefs = {
       scrollSpeed: patch.scrollSpeed !== undefined ? sanitizeScrollSpeed(patch.scrollSpeed) : current.scrollSpeed,
-      laneCount: patch.laneCount !== undefined ? sanitizeLaneCount(patch.laneCount) : current.laneCount,
       lastSongId: patch.lastSongId !== undefined ? patch.lastSongId : current.lastSongId,
       ...optionalPrefs({ ...current, ...patch }),
     };
@@ -129,53 +117,6 @@ export function deleteSongSpeed(songId: string): void {
   const prefs = loadScrollPrefs();
   if (prefs.bySong[songId] === undefined) return;
   saveScrollPrefs(forgetSongSpeed(prefs, songId));
-}
-
-// --- Difficulty tiers -------------------------------------------------------
-
-const isTier = (v: unknown): v is Tier => v === 1 || v === 2 || v === 3;
-
-function cleanTiers(map: unknown): Record<string, Tier> {
-  const out: Record<string, Tier> = {};
-  if (map && typeof map === 'object') {
-    for (const [id, tier] of Object.entries(map)) if (isTier(tier)) out[id] = tier;
-  }
-  return out;
-}
-
-/** The saved tier choices, or null if there have never been any. */
-function readTierPrefs(): TierPrefs | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.tiers);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<TierPrefs>;
-    return { chosen: cleanTiers(parsed.chosen), unlocked: cleanTiers(parsed.unlocked) };
-  } catch {
-    return { chosen: {}, unlocked: {} };
-  }
-}
-
-export function saveTierPrefs(prefs: TierPrefs): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEYS.tiers, JSON.stringify(prefs));
-  } catch {
-    // Private mode / quota: the choice lasts for this session.
-  }
-}
-
-/** On the first visit the unlocks are worked out from `records`, then saved. */
-export function loadTierPrefs(records: RecordsMap): TierPrefs {
-  const saved = readTierPrefs();
-  if (saved) return saved;
-  const prefs = tierPrefsFromRecords(records);
-  saveTierPrefs(prefs);
-  return prefs;
-}
-
-export function deleteSongTier(songId: string): void {
-  const prefs = readTierPrefs();
-  if (!prefs || (prefs.chosen[songId] === undefined && prefs.unlocked[songId] === undefined)) return;
-  saveTierPrefs(forgetSongTier(prefs, songId));
 }
 
 // --- Menu scene -------------------------------------------------------------

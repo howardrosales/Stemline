@@ -60,7 +60,7 @@ function buildMidnightDrive(): DemoSongBundle {
     const b0 = bar * 4;
     const isChorus = bar >= 4;
 
-    // ── DRUMS (all taps; lane 0 kick, 1 snare, 2 hat, 3 tom, 4 clap/open) ──
+    // ── DRUMS (all taps; lane 0 kick, 1 snare, 2 hat, 3 tom/clap) ──
     const kickBeats = isChorus ? [0, 1.5, 2, 3.5] : [0, 2, 2.5];
     for (const kb of kickBeats) {
       const time = t(b0 + kb);
@@ -83,7 +83,7 @@ function buildMidnightDrive(): DemoSongBundle {
           id: nextId('d'),
           stem: 'drums',
           spotTime: time,
-          lane: 4,
+          lane: 3,
           type: 'tap',
           length: 0,
         });
@@ -230,7 +230,7 @@ function buildMidnightDrive(): DemoSongBundle {
       id: nextId('g'),
       stem: 'guitar',
       spotTime: gTime3,
-      lane: 4,
+      lane: 3,
       type: 'tap',
       length: 0,
     });
@@ -246,10 +246,10 @@ function buildMidnightDrive(): DemoSongBundle {
 
     // ── PIANO (melodic arpeggios + upper-register holds) ──
     const pNotes = [
-      { beatOffset: 0.5, lane: 2, midi: voicing[0] + 12, len: 0 },
-      { beatOffset: 1.0, lane: 3, midi: voicing[1] + 12, len: 0 },
-      { beatOffset: 2.0, lane: 4, midi: voicing[2] + 12, len: 0.85 * beat },
-      { beatOffset: 3.5, lane: 3, midi: voicing[1] + 12, len: 0 },
+      { beatOffset: 0.5, lane: 1, midi: voicing[0] + 12, len: 0 },
+      { beatOffset: 1.0, lane: 2, midi: voicing[1] + 12, len: 0 },
+      { beatOffset: 2.0, lane: 3, midi: voicing[2] + 12, len: 0.85 * beat },
+      { beatOffset: 3.5, lane: 2, midi: voicing[1] + 12, len: 0 },
     ];
     for (const pn of pNotes) {
       const pTime = t(b0 + pn.beatOffset);
@@ -360,7 +360,7 @@ function buildDryGroove(): DemoSongBundle {
     }
     for (const hb of [0.5, 2.0, 3.5]) {
       const time = t(b0 + hb);
-      drums.push({ id: nextId('dd'), stem: 'drums', spotTime: time, lane: 4, type: 'tap', length: 0 });
+      drums.push({ id: nextId('dd'), stem: 'drums', spotTime: time, lane: 3, type: 'tap', length: 0 });
       synthEvents.push({ stem: 'drums', time, duration: 0.05, drumKind: 'hat', gain: 0.34 });
     }
 
@@ -406,7 +406,7 @@ function buildDryGroove(): DemoSongBundle {
       synthEvents.push({ stem: 'guitar', time: gt, duration: 0.22, freq: midiToHz(m), gain: 0.26 });
     }
     const gt2 = t(b0 + 2.5);
-    guitar.push({ id: nextId('dg'), stem: 'guitar', spotTime: gt2, lane: 4, type: 'hold', length: 1.0 * beat });
+    guitar.push({ id: nextId('dg'), stem: 'guitar', spotTime: gt2, lane: 3, type: 'hold', length: 1.0 * beat });
     synthEvents.push({
       stem: 'guitar',
       time: gt2,

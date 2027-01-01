@@ -25,7 +25,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
 | `src/game/charter/drumHands.ts` | Two-thumb drum habits: pads, toms, ridden crash, chord streams, fills |
 | `src/game/charter/drumKit.ts` | Drum classification: ride read as crash, percussion with no kit |
-| `src/game/charter/drumPlayability.ts` | Two-thumb speed limits for Standard drums |
+| `src/game/charter/drumPlayability.ts` | Two-thumb speed limits for drums |
 | `src/game/charter/dsp.ts`, `common.ts` | FFT, onset features, beat tracking, helpers |
 | `src/game/charter/worker.ts` | Runs charting off the main thread |
 | `src/audio/audioCharting.ts` | Decode stems, run the worker, fall back safely |
@@ -79,19 +79,17 @@ the triplet middle (0.27-0.40), and there are enough of them (16, and one per fi
 The four lines of each beat then move to `0, s/2, s, (1+s)/2`, where `s` is the measured
 position (about 0.67 for a shuffle). Line numbers keep their meaning, so the swung note is
 the "and" (line 2) for detection, thinning, hi-hats and chords, and speed limits see its
-real distance to the next beat. A straight song keeps exact 16ths. Encore and Virtuoso
-read the same feel back from the Standard notes.
+real distance to the next beat. A straight song keeps exact 16ths.
 
 **Passage tempo.** Drum speed limits and hi-hat density, sustain lengths, and the "identical
 repeats get identical cuts" rules use the tempo around each note, not the song's usual one.
 Within 8% of the usual tempo it counts as the usual one, so tracker jitter changes nothing.
 
 ## Hand-charter rules (`charter/handRules.ts`)
-Three habits of human charters, for Standard only. All of them only take notes or thumbs
-away; none adds, moves or invents a note. Guitar chords, drums, bass and piano keep every
-other rule below.
+Three habits of human charters. All of them only take notes or thumbs away; none adds,
+moves or invents a note. Guitar chords, drums, bass and piano keep every other rule below.
 
-**1. Calm sections breathe** (no Standard part uses this now: not drums since revision 31, guitar since 29, bass since 32, piano since 34). In an intro, verse, bridge or outro, at most 3 notes in a row
+**1. Calm sections breathe** (no part uses this now: not drums since revision 31, guitar since 29, bass since 32, piano since 34). In an intro, verse, bridge or outro, at most 3 notes in a row
 closer than 170 ms (elsewhere 5): a five-note 16th run becomes three 16ths and an 8th.
 - Chorus, instrumental/solo and pre-chorus keep the full allowance.
 - So does the last bar of a calm section that leads into another: the fill stays.
@@ -99,7 +97,7 @@ closer than 170 ms (elsewhere 5): a five-note 16th run becomes three 16ths and a
   one label all through, changes nothing.
 - Each repeat of a bar loses the same notes. The same riff in a chorus keeps them.
 - It matters between about 88 and 136 BPM: below that 16ths are 170 ms or more apart,
-  above it Standard has no 16ths.
+  above it there are no 16ths.
 
 **2. A doubtful note is left out.** The Kaggle script marks each note `agree: 2` (both
 models) or `1` (one). Used only when at least 40% of a stem's notes are `2`, because `1`
@@ -158,7 +156,7 @@ Bass and piano (`eventAssist` in `charter/pitched.ts`) also use it to:
 Without a transcription these parts chart from the audio, as before.
 
 ## Piano rules (`charter/piano.ts` and `pianoLanes.ts`, the `keys` profile)
-The rules a hand charter follows for keys, for two thumbs on 4 lanes (5 also works). They
+The rules a hand charter follows for keys, for two thumbs on 4 lanes. They
 read Transkun's notes (`events.piano`: onset, key release, pitch, velocity). The pip
 checkpoint does not extend offsets by the sustain pedal.
 
@@ -172,7 +170,7 @@ checkpoint does not extend offsets by the sustain pedal.
   nearest. A key more than 70 ms off its line and under 110 ms from its neighbour is left out.
 - **A note is timed to its key** (revision 28), not to the grid. The audio attack within
   30 ms of the transcribed onset wins, else the onset itself. It stays within 70 ms of its
-  grid line (the slack bar lines and harder tiers read with), and loose notes are not
+  grid line, and loose notes are not
   squeezed closer than 110 ms.
 - **Chords are struck together** (keys within 50 ms of the loudest, or rolled): a triad, two
   notes a fifth or more apart, or the same note in both hands (17 semitones or more apart).
@@ -206,7 +204,7 @@ checkpoint does not extend offsets by the sustain pedal.
   held one is a sustain and the other a tap, even if nothing follows (revision 34).
   - The held key takes the outer lane on its side (bass left, melody right). Taps use the
     two lanes furthest from it: the first is placed by height, then every change of key
-    changes lane. The thumbs stay on their own halves in the 4- and the 5-lane view.
+    changes lane. The thumbs stay on their own halves.
   - A two-hand stroke with the held key is one hold and one tap, so the other hand's note
     is never lost. A chord struck while holding is tapped as one note. Never more than two
     thumbs, never two sustains from this rule.
@@ -236,16 +234,11 @@ checkpoint does not extend offsets by the sustain pedal.
   turned into a chord, and a struck chord stays one. The vote only repairs a chord that lost
   a key in one repeat (two different notes left). A struck key also keeps its own pitch
   (revision 28): an octave up in a repeat is played further right, not corrected as a slip.
-- **Harder tiers** keep hand positions: an added note takes the lane its pitch already
-  has in that bar, or is left out.
 - **Kaggle data used:** `events.piano` (onset, offset, pitch, velocity, `agree`), `beats`,
   `downbeats`, `bpm` and `sections`. Not used: `candidates`, `stemEnergy`, `beatCheck`,
   `presence`.
 - **Saved charts** get these rules only through "Update chart" (`CHART_REVISION` 34), so
-  their scores stay until then. Charts older than `PIANO_KEYS_REVISION` also keep the
-  older top-key reading in their harder tiers.
-- **Harder tiers:** with every note already in Standard, piano songs will rarely have
-  anything left to add for Encore or Virtuoso.
+  their scores stay until then.
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.
 - **Not covered:** triplets are timed to their keys but still counted on the 16th grid, so
   speed limits judge them by the nearest line. A pedalled note whose key was released early
@@ -278,8 +271,7 @@ Bass only; the other parts have their own rules.
   as in a hand-made expert chart. Gallops, 16th pumping, 16th runs and dense verses are
   charted whole, calm sections included. Doubtful notes still go, but on evidence (ghost,
   second opinion, no ring), never because the line is fast. The limits left (60 ms apart,
-  16 in a second) only stop a double detection. The older two-thumb ceilings
-  (`BASS_LIMITS`) still serve the harder tiers.
+  16 in a second) only stop a double detection.
 - **Hand positions** (revision 32, `bassPositions.ts`): a position gives each pitch of a
   bar a lane, in pitch order. More pitches than lanes: the bar is cut into half bars, then
   beats. All positions are chosen together over the whole song:
@@ -295,8 +287,8 @@ Bass only; the other parts have their own rules.
     its shape;
   - low notes sit left, high notes right (the whole hand is placed by register; a shape is
     never squashed against an edge). After a long rest the hand is freer to move.
-- **Repeats stay on one lane.** Standard no longer nudges a third fast strike sideways:
-  a repeated pitch is a real repeat. The 5-lane view leaves those alone from revision 32.
+- **Repeats stay on one lane.** Bass no longer nudges a third fast strike sideways:
+  a repeated pitch is a real repeat.
 - **Sustains** (revision 24, `bassSustains.ts`). A hold needs the next note at least 1.4
   beats away (slow songs: see below).
   - *Slow songs* (revision 32). Below about 85 BPM a note written at least 0.85 beat long is held
@@ -315,8 +307,7 @@ Bass only; the other parts have their own rules.
     minimum. A 16th and at least 0.12 s before the next note (0.18 s when the same lane
     is next); at least 0.4 s and 0.65 beat; the end sits on a 16th line; identical bars hold alike.
 - **Saved charts** get these sustains only through "Update chart" (`CHART_REVISION` 24).
-- **Saved charts** made before revision 19 keep their other-lane-count view and harder
-  tiers until "Update chart" is used (`BASS_HANDS_REVISION`).
+- **Saved charts** made before revision 19 keep their old layout until "Update chart" is used (`BASS_HANDS_REVISION`).
 - **Quiet passages** (revision 26): a written note is kept down to -20 dB under the song's
   loud bass (`QUIET_GATE`, as guitar), when the audio also has a peak there. Before, the
   floor was about -15 dB and a soft verse under a loud chorus lost all its bass.
@@ -338,15 +329,11 @@ Bass only; the other parts have their own rules.
   alone never makes a sustain: the ring must also be heard.
 - **Songs saved before revision 26** did not keep `candidates`; "Update chart" uses the
   audio for those pitches. Import the bundle again to use the second model.
-- **Harder tiers** (`game/tiers.ts`) read the same cleaned events, without overtones (slide
-  pieces are not folded there: that needs the audio). An
-  added single note takes the lane its pitch already has in that bar, or is left out; no
-  fast run on one lane is longer than in Standard. Two-thumb accents still use a second lane.
 - **Not measured yet:** the velocity thresholds are tuned on synthesized bass, not on real
   Harmonica output.
 
 ## Guitar rules (`charter/guitar.ts`, the `fretted` profile)
-The rules a hand charter follows, for two thumbs on 4 or 5 lanes. Standard guitar only;
+The rules a hand charter follows, for two thumbs on 4 lanes. Guitar only;
 the other parts are not affected.
 
 - **Chord or single note** comes from what Harmonica heard in that one stroke (onsets
@@ -411,34 +398,29 @@ the other parts are not affected.
   below, so a rising progression climbs the highway. Two of the shapes use neighbouring lanes
   on one half of the screen.
 
-  | Rung, low to high | 4 lanes | 5 lanes |
-  |---|---|---|
-  | 1 | 1 + 2 | 1 + 2 |
-  | 2 | 1 + 3 | 1 + 3 |
-  | 3 | 2 + 3 | 2 + 4 |
-  | 4 | 2 + 4 | 3 + 5 |
-  | 5 | 3 + 4 | 4 + 5 |
+  | Rung, low to high | 4 lanes |
+  |---|---|
+  | 1 | 1 + 2 |
+  | 2 | 1 + 3 |
+  | 3 | 2 + 3 |
+  | 4 | 2 + 4 |
+  | 5 | 3 + 4 |
 
   A chord (by pitch class) keeps one shape all song, placed by the pitch actually played (so
   a drop-D chord is leftmost). Songs with fewer than five chords spread them over the ladder.
   With more, neighbours in pitch share a rung, preferably a pair never played next to each
-  other. Charts made before revision 33 keep their old shapes on the other lane count.
+  other.
 - A single note on a chord's root (a chug) aims for that shape's lower lane. The bar's
   pitch order can move it.
 - **No hidden jacks:** where two hand positions would put a fourth fast note on one lane,
-  it steps aside the way its pitch went. This also holds when a chart is viewed on the
-  other lane count.
-- **Other lane count:** a chord moves shape for shape (the same column of the table).
-- **Saved charts** made before revision 20 keep their shapes and their old other-lane-count
-  view until "Update chart" is used (`GUITAR_CHORDS_REVISION`).
+  it steps aside the way its pitch went.
+- **Saved charts** made before revision 20 keep their old shapes until "Update chart" is used (`GUITAR_CHORDS_REVISION`).
 - **Kaggle data used:** `events.guitar` (onset, offset, pitch, velocity, `agree`),
   `candidates.guitar` (see **Missed notes**), `beats`, `downbeats`, `bpm` and `sections`.
   Not used on purpose: `stemEnergy` (the stem is measured directly), `beatCheck`,
   `presence` and `sectionsByModel`.
 - **Songs saved before revision 27** did not keep `candidates.guitar`; "Update chart" reads
   those pitches from the audio. Import the bundle again to use the second model.
-- **Harder tiers** keep hand positions too: an added note takes the lane its pitch already
-  has in that bar, or is left out.
 - **Quiet passages** (revision 23): a note the transcription wrote is kept down to
   -20 dB under the song's loud guitar (`QUIET_GATE`), when the audio also has a peak
   there. A clean verse is no longer lost under a distorted chorus. Without a
@@ -516,7 +498,7 @@ decides the exact time.
 | Habit | Rule |
 |---|---|
 | One pad per thumb | A two-pad hit is kick or snare (left) plus crash, tom or hi-hat (right). Kick + snare together is one snare; tom + crash is one crash |
-| Toms step across lanes | When the song uses two or more tom heights (4+ hits for the lowest), the higher ones take the hi-hat's lane and the lowest stays on the tom lane. The same on 4 and 5 lanes |
+| Toms step across lanes | When the song uses two or more tom heights (4+ hits for the lowest), the higher ones take the hi-hat's lane and the lowest stays on the tom lane |
 | Fills are single notes | A tom chord with another strike under 170 ms away becomes the tom alone. A crash keeps its chord |
 | Fill rolls stay even | A long run down the toms is eased to steady 8ths like a roll on one pad |
 | A ridden crash keeps time | 4+ crashes a beat or less apart, with kick and snare under them: a chord on the bar line only. Elsewhere kick and snare win and the crash fills the gaps, placed like a hi-hat |
@@ -528,27 +510,18 @@ it keeps one pad: the crash, else the snare, else the tom. A lone off-beat stab,
 
 Not changed by these: the analysis-only fallback and the built-in demo songs.
 
-**Two thumbs** (`drumThumbs`): kick and snare are the left thumb; hi-hat, tom and crash
-the right; a two-pad hit takes both. The same split applies to 4 and 5 lanes (the middle
-pad of five counts as right), so a chart still plays when shown at the other lane count.
+**Two thumbs** (`drumThumbs`): kick and snare (lanes 0-1) are the left thumb; hi-hat, tom
+and crash (lanes 2-3) the right; a two-pad hit takes both.
 
-**Speed limits** (`DRUM_LIMITS`, revision 31). As for guitar, the song sets how hard
-Standard plays; the limits are only a physical ceiling. Strikes 65 ms apart (85 ms for the
-same thumb: 16ths to about 175 BPM), 13 in any second, 11 per second over 4 s, 11 per
-second for one thumb. No run-length cap, and calm sections are not thinned. Past the ceiling
-the weakest strikes go: the bar line, beats, crashes and backbeat go last. A repeated groove
-loses the same notes every time.
+**Speed limits** (`DRUM_LIMITS`, revision 31). As for guitar, the song sets how hard drums
+play; the limits are only a physical ceiling. Strikes 65 ms apart (85 ms for the same thumb:
+16ths to about 175 BPM), 13 in any second, 11 per second over 4 s, 11 per second for one
+thumb. No run-length cap, and calm sections are not thinned. Past the ceiling the weakest
+strikes go: the bar line, beats, crashes and backbeat go last. A repeated groove loses the
+same notes every time.
 
 **Long rolls** (`easeRolls`): more than 4 strikes on one pad, each under 95 ms after the
 last (16ths above about 157 BPM), become steady 8ths.
-
-**Harder tiers** add a drum accent only where the transcription has a second piece, and
-no added drum note may ask one thumb for two strikes under 85 ms apart (140 ms on charts
-older than revision 31, `DRUM_FEEL_REVISION`, which also keep the ride on the hi-hat pad). On charts of
-revision 18 or later (`HAND_DRUMS_REVISION`) the accent must be for the other thumb, and
-high toms use the same lane as in Standard. Older saved charts keep their old
-arrangements until "Update chart" is pressed. The harder tiers likewise use the revision 25
-readings only on charts of revision 25 or later (`DRUM_KIT_REVISION`).
 
 These are tuned on synthesized drums with known notes, not on real separated stems.
 
@@ -589,9 +562,7 @@ No charter can fix that; check the separation step in `kaggle/stemline_kaggle.ip
 ## Two-thumb pass (`src/game/twoThumbs.ts`)
 
 Runs on every finished chart, including saved library tracks as they load. It never adds,
-moves or re-lanes a note; it drops the notes two thumbs cannot reach. Lanes are judged as
-charted; the other lane count is re-laid out first (`laneLayout.ts`) and then passes
-through here itself.
+moves or re-lanes a note; it drops the notes two thumbs cannot reach on the 4-lane highway.
 
 Every note is one press of its own lane. Notes struck together need a press each.
 
@@ -604,25 +575,7 @@ Every note is one press of its own lane. Notes struck together need a press each
 - Notes that share a lane on screen are hit by one tap.
 
 `twoThumbsPlay.test.ts` plays random 1-5 note mixes with two fingers through the real
-rules engine at both lane counts.
-
-## Lane layouts (`src/game/laneLayout.ts`)
-
-A chart is made for 4 or 5 lanes. Playing it at the other count re-lays it out like a
-hand-made reduction instead of merging lane numbers. Times, ids and note count never change.
-
-- 5 to 4: each bar picks which neighbouring pair shares a lane, so that as few melodic
-  moves as possible go flat. A bar that uses four frets or fewer keeps every move.
-- 4 to 5: each bar spreads out so the middle lane is used, keeping the contour.
-- Bass and guitar: a fast run that only exists because two lanes merged is broken up.
-- Guitar chords (charts from revision 20) move shape for shape: see **Chord shapes** under
-  **Guitar rules**. They stay one note per thumb at both lane counts.
-- Other two-note lines, and older guitar charts, keep a fixed shape: `[0,2] [1,3] [2,4]` on
-  5 lanes is `[0,1] [1,2] [2,3]` on 4.
-- Drums keep a fixed lane per piece (crash joins the low tom on 4 lanes; high toms share the hi-hat's lane).
-- Repeated bars always look identical.
-
-A shared song's chart is now used at either lane count, so everyone plays the sharer's notes.
+rules engine on 4 lanes.
 
 ## Where the song starts and ends (`src/game/songBounds.ts`)
 
@@ -644,6 +597,6 @@ The check above judges the whole mix, so loud talking, applause or crowd noise c
 - at least -20 dB of the whole mix (quieter is separation bleed);
 - shaped like playing: drum attacks (or a wash as loud as the real drumming); attacks or pitched sound for the rest.
 
-It only takes notes away, never in the body of the song, and Encore and Virtuoso obey it too. If it would take more than 60% of the chart it is ignored.
+It only takes notes away, never in the body of the song. If it would take more than 60% of the chart it is ignored.
 
 Limits: pitched sound that the separator puts loudly into an instrument stem looks the same as that instrument and stays. Stems without audio are not checked.

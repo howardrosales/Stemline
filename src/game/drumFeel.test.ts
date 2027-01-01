@@ -57,7 +57,6 @@ function chart(bpm: number, bars: Bar[]): number[][][] {
     beats: Array.from({ length: bars.length * 4 + 1 }, (_, i) => lead + i * 4 * step),
     downbeats: bars.map((_, b) => lead + b * 16 * step),
     duration,
-    laneCount: 4,
   }).stems.drums!;
   const out = bars.map((): number[][] => [[], [], [], []]);
   for (const n of notes) {

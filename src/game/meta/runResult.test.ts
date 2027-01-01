@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PlayableSongBundle } from '../../model/bundle';
+import { DEMO_SONGS } from '../demoSongs';
 import {
   advancePlayback,
   createInitialState,
@@ -10,8 +11,6 @@ import {
 } from '../engine';
 import { buildReport } from '../scoring/report';
 import { RunScorer, SUSTAIN_POINTS_PER_SEC } from '../scoring/scorer';
-import { seededChart } from '../tierFixture';
-import { bundleArrangements } from '../tierEvents';
 import { ChartNote, EngineFeedbackEvent, HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
 import { emptyCareer } from './career';
 import { targetCount } from './grade';
@@ -20,23 +19,18 @@ import { FinishedRun, SavedProgress, workOutRun } from './runResult';
 
 // No `window` is set up in this file: working a run out must not touch storage.
 
-const chart = seededChart(7, 118, 4);
-/** An imported song whose analysis heard more than was charted, so it has harder tiers. */
-const bundle = {
-  song: chart.song,
-  audioBuffers: {},
-  analysis: { bpm: chart.song.bpm, downbeats: chart.song.downbeats, events: chart.events },
-} as unknown as PlayableSongBundle;
+const demoSong = DEMO_SONGS[0].song;
+const bundle = { song: demoSong, audioBuffers: {} } as unknown as PlayableSongBundle;
 
 const busiest = [...SPATIAL_STEM_ORDER].sort(
-  (a, b) => targetCount(chart.song.stems[b]) - targetCount(chart.song.stems[a])
+  (a, b) => targetCount(demoSong.stems[b]) - targetCount(demoSong.stems[a])
 )[0];
 
 const nothingSaved = (): SavedProgress => ({ records: {}, bestMisses: {}, career: emptyCareer() });
 
 /** Plays one part through the real engine, to the end of the song. */
 function play(song: HighwaySong, stem: StemId, hits: boolean) {
-  let state = switchStem(createInitialState(song, 4), stem).state;
+  let state = switchStem(createInitialState(song), stem).state;
   state = { ...state, phase: 'playing' };
   const scorer = new RunScorer(state.song, stem);
   const step = (result: { state: typeof state; events: EngineFeedbackEvent[] }) => {
@@ -60,9 +54,7 @@ function play(song: HighwaySong, stem: StemId, hits: boolean) {
 const finished = (run: ReturnType<typeof play>, over: Partial<FinishedRun> = {}): FinishedRun => ({
   ...run,
   duration: run.song.duration,
-  bundle,
   library: [bundle],
-  tierPrefs: { chosen: {}, unlocked: {} },
   saved: nothingSaved(),
   today: '2026-03-10',
   now: 1_000,
@@ -85,7 +77,7 @@ test('a hold carried past the end is paid in full and counted as held', () => {
       piano: [],
     },
   };
-  let state = createInitialState(song, 4);
+  let state = createInitialState(song);
   state = { ...state, phase: 'playing' };
   const scorer = new RunScorer(state.song, 'bass');
   const press = handleLanePress(state, state.song.stems.bass[0].lane, 1);
@@ -106,7 +98,7 @@ test('a hold carried past the end is paid in full and counted as held', () => {
 });
 
 test('a run with no hits changes nothing that is saved', () => {
-  const run = play(chart.song, busiest, false);
+  const run = play(demoSong, busiest, false);
   assert.equal(run.report.totalHits, 0);
   assert.ok(run.report.totalMissed > 0);
 
@@ -114,15 +106,13 @@ test('a run with no hits changes nothing that is saved', () => {
   assert.equal(outcome.record, null);
   assert.equal(outcome.bestMisses, null, 'no "fewest misses" from a run that was not played');
   assert.equal(outcome.career, null);
-  assert.equal(outcome.unlockedPrefs, null);
   assert.equal(outcome.result.record, null);
   assert.equal(outcome.result.previous, null);
   assert.equal(outcome.result.meta?.ratingGain, 0);
   assert.equal(outcome.result.meta?.gain.xp, 0);
-  assert.equal(outcome.result.meta?.tier.opened, null);
 
   // An earlier record is shown, and left alone.
-  const first = workOutRun(finished(play(chart.song, busiest, true))).record!;
+  const first = workOutRun(finished(play(demoSong, busiest, true))).record!;
   const saved = { ...nothingSaved(), records: { [first.key]: first.value } };
   const after = workOutRun(finished(run, { saved }));
   assert.equal(after.record, null);
@@ -130,19 +120,14 @@ test('a run with no hits changes nothing that is saved', () => {
   assert.equal(after.result.previous, first.value);
 });
 
-test('a clean full run records it, pays XP and unlocks the next tier once', () => {
-  assert.ok(bundleArrangements(bundle).available.includes(2), 'the fixture has an Encore tier');
-  const run = play(chart.song, busiest, true);
+test('a clean full run records it and pays XP', () => {
+  const run = play(demoSong, busiest, true);
   assert.equal(run.report.totalMissed, 0);
 
   const input = finished(run);
-  const before = structuredClone({ saved: input.saved, tierPrefs: input.tierPrefs });
+  const before = structuredClone({ saved: input.saved });
   const outcome = workOutRun(input);
-  const id = chart.song.id;
 
-  assert.equal(outcome.result.meta?.tier.opened, 2);
-  assert.equal(outcome.result.meta?.tier.locked, null);
-  assert.equal(outcome.unlockedPrefs?.unlocked[id], 2);
   assert.equal(outcome.record?.key, recordKey(run.song));
   assert.equal(outcome.record?.value.plays, 1);
   assert.equal(outcome.record?.value.last?.at, 1_000);
@@ -154,14 +139,5 @@ test('a clean full run records it, pays XP and unlocks the next tier once', () =
     previousBest: null,
     isNewBest: true,
   });
-  assert.deepEqual({ saved: input.saved, tierPrefs: input.tierPrefs }, before, 'inputs untouched');
-
-  const again = workOutRun(finished(run, { tierPrefs: outcome.unlockedPrefs! }));
-  assert.equal(again.result.meta?.tier.opened, null);
-  assert.equal(again.unlockedPrefs, null);
-});
-
-test('a run too weak to unlock says which tier is still closed', () => {
-  const outcome = workOutRun(finished(play(chart.song, busiest, false)));
-  assert.equal(outcome.result.meta?.tier.locked, 2);
+  assert.deepEqual({ saved: input.saved }, before, 'inputs untouched');
 });

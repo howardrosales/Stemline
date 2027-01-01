@@ -11,12 +11,11 @@ import {
   recordKey,
 } from '../game/meta/records';
 import { DrillSpot, markDrilled } from '../game/meta/practice';
-import { bundleArrangements } from '../game/tierEvents';
 import type { PlayableSongBundle } from '../model/bundle';
 import { recordWithoutRetiredStem } from '../model/retiredStem';
 import type { HighwaySong } from '../game/types';
 import type { SongRecord } from '../model/records';
-import { STORAGE_KEYS, songKeys } from './keys';
+import { STORAGE_KEYS } from './keys';
 
 export function loadRecords(): RecordsMap {
   if (typeof window === 'undefined') return {};
@@ -73,7 +72,6 @@ export function commitDrillCleared(song: HighwaySong, spot: DrillSpot): boolean 
   return true;
 }
 
-/** `before` and `after` are the same tier of the same song. */
 function migrateRecordChart(before: HighwaySong, after: HighwaySong): void {
   const from = chartSignature(before);
   const to = chartSignature(after);
@@ -87,29 +85,18 @@ function migrateRecordChart(before: HighwaySong, after: HighwaySong): void {
 
 /**
  * Keeps records alive when notes in lead-in or tail noise are removed: the song
- * is the same, so the bests of every tier carry over to the tidied chart.
+ * is the same, so the bests carry over to the tidied chart.
  */
 export function migrateRecords(before: PlayableSongBundle, after: PlayableSongBundle): void {
   if (typeof window === 'undefined') return;
   migrateRecordChart(before.song, after.song);
-  // Arranging the harder tiers is real work: only done if one of them has a record.
-  const records = loadRecords();
-  if (!songKeys(before.song.id).some((key) => key !== before.song.id && records[key])) return;
-  const old = bundleArrangements(before).songs;
-  const tidied = bundleArrangements(after).songs;
-  for (const tier of [2, 3] as const) {
-    const from = old[tier];
-    const to = tidied[tier];
-    if (from && to) migrateRecordChart(from, to);
-  }
 }
 
 export function deleteRecord(songId: string): void {
   if (typeof window === 'undefined') return;
   const records = loadRecords();
-  const keys = songKeys(songId).filter((key) => records[key]);
-  if (keys.length === 0) return;
-  for (const key of keys) delete records[key];
+  if (!records[songId]) return;
+  delete records[songId];
   writeRecords(records);
 }
 
@@ -134,7 +121,6 @@ export function loadBestMissesMap(): Record<string, number> {
 
 /**
  * Persists a completed track's missed-hit count if it beats (or sets) the personal best.
- * `key` is the song's record key, so each tier has its own.
  */
 export function saveBestMisses(key: string, missed: number): BestMissesResult {
   const map = loadBestMissesMap();
@@ -158,9 +144,8 @@ export function deleteBestMisses(songId: string): void {
   if (typeof window === 'undefined') return;
   try {
     const map = loadBestMissesMap();
-    const keys = songKeys(songId).filter((k) => Object.prototype.hasOwnProperty.call(map, k));
-    if (keys.length === 0) return;
-    for (const key of keys) delete map[key];
+    if (!Object.prototype.hasOwnProperty.call(map, songId)) return;
+    delete map[songId];
     window.localStorage.setItem(STORAGE_KEYS.bestMisses, JSON.stringify(map));
   } catch {
     // Ignore storage unavailability

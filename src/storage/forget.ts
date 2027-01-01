@@ -3,13 +3,13 @@
  * song must be removed here (forget.test.ts checks that nothing is left behind).
  */
 import { evictTrack } from '../audio/engine/decodeCache';
-import { deleteSongSpeed, deleteSongTier } from './preferences';
+import { deleteSongSpeed } from './preferences';
 import { deleteBestMisses, deleteRecord } from './records';
 import { deleteStoredTrack } from './tracks';
 
 /**
  * The chart changed: the old bests belong to the old chart. What the player
- * unlocked or preferred stays.
+ * preferred stays.
  */
 export function forgetBests(songId: string): void {
   deleteBestMisses(songId);
@@ -22,7 +22,6 @@ export function forgetBests(songId: string): void {
  */
 export function forgetSong(songId: string): Promise<void> {
   forgetBests(songId);
-  deleteSongTier(songId);
   deleteSongSpeed(songId);
   evictTrack(songId);
   // Non-fatal if browser storage refuses the deletion.

@@ -2,6 +2,7 @@
  * Thins strikes down to what two thumbs can play, in trim order:
  * stray 16ths -> minimum spacing -> per-beat cap -> per-bar budget.
  */
+import { LANE_COUNT } from '../../types';
 import { sectionMultiplier } from './candidates';
 import { comparePriorityDesc, isRiffOrRepeat } from './priority';
 import type { CandidateNote, ChartContext, OnsetCluster } from './types';
@@ -125,7 +126,7 @@ export function thinToDensity(
 
   return [...bucketBy(afterBeatCap, (cl) => cl.groupIndex)].flatMap(([group, bucket]) =>
     strongest(bucket, barCap(group, bucket, context)).flatMap((cl) =>
-      trimClusterNotes(cl, context.config.laneCount),
+      trimClusterNotes(cl, LANE_COUNT),
     ),
   );
 }

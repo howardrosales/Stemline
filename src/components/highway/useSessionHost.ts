@@ -41,11 +41,11 @@ export function useSessionHost({
   feedback,
   stemUi,
 }: SessionHostOptions) {
-  const { session, bundleRef, rendererRef, wakeRenderRef } = refs;
+  const { session, rendererRef, wakeRenderRef } = refs;
   const { allBundlesRef } = library;
   const { reloadRecords, setBestMissesMap, setCareer } = progress;
-  const { arranged, speedAt, flowOf, setScrollSpeed, commitTierPrefs } = settings;
-  const { scrollPrefsRef, tierPrefsRef, inputOffsetRef, latencySyncRef } = settings;
+  const { speedAt, flowOf, setScrollSpeed } = settings;
+  const { scrollPrefsRef, inputOffsetRef, latencySyncRef } = settings;
   const { scorerRef, hudRef, startRun, dealFreshScene, refreshRunUi } = scoring;
   const { syncStemUi, syncBodyState } = stemUi;
 
@@ -58,9 +58,7 @@ export function useSessionHost({
       song: ended.song,
       report: buildReport(scorer),
       duration: finishAt,
-      bundle: bundleRef.current,
       library: allBundlesRef.current,
-      tierPrefs: tierPrefsRef.current,
       saved: loadProgress(),
       today: localDay(),
       now: Date.now(),
@@ -74,13 +72,11 @@ export function useSessionHost({
       if (misses.isNewBest) setBestMissesMap((prev) => ({ ...prev, [key]: misses.best }));
     }
     if (outcome.record) reloadRecords();
-    if (outcome.unlockedPrefs) commitTierPrefs(outcome.unlockedPrefs);
     rendererRef.current?.flare();
     return { result: outcome.result, best };
   };
 
   session.connect({
-    arranged,
     scrollSpeedFor: (song) => scrollSpeedFor(scrollPrefsRef.current, song),
     speedAt,
     geometry: () => rendererRef.current?.getGeometry(),

@@ -14,7 +14,7 @@ import {
 } from './geometry';
 import { laneRgba, whiteRgba, LANE_PALETTE } from './palette';
 import { HighwayPainter } from './painter';
-import { HighwaySong } from '../types';
+import { HighwaySong, LANE_COUNT } from '../types';
 
 function makeSong(): HighwaySong {
   return {
@@ -22,7 +22,6 @@ function makeSong(): HighwaySong {
     title: 'Render Test',
     bpm: 120,
     duration: 20,
-    nativeLaneCount: 5,
     sections: [],
     beats: [3.0, 1.0, 2.0, 0.5, 4.0],
     downbeats: [1.0, 3.0],
@@ -30,7 +29,7 @@ function makeSong(): HighwaySong {
       drums: [
         { id: 'd1', stem: 'drums', spotTime: 1.0, lane: 0, type: 'tap', length: 0 },
         { id: 'd2', stem: 'drums', spotTime: 1.0, lane: 2, type: 'tap', length: 0 },
-        { id: 'd3', stem: 'drums', spotTime: 1.0, lane: 4, type: 'tap', length: 0 },
+        { id: 'd3', stem: 'drums', spotTime: 1.0, lane: 3, type: 'tap', length: 0 },
         { id: 'd4', stem: 'drums', spotTime: 2.0, lane: 1, type: 'tap', length: 0 },
       ],
       bass: [
@@ -78,18 +77,18 @@ test('buildSongRenderIndex sorts beats, flags downbeats, and computes holdMaxTai
 test('computeGeometry and mapScreenToLane behave accurately on compact and desktop viewports', () => {
   const mobile = computeGeometry(390, 844, 2);
   assert.equal(mobile.isCompact, true);
-  assert.equal(mapScreenToLane(mobile, 10, 60, 4), -1);
-  assert.equal(mapScreenToLane(mobile, 10, mobile.topY - 20, 4), 0);
-  assert.equal(mapScreenToLane(mobile, 10, mobile.judgeY, 4), 0);
-  assert.equal(mapScreenToLane(mobile, 380, mobile.judgeY, 4), 3);
+  assert.equal(mapScreenToLane(mobile, 10, 60), -1);
+  assert.equal(mapScreenToLane(mobile, 10, mobile.topY - 20), 0);
+  assert.equal(mapScreenToLane(mobile, 10, mobile.judgeY), 0);
+  assert.equal(mapScreenToLane(mobile, 380, mobile.judgeY), 3);
 
   const desktop = computeGeometry(1280, 720, 1);
   assert.equal(desktop.isCompact, false);
-  assert.equal(mapScreenToLane(desktop, 10, desktop.judgeY, 5), -1);
-  assert.equal(mapScreenToLane(desktop, desktop.centerX, desktop.judgeY, 5), 2);
-  const layout5 = computeLaneLayout(desktop, 5);
-  assert.equal(layout5.judgeCenters.length, 5);
-  assert.ok(layout5.topEdges[0] < layout5.topEdges[5]);
+  assert.equal(mapScreenToLane(desktop, 10, desktop.judgeY), -1);
+  assert.equal(mapScreenToLane(desktop, desktop.centerX, desktop.judgeY), 2);
+  const layout = computeLaneLayout(desktop);
+  assert.equal(layout.judgeCenters.length, 4);
+  assert.ok(layout.topEdges[0] < layout.topEdges[4]);
 });
 
 test('palette RGBA LUT caches strings and matches expected RGB channels', () => {
@@ -179,7 +178,6 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
   painter.render(1 / 60, {
     phase: 'playing',
     activeStem: 'drums',
-    laneCount: 4,
     scrollSpeed: 1,
     songTime: 0.5,
     ducked: false,
@@ -193,7 +191,6 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
   painter.render(1 / 60, {
     phase: 'playing',
     activeStem: 'drums',
-    laneCount: 4,
     scrollSpeed: 1,
     songTime: 0.6,
     ducked: false,
@@ -206,7 +203,6 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
   painter.render(0.6, {
     phase: 'paused',
     activeStem: 'drums',
-    laneCount: 4,
     scrollSpeed: 1,
     songTime: 0.6,
     ducked: false,
@@ -219,7 +215,6 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
   painter.render(0.6, {
     phase: 'paused',
     activeStem: 'drums',
-    laneCount: 4,
     scrollSpeed: 1,
     songTime: 0.6,
     ducked: false,
@@ -233,7 +228,6 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
   painter.render(1 / 60, {
     phase: 'paused',
     activeStem: 'bass',
-    laneCount: 4,
     scrollSpeed: 1,
     songTime: 0.6,
     ducked: false,
@@ -254,7 +248,6 @@ test('HighwayPainter renders notes with zero per-note setTransform calls and set
     painter.render(0.6, {
       phase: 'paused',
       activeStem: 'bass',
-      laneCount: 4,
       scrollSpeed: 1,
       songTime: 0.6,
       ducked: false,

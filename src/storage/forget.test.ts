@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { chartSignature, recordFor, recordKey } from '../game/meta/records';
-import type { AnalysisJson } from '../game/charting';
 import { DEMO_SONGS } from '../game/demoSongs';
-import { bundleArrangements } from '../game/tierEvents';
-import { seededChart } from '../game/tierFixture';
 import type { HighwaySong } from '../game/types';
 import type { SongRecord } from '../model/records';
 import { createFakeIndexedDb } from './fakeIndexedDb';
 import { forgetBests, forgetSong } from './forget';
-import { songIdOf, songKey, songKeys } from './keys';
+import { songIdOf, songKey } from './keys';
 import { loadBestMissesMap, loadRecords, migrateRecords } from './records';
 import { loadStoredTracks, saveStoredTracks } from './tracks';
 
@@ -46,10 +43,9 @@ function record(chart: string): SongRecord {
 /** Everything the game saves per song, for two songs, under the real key strings. */
 function seed() {
   data.clear();
-  const keys = [...songKeys('gone'), ...songKeys('kept')];
+  const keys = [songKey('gone'), songKey('kept')];
   data.set('stemline-records-v1', JSON.stringify(Object.fromEntries(keys.map((k) => [k, record('1.0.0.0')]))));
   data.set('stemline-best-misses-v1', JSON.stringify(Object.fromEntries(keys.map((k) => [k, 3]))));
-  data.set('stemline-tiers-v1', JSON.stringify({ chosen: { gone: 2, kept: 2 }, unlocked: { gone: 3, kept: 3 } }));
   data.set('stemline-scroll-v1', JSON.stringify({ all: null, bySong: { gone: 1.2, kept: 1.3 } }));
 }
 
@@ -57,10 +53,9 @@ const saved = () => Object.fromEntries([...data].map(([k, v]) => [k, JSON.parse(
 
 beforeEach(seed);
 
-test('per-song keys: standard is the bare id, tiers add a suffix', () => {
-  assert.deepEqual(songKeys('a'), ['a', 'a~t2', 'a~t3']);
-  assert.equal(songKey('a', 1), 'a');
-  for (const key of songKeys('imported-1-2-x~y')) assert.equal(songIdOf(key), 'imported-1-2-x~y');
+test('per-song key is the bare id', () => {
+  assert.equal(songKey('a'), 'a');
+  assert.equal(songIdOf('imported-1-2-xy'), 'imported-1-2-xy');
 });
 
 test('forgetSong leaves nothing of a deleted song, and everything of the others', async () => {
@@ -70,50 +65,39 @@ test('forgetSong leaves nothing of a deleted song, and everything of the others'
   await forgetSong('gone');
 
   assert.ok(![...data.values()].some((v) => v.includes('gone')), 'a per-song entry was left behind');
-  assert.deepEqual(Object.keys(loadRecords()), songKeys('kept'));
-  assert.deepEqual(Object.keys(loadBestMissesMap()), songKeys('kept'));
-  assert.deepEqual(saved()['stemline-tiers-v1'], { chosen: { kept: 2 }, unlocked: { kept: 3 } });
+  assert.deepEqual(Object.keys(loadRecords()), ['kept']);
+  assert.deepEqual(Object.keys(loadBestMissesMap()), ['kept']);
   assert.deepEqual(saved()['stemline-scroll-v1'], { all: null, bySong: { kept: 1.3 } });
   assert.deepEqual((await loadStoredTracks()).map((b) => b.song.id), ['kept']);
 });
 
-test('forgetBests clears scores only: unlocks, picks, speed and the track stay', async () => {
+test('forgetBests clears scores only: speed and the track stay', async () => {
   await saveStoredTracks([{ song: { ...demo.song, id: 'gone' }, audioBuffers: {} }]);
   const before = saved();
 
   forgetBests('gone');
 
-  assert.deepEqual(Object.keys(loadRecords()), songKeys('kept'));
-  assert.deepEqual(Object.keys(loadBestMissesMap()), songKeys('kept'));
-  assert.deepEqual(saved()['stemline-tiers-v1'], before['stemline-tiers-v1']);
+  assert.deepEqual(Object.keys(loadRecords()), ['kept']);
+  assert.deepEqual(Object.keys(loadBestMissesMap()), ['kept']);
   assert.deepEqual(saved()['stemline-scroll-v1'], before['stemline-scroll-v1']);
   assert.ok((await loadStoredTracks()).some((b) => b.song.id === 'gone'));
 });
 
-test('tidying noise out of a chart carries the records of every tier over', () => {
-  // A chart dense enough to have harder tiers, with the transcription behind them.
-  const { song, events } = seededChart(1, 120, 4);
-  const full = { song, audioBuffers: {}, analysis: { events } as unknown as AnalysisJson };
-  // As trimming noise does: the same song, without its first notes.
+test('tidying noise out of a chart carries its record over', () => {
+  const full = { song: demo.song, audioBuffers: {} };
   const drop = (s: HighwaySong): HighwaySong => ({
     ...s,
     stems: Object.fromEntries(
-      Object.entries(s.stems).map(([stem, notes]) => [stem, notes.filter((n) => n.spotTime >= 8)])
+      Object.entries(s.stems).map(([stem, notes]) => [stem, notes.filter((n) => n.spotTime >= 4)])
     ) as HighwaySong['stems'],
   });
-  const tidied = { ...full, song: drop(song) };
-  const before = bundleArrangements(full);
-  const after = bundleArrangements(tidied);
-  const tiers = before.available.filter((t) => after.available.includes(t));
-  assert.ok(tiers.length > 1, 'the fixture needs a harder tier for this test');
+  const tidied = { ...full, song: drop(demo.song) };
   data.set(
     'stemline-records-v1',
-    JSON.stringify(
-      Object.fromEntries(tiers.map((t) => [recordKey(before.songs[t]!), record(chartSignature(before.songs[t]!))]))
-    )
+    JSON.stringify({ [recordKey(full.song)]: record(chartSignature(full.song)) })
   );
 
   migrateRecords(full, tidied);
 
-  for (const tier of tiers) assert.ok(recordFor(loadRecords(), after.songs[tier]!), `tier ${tier} lost its record`);
+  assert.ok(recordFor(loadRecords(), tidied.song));
 });

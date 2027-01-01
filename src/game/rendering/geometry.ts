@@ -1,3 +1,5 @@
+import { LANE_COUNT } from '../types';
+
 export interface HighwayGeometry {
   w: number;
   h: number;
@@ -28,7 +30,6 @@ export interface HighwayGeometry {
 }
 
 export interface LaneLayoutCache {
-  laneCount: number;
   topEdges: Float32Array;
   botEdges: Float32Array;
   receptorBackCx: Float32Array;
@@ -115,30 +116,29 @@ export function computeGeometry(w: number, h: number, dpr: number): HighwayGeome
   };
 }
 
-export function computeLaneLayout(g: HighwayGeometry, laneCount: number): LaneLayoutCache {
-  const topEdges = new Float32Array(laneCount + 1);
-  const botEdges = new Float32Array(laneCount + 1);
-  for (let i = 0; i <= laneCount; i++) {
-    const frac = i / laneCount;
+export function computeLaneLayout(g: HighwayGeometry): LaneLayoutCache {
+  const topEdges = new Float32Array(LANE_COUNT + 1);
+  const botEdges = new Float32Array(LANE_COUNT + 1);
+  for (let i = 0; i <= LANE_COUNT; i++) {
+    const frac = i / LANE_COUNT;
     topEdges[i] = g.centerX - g.topHalfW + frac * g.topHalfW * 2;
     botEdges[i] = g.centerX - g.bottomHalfW + frac * g.bottomHalfW * 2;
   }
 
-  const receptorBackCx = new Float32Array(laneCount);
-  const receptorFrontCx = new Float32Array(laneCount);
-  const judgeCenters = new Float32Array(laneCount);
-  for (let i = 0; i < laneCount; i++) {
-    const frac = (i + 0.5) / laneCount;
+  const receptorBackCx = new Float32Array(LANE_COUNT);
+  const receptorFrontCx = new Float32Array(LANE_COUNT);
+  const judgeCenters = new Float32Array(LANE_COUNT);
+  for (let i = 0; i < LANE_COUNT; i++) {
+    const frac = (i + 0.5) / LANE_COUNT;
     receptorBackCx[i] = g.centerX - g.receptorBackHalfSpan + frac * g.receptorBackHalfSpan * 2;
     receptorFrontCx[i] = g.centerX - g.receptorFrontHalfSpan + frac * g.receptorFrontHalfSpan * 2;
     judgeCenters[i] = g.centerX - g.judgeHalfW + frac * g.judgeHalfW * 2;
   }
 
-  const receptorBackHalfW = ((g.receptorBackHalfSpan * 2) / laneCount) * 0.36;
-  const receptorFrontHalfW = ((g.receptorFrontHalfSpan * 2) / laneCount) * 0.38;
+  const receptorBackHalfW = ((g.receptorBackHalfSpan * 2) / LANE_COUNT) * 0.36;
+  const receptorFrontHalfW = ((g.receptorFrontHalfSpan * 2) / LANE_COUNT) * 0.38;
 
   return {
-    laneCount,
     topEdges,
     botEdges,
     receptorBackCx,
@@ -147,7 +147,7 @@ export function computeLaneLayout(g: HighwayGeometry, laneCount: number): LaneLa
     receptorFrontHalfW,
     receptorMidHalf: (receptorBackHalfW + receptorFrontHalfW) * 0.24,
     judgeCenters,
-    judgeLaneW: (g.judgeHalfW * 2) / laneCount,
+    judgeLaneW: (g.judgeHalfW * 2) / LANE_COUNT,
   };
 }
 
@@ -159,28 +159,23 @@ export function halfWidthAtDepth(g: HighwayGeometry, depth: number): number {
   return g.topHalfW + depth * g.halfWDiff;
 }
 
-export function laneCenterX(g: HighwayGeometry, depth: number, lane: number, laneCount: number): number {
+export function laneCenterX(g: HighwayGeometry, depth: number, lane: number): number {
   const halfW = g.topHalfW + depth * g.halfWDiff;
-  return g.centerX - halfW + ((lane + 0.5) / laneCount) * halfW * 2;
+  return g.centerX - halfW + ((lane + 0.5) / LANE_COUNT) * halfW * 2;
 }
 
-export function mapScreenToLane(
-  g: HighwayGeometry,
-  x: number,
-  y: number,
-  laneCount: number
-): number {
+export function mapScreenToLane(g: HighwayGeometry, x: number, y: number): number {
   if (g.isCompact) {
     // Allow whole-column touch anywhere below the top HUD/stem bar on portrait phones.
     const touchTopY = Math.min(g.topY - 8, 112);
     if (y < touchTopY) return -1;
     const clampedX = Math.max(0, Math.min(g.w - 0.01, x));
-    return Math.floor((clampedX / g.w) * laneCount);
+    return Math.floor((clampedX / g.w) * LANE_COUNT);
   }
   if (y < g.topY - 8) return -1;
   const left = g.centerX - g.judgeHalfW;
   const right = g.centerX + g.judgeHalfW;
   if (x < left - 36 || x > right + 36) return -1;
   const norm = Math.max(0, Math.min(0.9999, (x - left) / (right - left)));
-  return Math.floor(norm * laneCount);
+  return Math.floor(norm * LANE_COUNT);
 }

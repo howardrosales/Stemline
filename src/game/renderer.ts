@@ -1,5 +1,5 @@
 import InlineRenderWorker from './rendering/worker.ts?worker&inline';
-import { EngineState, LaneCount, SPATIAL_STEM_ORDER, StemId } from './types';
+import { EngineState, SPATIAL_STEM_ORDER, StemId } from './types';
 import {
   HighwayGeometry,
   computeGeometry,
@@ -290,7 +290,7 @@ export class HighwayRenderer {
    * Whole-column input mapping: tap anywhere vertically inside a lane column.
    * Uses cached bounding rect to avoid synchronous layout reflow on every touch tap.
    */
-  screenToLane(clientX: number, clientY: number, laneCount: number): number {
+  screenToLane(clientX: number, clientY: number): number {
     if (this.rectDirty) {
       // The host, not the canvas: the canvas is transformed while it glides.
       const rect = this.host.getBoundingClientRect();
@@ -301,18 +301,17 @@ export class HighwayRenderer {
     return mapScreenToLane(
       this.geom,
       clientX - this.cachedRectLeft,
-      clientY - this.cachedRectTop,
-      laneCount
+      clientY - this.cachedRectTop
     );
   }
 
-  spawnHitBurst(lane: number, laneCount: number): void {
+  spawnHitBurst(lane: number): void {
     this.needsWakeDraw = true;
     if (this.worker) {
-      const msg: WorkerInMessage = { type: 'burst', lane, laneCount };
+      const msg: WorkerInMessage = { type: 'burst', lane };
       this.worker.postMessage(msg);
     } else {
-      this.painter?.spawnHitBurst(lane, laneCount);
+      this.painter?.spawnHitBurst(lane);
     }
   }
 
@@ -440,7 +439,6 @@ export class HighwayRenderer {
     const snapshot: RenderFrameSnapshot = {
       phase: state.phase,
       activeStem: stem,
-      laneCount: state.laneCount as LaneCount,
       scrollSpeed: state.scrollSpeed,
       songTime: state.songTime,
       ducked: runtime.ducked,
@@ -519,7 +517,7 @@ export class HighwayRenderer {
     if (this.worker) {
       // Deduplicate identical paused/ended messages so the main thread stays idle while the worker animates/sleeps.
       const hasStatusChange = Boolean(snapshot.fullStatus || (snapshot.statusDeltas && snapshot.statusDeltas.length > 0));
-      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.roadKey}`;
+      const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.ducked ? 1 : 0}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.roadKey}`;
       if (isStaticPhase && !this.needsWakeDraw && !hasStatusChange && sig === this.lastFrameSignature) {
         return;
       }
@@ -530,7 +528,7 @@ export class HighwayRenderer {
     }
 
     if (!this.painter) return;
-    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.laneCount}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.roadKey}`;
+    const sig = `${snapshot.phase}|${snapshot.activeStem}|${snapshot.scrollSpeed}|${snapshot.songTime.toFixed(4)}|${snapshot.pressedMask}|${snapshot.motion ? 1 : 0}|${this.roadKey}`;
     if (
       isStaticPhase &&
       !this.needsWakeDraw &&

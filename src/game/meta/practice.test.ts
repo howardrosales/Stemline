@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test';
 import { commitDrillCleared, deleteRecord, loadRecords, saveRecord } from '../../storage/records';
 import { mergeRun, recordFor, recordKey } from './records';
 import { DEMO_SONGS } from '../demoSongs';
-import { advancePlayback, createInitialState, handleLanePress, getEffectiveLane, switchStem } from '../engine';
+import { advancePlayback, createInitialState, handleLanePress, switchStem } from '../engine';
 import { RunReport, buildReport } from '../scoring/report';
 import { JudgedTarget, RunScorer } from '../scoring/scorer';
 import { HighwaySong, SPATIAL_STEM_ORDER, StemId } from '../types';
@@ -81,7 +81,7 @@ test('a drill loops one part only, from where that part starts', () => {
       assert.ok(range.start >= section.start && range.end <= section.end);
       assert.ok(Math.min(...notes.map((n) => n.spotTime)) - range.start <= 0.5 + 1e-9, 'no dead lead-in');
       assert.deepEqual(drillRange(song, range, stem), range, 'tightening twice changes nothing');
-      const state = createInitialState(loop, 4, 1.3);
+      const state = createInitialState(loop, 1.3);
       assert.deepEqual(state.availableStems, [stem]);
       assert.equal(state.activeStem, stem);
       const other = SPATIAL_STEM_ORDER.find((s) => s !== stem)!;
@@ -148,7 +148,7 @@ test('stray taps count against a drill pass', () => {
 
 /** Plays a whole chart through the real engine, hitting only what `hit` allows. */
 function playThrough(chart: HighwaySong, stem: StemId, hit: (time: number) => boolean) {
-  let state = { ...createInitialState(chart, 4, 1.3), activeStem: stem, phase: 'playing' as const };
+  let state = { ...createInitialState(chart, 1.3), activeStem: stem, phase: 'playing' as const };
   const scorer = new RunScorer(chart, stem);
   // The engine's own copy: it may lay lanes out again for two thumbs.
   const notes = [...state.song.stems[stem]].sort((a, b) => a.spotTime - b.spotTime);
@@ -157,8 +157,7 @@ function playThrough(chart: HighwaySong, stem: StemId, hit: (time: number) => bo
     scorer.apply(before.events);
     state = before.state as typeof state;
     if (!hit(note.spotTime)) continue;
-    const lane = getEffectiveLane(note.lane, 4, state.song.nativeLaneCount);
-    const press = handleLanePress(state, lane, note.spotTime);
+    const press = handleLanePress(state, note.lane, note.spotTime);
     scorer.apply(press.events);
     state = { ...(press.state as typeof state), pressedLanes: Array(4).fill(false) };
   }
@@ -190,8 +189,7 @@ test('finishing a song saves its weak spot; playing it cleanly clears it', () =>
   assert.deepEqual(recordFor(loadRecords(), song)!.weak, []);
 });
 
-test('tiers keep their own spots, old records still load, deleting removes them', () => {
-  const encore: HighwaySong = { ...song, tier: 2 };
+test('old records still load and deleting removes them', () => {
   store.set(
     'stemline-records-v1',
     JSON.stringify({
@@ -204,9 +202,6 @@ test('tiers keep their own spots, old records still load, deleting removes them'
   );
   assert.equal(recordFor(loadRecords(), song)!.weak, undefined);
   assert.equal(commitDrillCleared(song, { section: sections[0], stem: 'drums' }), false);
-  commitRun(encore, playThrough(encore, 'bass', () => false));
-  assert.ok(recordFor(loadRecords(), encore)!.weak!.length > 0);
-  assert.equal(recordFor(loadRecords(), song)!.weak, undefined);
   deleteRecord(song.id);
   assert.deepEqual(loadRecords(), {});
 });

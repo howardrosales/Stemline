@@ -30,10 +30,7 @@ export const DRUM_LIMITS = {
   rollRun: 4,
 } as const;
 
-/**
- * The one-thumb spacing of charts made before `DRUM_FEEL_REVISION` (s). Their
- * harder tiers keep it, so those arrangements and their bests do not change.
- */
+/** The one-thumb spacing of charts made before `DRUM_FEEL_REVISION` (s). */
 export const LEGACY_SAME_THUMB_GAP = 0.14;
 
 export interface DrumStrike {
@@ -47,10 +44,8 @@ export const LEFT_THUMB = 1;
 export const RIGHT_THUMB = 2;
 
 /**
- * The thumbs a strike needs. A chord takes both. Kick and snare are the left
- * thumb; hi-hat, tom and crash the right. That holds for 4 and 5 lanes alike:
- * the middle pad of five (hi-hat) counts as the right thumb, so a chart made
- * for five lanes is still playable when it is shown on four.
+ * The thumbs a strike needs. A chord takes both. Kick and snare (lanes 0-1)
+ * are the left thumb; hi-hat, tom and crash (lanes 2-3) the right.
  */
 export function drumThumbs(lanes: readonly number[]): number {
   if (lanes.length > 1) return LEFT_THUMB | RIGHT_THUMB;

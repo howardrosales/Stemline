@@ -12,7 +12,7 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Diegetic miss ducking:** Missing a note or breaking a hold cuts *only* the stem you are playing while the rest of the band keeps going; landing a single hit brings your part straight back.
 - **Full-band backing:** Vocals and everything the separator could not name (synths, strings and so on) play behind the highway. They are never charted.
 - **Audio-driven charting:** Import your own `.zip` stem bundles and Stemline analyzes the separated stem audio directly (with `analysis.json` providing pitch and drum class). Includes built-in demo songs ready to play immediately.
-- **Two-thumb playability pass:** Charts never ask for more than two touches at once (one while a sustain is held), in both 4-lane and 5-lane modes.
+- **Two-thumb playability pass:** Charts never ask for more than two touches at once (one while a sustain is held), on the 4-lane highway.
 - **Four stem-reactive venues:** Each stem has its own quiet stage behind the highway—*The Foundry* (Drums), *The Abyss* (Bass), *Sunset Strip* (Guitar), and *Moonlit Hall* (Piano)—rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
 - **Fresh skies every run:** Each venue deals a new palette, weather and sky feature per run, and its lighting changes with the song's sections.
 - **A road you build by playing:** Clean play raises the road through Kerbs, Guard rails, Roadside and Overdrive, each made from the current venue's materials and paced to the length of the song. Beside it, things grow beat by beat out of how you actually play, with no final form. Milestones rumble the scenery and trigger a set piece (overpass, skyburst or light run). Misses wear the road back down.
@@ -21,7 +21,6 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Grades, lamps and levels:** D to SS per run, Full combo and All Pocket lamps, and a level range on every song.
 - **Player rating:** grows with your best run on each song; harder parts and cleaner play are worth more.
 - **Daily setlist and streak:** three goals a day, a day streak with banked rest days, and a career level.
-- **Mastery tiers:** Get grade A on a song to open Encore, then Virtuoso: more of the notes really played, within strict two-thumb limits.
 - **Section speed-up:** The highway moves a little faster in a chorus and eases in a bridge, on top of your own scroll speed.
 - **Practice drill:** loops one part of one section slowed down and speeds up as you clear it. Never scored.
 - **Saved weak spots:** finished runs remember where you missed most, so you can drill those straight from the song menu.
@@ -33,10 +32,9 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 
 | Action | Desktop | Mobile / Touch |
 |---|---|---|
-| Hit lanes (4-lane) | `D` `F` `J` `K` | Tap anywhere inside a lane column |
-| Hit lanes (5-lane) | `D` `F` `Space` `J` `K` | Tap anywhere inside a lane column |
+| Hit lanes | `D` `F` `J` `K` | Tap anywhere inside a lane column |
 | Switch stem | `1`–`4` | Tap a stem chip at the top |
-| Pause / Resume | `Esc` (or `Space` when paused) | Pause / Resume button |
+| Pause / Resume | `Esc` or `Space` | Pause / Resume button |
 | Restart song | `R` | Restart button |
 
 ---

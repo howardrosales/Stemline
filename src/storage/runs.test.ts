@@ -34,7 +34,6 @@ const outcome = (over: Partial<RunOutcome>): RunOutcome => ({
   record: null,
   bestMisses: null,
   career: null,
-  unlockedPrefs: null,
   ...over,
 });
 

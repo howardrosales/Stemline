@@ -530,9 +530,9 @@ function holdUnder(hits: readonly Slot[], k: number, ctx: SustainContext): Under
 /**
  * Lanes and lengths of every piano note. A held key takes the outer lane on its
  * side and the moving part the two lanes furthest from it (a new key, the other
- * lane), so each thumb has its own half, also when the chart is viewed on the other lane
- * count. A chord struck with the held key becomes hold + tap, and a chord struck
- * while it is held becomes a single note: only one thumb is free.
+ * lane), so each thumb has its own half. A chord struck with the held key becomes
+ * hold + tap, and a chord struck while it is held becomes a single note: only one
+ * thumb is free.
  */
 export function pianoSustains(hits: readonly Slot[], lanes: readonly number[][], ctx: SustainContext): Strike[] {
   const { lens, rooms } = plainHolds(hits, lanes, ctx);

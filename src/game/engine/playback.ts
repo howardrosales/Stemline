@@ -10,7 +10,7 @@ import {
   StemRuntimeState,
   SWITCH_GRACE_SEC,
 } from '../types';
-import { screenLane } from './lanes';
+import { clampLane } from './lanes';
 import { EngineResult } from './result';
 
 /** The active stem's runtime while one step is editing it. */
@@ -111,7 +111,7 @@ function missTarget(
   draft.events.push({
     type: 'miss',
     stem: state.activeStem,
-    lanes: [screenLane(state, note.lane)],
+    lanes: [clampLane(note.lane)],
     songTime,
     timingDelta: judgeTime - note.spotTime,
     noteTime: note.spotTime,

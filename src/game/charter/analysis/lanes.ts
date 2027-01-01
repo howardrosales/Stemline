@@ -4,7 +4,7 @@
  * The audio engines lay lanes out their own way (`../drums`, `../pitched`);
  * this is the mapping for charts built from the transcription alone.
  */
-import type { LaneCount } from '../../types';
+import { LANE_COUNT } from '../../types';
 import { percentile } from '../common';
 import type { AnalysisJson, PitchBounds } from './types';
 
@@ -27,15 +27,10 @@ export function computeGlobalPitchBounds(analysis: AnalysisJson): PitchBounds {
   return { minPitch: p05, maxPitch: p95 };
 }
 
-export function mapPitchToLane(
-  pitch: number,
-  minPitch: number,
-  maxPitch: number,
-  laneCount: LaneCount,
-): number {
+export function mapPitchToLane(pitch: number, minPitch: number, maxPitch: number): number {
   const span = Math.max(1, maxPitch - minPitch);
   const norm = Math.max(0, Math.min(0.9999, (pitch - minPitch) / span));
-  return Math.floor(norm * laneCount);
+  return Math.floor(norm * LANE_COUNT);
 }
 
 /** Left-to-right position [0..1) of a drum class across the highway. */
@@ -50,7 +45,7 @@ function drumPosition(drumClass: number): number {
   return Math.max(0, Math.min(0.9999, (drumClass - 35) / 28));
 }
 
-export function mapDrumClassToLane(drumClass: number, laneCount: LaneCount): number {
-  const lane = Math.floor(drumPosition(drumClass) * laneCount);
-  return Math.min(laneCount - 1, Math.max(0, lane));
+export function mapDrumClassToLane(drumClass: number): number {
+  const lane = Math.floor(drumPosition(drumClass) * LANE_COUNT);
+  return Math.min(LANE_COUNT - 1, Math.max(0, lane));
 }

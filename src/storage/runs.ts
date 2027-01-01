@@ -1,7 +1,6 @@
 /**
  * Loads what a run builds on and saves what it earned. What that is gets decided
- * in game/meta/runResult.ts. Tier unlocks are saved by the caller, which also
- * has to update the screen with them.
+ * in game/meta/runResult.ts.
  */
 import type { RunOutcome, SavedProgress } from '../game/meta/runResult';
 import { loadCareer, saveCareer } from './career';

@@ -4,10 +4,7 @@ import { test } from 'node:test';
 import { BASS_CHART_LIMITS, limitSpeed, stepAside, BASS_LIMITS } from './bass';
 import { bassPositions, type PositionNote } from './bassPositions';
 import { bassSustains } from './bassSustains';
-import { BASS_EVERY_NOTE_REVISION } from './charterVersion';
-import { laneView } from '../laneLayout';
 import type { Slot } from './pitched';
-import type { ChartNote, HighwaySong } from '../types';
 
 /** One pitch per `every` lines, `bpm` 120. */
 const line = (pitches: number[], every = 4): PositionNote[] =>
@@ -52,20 +49,18 @@ test('a riff moved to another root keeps its shape, and repeats are identical', 
   assert.equal(shape(out[2]), shape(out[0]));
 });
 
-test('lanes stay on the highway for any input, on four and five lanes', () => {
+test('lanes stay on the four-lane highway for any input', () => {
   let seed = 5;
   const rand = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-  for (const lanes of [4, 5]) {
-    let i = 0;
-    const notes = Array.from({ length: 2000 }, () => {
-      i += 1 + rand(5);
-      return { i, t: i / 8, root: rand(10) ? 24 + rand(30) : -1 };
-    });
-    const out = plan(notes, lanes);
-    assert.equal(out.length, notes.length);
-    assert.ok(out.every((l) => Number.isInteger(l) && l >= 0 && l < lanes));
-    assert.deepEqual(plan(notes, lanes), out, 'same song, same chart');
-  }
+  let i = 0;
+  const notes = Array.from({ length: 2000 }, () => {
+    i += 1 + rand(5);
+    return { i, t: i / 8, root: rand(10) ? 24 + rand(30) : -1 };
+  });
+  const out = plan(notes, 4);
+  assert.equal(out.length, notes.length);
+  assert.ok(out.every((l) => Number.isInteger(l) && l >= 0 && l < 4));
+  assert.deepEqual(plan(notes, 4), out, 'same song, same chart');
   assert.deepEqual(bassPositions([], 4, () => 0, 0), []);
   assert.deepEqual(plan(line([-1, -1])).length, 2);
 });
@@ -87,16 +82,7 @@ test('a gallop and a 16th run are charted whole, calm section or not', () => {
   }
 });
 
-test('the five-lane view does not break up a real bass repeat on charts that have them', () => {
-  const bass: ChartNote[] = Array.from({ length: 8 }, (_, i) => ({
-    id: `b${i}`, stem: 'bass', spotTime: 1 + i * 0.12, lane: 1, type: 'tap', length: 0,
-  }));
-  const song = {
-    nativeLaneCount: 4, chartRevision: BASS_EVERY_NOTE_REVISION, downbeats: [1, 20],
-    stems: { drums: [], bass, guitar: [], piano: [] },
-  } as unknown as HighwaySong;
-  assert.equal(new Set(laneView(song, 5).stems.bass.map((n) => n.lane)).size, 1);
-  // A run made only by merging two lanes is still broken.
+test('a merged jack is still broken by stepAside', () => {
   const merged = stepAside([0, 0.12, 0.24].map((t) => ({ t })), [1, 1, 1], 4, () => true, BASS_LIMITS, () => false);
   assert.deepEqual(merged, [1, 1, 2]);
 });

@@ -11,7 +11,7 @@ export function usePointerLanes({ session, rendererRef }: EngineRefs) {
 
       session.unlockAudio();
 
-      const lane = renderer.screenToLane(e.clientX, e.clientY, s.laneCount);
+      const lane = renderer.screenToLane(e.clientX, e.clientY);
       if (lane === -1) return;
 
       try {

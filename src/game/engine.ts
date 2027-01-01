@@ -2,7 +2,7 @@
  * The rules engine's public surface. The implementation lives in ./engine/;
  * everything outside that folder keeps importing from here.
  */
-export { getAvailableStems, getSpawnStem, getEffectiveLane } from './engine/lanes';
+export { getAvailableStems, getSpawnStem } from './engine/lanes';
 export { tailGraceSec, sustainHeldSec } from './engine/sustain';
 export { getLookaheadSec, projectTimeToDepth } from './engine/projection';
 export {
@@ -12,7 +12,7 @@ export {
   shouldStartWithCountdown,
   getStartLeadInSec,
 } from './engine/countdown';
-export { createInitialState, resetSongRuntime, setLaneCount, setScrollSpeed } from './engine/state';
+export { createInitialState, resetSongRuntime, setScrollSpeed } from './engine/state';
 export { advancePlayback } from './engine/playback';
 export { handleLanePress } from './engine/press';
 export { handleLaneRelease, clearAllPressedLanes, setLanePressed } from './engine/release';

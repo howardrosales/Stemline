@@ -6,10 +6,11 @@ import {
   EngineState,
   HIT_WINDOW_EARLY,
   HIT_WINDOW_LATE,
+  LANE_COUNT,
   NoteStatusDelta,
   STALE_LATE_SEC,
 } from '../types';
-import { screenLane } from './lanes';
+import { clampLane } from './lanes';
 import { EngineResult } from './result';
 
 /** Extra leniency (s) for a second finger landing on a note that already triggered. */
@@ -30,7 +31,7 @@ function isOverstrum(state: EngineState, lane: number, songTime: number): boolea
     return (
       delta >= -HIT_WINDOW_EARLY &&
       delta <= HIT_WINDOW_LATE + STRAGGLER_GRACE &&
-      screenLane(state, note.lane) === lane
+      clampLane(note.lane) === lane
     );
   });
 }
@@ -47,7 +48,7 @@ function findPressTarget(state: EngineState, lane: number, judgeTime: number): C
 
   for (const note of state.song.stems[state.activeStem]) {
     if (runtime.noteStatus[note.id] !== 'pending') continue;
-    if (screenLane(state, note.lane) !== lane) continue;
+    if (clampLane(note.lane) !== lane) continue;
 
     const delta = judgeTime - note.spotTime;
     if (delta < -HIT_WINDOW_EARLY || delta > HIT_WINDOW_LATE) continue;
@@ -66,13 +67,13 @@ function findPressTarget(state: EngineState, lane: number, judgeTime: number): C
 
 /**
  * Every note one press triggers: the target, plus notes on the same beat line
- * that share its on-screen lane (5 lanes shown as 4).
+ * that share its lane.
  */
 function collectTargetNotes(state: EngineState, target: ChartNote, lane: number): ChartNote[] {
   return state.song.stems[state.activeStem].filter(
     (note) =>
       note === target ||
-      (Math.abs(note.spotTime - target.spotTime) <= 0.005 && screenLane(state, note.lane) === lane)
+      (Math.abs(note.spotTime - target.spotTime) <= 0.005 && clampLane(note.lane) === lane)
   );
 }
 
@@ -86,7 +87,7 @@ function strikeNotes(state: EngineState, members: readonly ChartNote[], lane: nu
   let startedHold = false;
   for (const m of members) {
     if (noteStatus[m.id] !== 'pending') continue;
-    hitLanes.push(screenLane(state, m.lane));
+    hitLanes.push(clampLane(m.lane));
 
     const isHold = m.type === 'hold' && m.length > 0;
     const status = isHold ? 'holding' : 'hit';
@@ -144,7 +145,7 @@ function emptyTap(
  * - One hit brings a cut part straight back.
  */
 export function handleLanePress(state: EngineState, lane: number, songTime: number): EngineResult {
-  if (lane < 0 || lane >= state.laneCount) {
+  if (lane < 0 || lane >= LANE_COUNT) {
     return { state, events: [] };
   }
 

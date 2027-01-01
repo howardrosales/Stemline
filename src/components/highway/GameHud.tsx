@@ -1,15 +1,13 @@
 import type { RefObject } from 'react';
 import { ArrowLeft, Pause, Play, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
 import type { RunScorer } from '../../game/scoring/scorer';
-import { TIER_COLORS, TIER_NAMES } from '../../game/tiers';
-import { EngineState, GamePhase, SPATIAL_STEM_ORDER, STEM_LABELS, StemId } from '../../game/types';
+import { GamePhase, SPATIAL_STEM_ORDER, STEM_LABELS, StemId } from '../../game/types';
 import { PracticeHud } from '../PracticeHud';
 import type { DrillView, GameSession } from '../../session/gameSession';
 import { RunHud, RunHudHandle, paintStemMeter } from '../RunHud';
 
 interface GameHudProps {
   title: string;
-  tier: EngineState['song']['tier'];
   scrollSpeed: number;
   phase: GamePhase;
   muted: boolean;
@@ -35,7 +33,6 @@ interface GameHudProps {
 /** Compact top strip for gameplay, leaving the whole highway unobstructed. */
 export function GameHud({
   title,
-  tier,
   scrollSpeed,
   phase,
   muted,
@@ -79,15 +76,6 @@ export function GameHud({
           <div className="flex min-w-0 items-center gap-2 text-xs text-[#F4F2ED]/75 max-sm:flex-col max-sm:items-start max-sm:gap-0">
             <span className="max-w-full truncate font-semibold text-[#F4F2ED]">{title}</span>
             <span aria-hidden="true" className="text-[#F4F2ED]/30 max-sm:hidden">·</span>
-            {tier && (
-              <span
-                data-testid="hud-tier"
-                className="font-semibold"
-                style={{ color: TIER_COLORS[tier] }}
-              >
-                {TIER_NAMES[tier]}
-              </span>
-            )}
             <span ref={timeDisplayRef} className="font-mono tabular-nums text-[#F4F2ED]/65">
               0:00
             </span>

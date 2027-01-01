@@ -45,7 +45,6 @@ function chart(stem: StemId, tones: Tone[], events: SourceEvent[] = written(tone
     bpm: 120,
     downbeats: Array.from({ length: DURATION / 2 }, (_, i) => i * 2),
     duration: DURATION,
-    laneCount: 5,
   }).stems[stem]!;
 }
 
@@ -123,7 +122,7 @@ function afterRepeats(heard: boolean): number {
     rms: new Float32Array(frames).fill(0.1), loud: 0.1, activity: 1,
   };
   const grid = { beats: [], lines: [], period: BEAT };
-  return finishPitched(repeatedBars(heard), f, new Float32Array(SR), [], grid, PROFILES.bass, 0, 5)
+  return finishPitched(repeatedBars(heard), f, new Float32Array(SR), [], grid, PROFILES.bass, 0, 4)
     .filter((s) => Math.abs(s.t - 40 * 0.125) < 0.01).length;
 }
 
