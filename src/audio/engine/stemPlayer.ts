@@ -18,6 +18,11 @@ export class StemPlayer {
     this.track = { stems: {}, backing: [] };
   }
 
+  /** The decoded parts of the current song; empty until it has decoded. */
+  get decodedStems(): DecodedTrackData['stems'] {
+    return this.track.stems;
+  }
+
   hasAudio(): boolean {
     return this.track.backing.length > 0 || Object.keys(this.track.stems).length > 0;
   }

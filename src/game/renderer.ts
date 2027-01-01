@@ -20,6 +20,7 @@ import {
 import { IDLE_ROAD, RoadImpact, RoadSignals } from './rendering/roadProgress';
 import type { RoadSong } from './rendering/roadStyle';
 import { glide, snapshotCanvas } from './layoutGlide';
+import type { StemMotionSet } from '../model/stemMotion';
 import type { FlowKeys } from './flow';
 
 function canUseOffscreenWorker(): boolean {
@@ -87,6 +88,8 @@ export class HighwayRenderer {
   private roadSongSource: ((song: EngineState['song']) => RoadSong) | null = null;
   private flowSource: ((song: EngineState['song']) => FlowKeys | null) | null = null;
   private motion = true;
+  private reactive = true;
+  private stemMotion: StemMotionSet | null = null;
   private needsWakeDraw = true;
   /** The last song time read while the clock ran, and when. */
   private reading = { songTime: Number.NaN, at: 0, running: false };
@@ -190,6 +193,7 @@ export class HighwayRenderer {
     }
     const { w, h, dpr } = this.geom;
     this.painter = new HighwayPainter(ctx, w, h, dpr);
+    this.painter.setStemMotion(this.stemMotion);
     this.canvas.addEventListener('contextrestored', () => {
       this.painter?.invalidate();
       this.needsWakeDraw = true;
@@ -391,6 +395,27 @@ export class HighwayRenderer {
     this.lastFrameSignature = '';
   }
 
+  /** Whether the stage moves with the music. */
+  setReactive(reactive: boolean): void {
+    if (this.reactive === reactive) return;
+    this.reactive = reactive;
+    this.needsWakeDraw = true;
+    this.lastFrameSignature = '';
+  }
+
+  /** The song's loudness and hits; safe to call every frame, sent only when new. */
+  setStemMotion(motion: StemMotionSet | null): void {
+    if (this.stemMotion === motion) return;
+    this.stemMotion = motion;
+    this.needsWakeDraw = true;
+    this.lastFrameSignature = '';
+    if (this.worker) {
+      this.worker.postMessage({ type: 'stemMotion', motion } satisfies WorkerInMessage);
+    } else {
+      this.painter?.setStemMotion(motion);
+    }
+  }
+
   flare(): void {
     if (!this.motion) return;
     this.needsWakeDraw = true;
@@ -461,6 +486,7 @@ export class HighwayRenderer {
       pressedMask,
       clockRate,
       motion: this.motion,
+      reactive: this.reactive,
       ageMs: now - readAt,
       sampledAt: readAt,
     };

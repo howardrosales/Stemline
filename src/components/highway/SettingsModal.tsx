@@ -15,12 +15,14 @@ interface SettingsModalProps {
   latencySync: boolean;
   latencyMs: number | undefined;
   venueMotion: boolean;
+  musicReaction: boolean;
   sectionFlow: boolean;
   commitScrollPrefs: (next: ScrollPrefs) => void;
   onScrollSpeed: (speed: number) => void;
   onInputOffset: (ms: number) => void;
   onToggleLatencySync: () => void;
   onToggleVenueMotion: () => void;
+  onToggleMusicReaction: () => void;
   onToggleSectionFlow: () => void;
   onSongMenu: () => void;
   onClose: () => void;
@@ -38,12 +40,14 @@ export function SettingsModal({
   latencySync,
   latencyMs,
   venueMotion,
+  musicReaction,
   sectionFlow,
   commitScrollPrefs,
   onScrollSpeed,
   onInputOffset,
   onToggleLatencySync,
   onToggleVenueMotion,
+  onToggleMusicReaction,
   onToggleSectionFlow,
   onSongMenu,
   onClose,
@@ -190,6 +194,28 @@ export function SettingsModal({
               {venueMotion ? 'On' : 'Off'}
             </span>
           </button>
+
+          <div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={venueMotion && musicReaction}
+              disabled={!venueMotion}
+              onClick={onToggleMusicReaction}
+              className="flex w-full items-center justify-between text-xs font-medium text-[#F4F2ED]/85 disabled:opacity-50"
+            >
+              Stage moves with the music
+              <span
+                className={`rounded-md px-3 py-1.5 font-semibold ${venueMotion && musicReaction ? 'bg-[#232934] text-[#F4F2ED]' : 'bg-[#0C0F14] text-[#F4F2ED]/55'}`}
+              >
+                {venueMotion && musicReaction ? 'On' : 'Off'}
+              </span>
+            </button>
+            <p className="mt-1 text-[11px] text-[#F4F2ED]/45">
+              Drums punch sideways, bass swells, guitar sweeps, piano rises. It goes still when you
+              miss.
+            </p>
+          </div>
 
           <div>
             <button

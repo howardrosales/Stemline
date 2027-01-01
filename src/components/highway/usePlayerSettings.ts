@@ -89,6 +89,19 @@ export function usePlayerSettings(refs: EngineRefs) {
     wakeRenderRef.current();
   }, [rendererRef, wakeRenderRef]);
 
+  const [musicReaction, setMusicReaction] = useState<boolean>(
+    () => initialPrefs.musicReaction ?? true
+  );
+  const musicReactionRef = useRef<boolean>(musicReaction);
+  const toggleMusicReaction = useCallback(() => {
+    const next = !musicReactionRef.current;
+    musicReactionRef.current = next;
+    setMusicReaction(next);
+    rendererRef.current?.setReactive(next);
+    saveUserPrefs({ musicReaction: next });
+    wakeRenderRef.current();
+  }, [rendererRef, wakeRenderRef]);
+
   const [sectionFlow, setSectionFlow] = useState<boolean>(() =>
     motionDefault(initialPrefs.sectionFlow)
   );
@@ -129,6 +142,9 @@ export function usePlayerSettings(refs: EngineRefs) {
     venueMotion,
     venueMotionRef,
     toggleVenueMotion,
+    musicReaction,
+    musicReactionRef,
+    toggleMusicReaction,
     sectionFlow,
     toggleSectionFlow,
     flowOf,

@@ -113,6 +113,8 @@ export function HighwayGame() {
     toggleLatencySync,
     venueMotion,
     toggleVenueMotion,
+    musicReaction,
+    toggleMusicReaction,
     sectionFlow,
     toggleSectionFlow,
   } = settings;
@@ -329,12 +331,14 @@ export function HighwayGame() {
           latencySync={latencySync}
           latencyMs={latencySync ? session.outputLatencyMs() : undefined}
           venueMotion={venueMotion}
+          musicReaction={musicReaction}
           sectionFlow={sectionFlow}
           commitScrollPrefs={commitScrollPrefs}
           onScrollSpeed={changeScrollSpeed}
           onInputOffset={changeInputOffset}
           onToggleLatencySync={toggleLatencySync}
           onToggleVenueMotion={toggleVenueMotion}
+          onToggleMusicReaction={toggleMusicReaction}
           onToggleSectionFlow={toggleSectionFlow}
           onSongMenu={goToMenu}
           onClose={closeSettings}

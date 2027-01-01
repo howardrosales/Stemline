@@ -144,6 +144,10 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
       ensureLoop();
       break;
     }
+    case 'stemMotion':
+      painter?.setStemMotion(msg.motion);
+      if (painter?.isIdle()) paintImmediate();
+      break;
     case 'roadSong':
       painter?.setRoadSong(msg.song);
       ensureLoop();

@@ -2,6 +2,7 @@ import type { FlowKeys } from '../flow';
 import { GamePhase, StemId } from '../types';
 import type { RoadImpact, RoadSignals } from './roadProgress';
 import type { RoadSong } from './roadStyle';
+import type { StemMotionSet } from '../../model/stemMotion';
 
 export const NOTE_PENDING = 0;
 export const NOTE_HOLDING = 1;
@@ -43,6 +44,8 @@ export interface RenderFrameSnapshot {
   road?: RoadSignals;
   /** false = hold the stage still. */
   motion?: boolean;
+  /** false = the stage does not move with the music. */
+  reactive?: boolean;
   /** 1 when songTime is actively advancing, 0 when frozen (pause, countdown hold, ended, title). */
   clockRate?: number;
   /** How old `songTime` already was when this was sent, in milliseconds. */
@@ -73,6 +76,7 @@ export type WorkerInMessage =
   | { type: 'burst'; lane: number }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }
   | { type: 'flare' }
+  | { type: 'stemMotion'; motion: StemMotionSet | null }
   | { type: 'roadSong'; song: RoadSong | null }
   | { type: 'impact'; impact: RoadImpact }
   | { type: 'dispose' };

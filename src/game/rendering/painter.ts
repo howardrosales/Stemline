@@ -18,6 +18,8 @@ import { NO_STATUSES, NoteStatusStore } from './paint/noteStatus';
 import { NoteLayer } from './paint/notes';
 import { drawJudgmentLine, drawKeyLabels } from './paint/receptors';
 import { StageLayers } from './paint/stageLayers';
+import { MotionFrame, StemMotionFx } from './paint/stemMotion';
+import type { StemMotionSet } from '../../model/stemMotion';
 import { SustainLights } from './paint/sustains';
 import { Track } from './paint/track';
 import { VisualClock } from './paint/visualClock';
@@ -65,6 +67,15 @@ export class HighwayPainter {
   private effects = new LaneEffects();
   private holdFx: HoldFx;
   private sustains: SustainLights;
+  private stemFx: StemMotionFx;
+  /** Reused every frame. */
+  private motionFrame: MotionFrame = {
+    stem: 'drums',
+    songTime: 0,
+    fullBand: false,
+    presence: 1,
+    lowDetail: false,
+  };
 
   // The song and the run
   private songIndex: SongRenderIndex | null = null;
@@ -111,6 +122,7 @@ export class HighwayPainter {
     this.road = new Footlights(createSurface);
     this.holdFx = new HoldFx(createSurface);
     this.sustains = new SustainLights(this.holdFx, this.effects);
+    this.stemFx = new StemMotionFx(createSurface);
     this.geom = computeGeometry(width, height, dpr);
     this.layout = computeLaneLayout(this.geom);
     this.applyCanvasSize();
@@ -140,6 +152,7 @@ export class HighwayPainter {
     this.stage.invalidate();
     this.road.invalidate();
     this.holdFx.invalidate();
+    this.stemFx.invalidate();
     this.layers.cancelFade();
     this.applyCanvasSize();
   }
@@ -177,8 +190,15 @@ export class HighwayPainter {
     this.dirty = true;
   }
 
+  /** Loudness and hits of the song's parts (see paint/stemMotion.ts). */
+  setStemMotion(motion: StemMotionSet | null): void {
+    this.stemFx.setMotion(motion);
+    this.dirty = true;
+  }
+
   setSongIndex(index: SongRenderIndex): void {
     this.songIndex = index;
+    this.stemFx.setChart(index.stems);
     this.clock.desync();
     this.dirty = true;
     this.statuses.reset(index);
@@ -203,6 +223,7 @@ export class HighwayPainter {
       snapshot.pressedMask !== last.pressedMask ||
       snapshot.ducked !== last.ducked ||
       snapshot.motion !== last.motion ||
+      snapshot.reactive !== last.reactive ||
       snapshot.road !== last.road ||
       snapshot.fullStatus ||
       snapshot.statusDeltas
@@ -382,7 +403,23 @@ export class HighwayPainter {
       motion,
     });
 
-    // 2. The deck, then the lamps and crowd attached to its edges.
+    // 2. The part's own movement, behind the road so it never covers a note.
+    const reacting =
+      motion &&
+      snap.reactive !== false &&
+      song !== null &&
+      (snap.phase === 'playing' || snap.phase === 'paused');
+    const frame = this.motionFrame;
+    if (reacting) {
+      frame.stem = stem;
+      frame.songTime = songTime;
+      frame.fullBand = road.fullBand;
+      frame.presence = 1 - this.duckVisual;
+      frame.lowDetail = this.stage.lowDetail;
+      this.stemFx.drawBehind(ctx, g, frame);
+    }
+
+    // 3. The deck, then the lamps and crowd attached to its edges.
     this.layers.drawDeck(ctx, g, dt);
     this.road.draw(ctx, g, stem, {
       songTime,
@@ -392,6 +429,7 @@ export class HighwayPainter {
       presence: (1 - 0.7 * this.duckVisual) * (isTitle ? 0.7 : 1),
       motion,
     });
+    if (reacting) this.stemFx.drawEdges(ctx, g, frame);
   }
 
   /** Lane glow, the material's kerbs and the duck dim. Drawn with or without a song. */

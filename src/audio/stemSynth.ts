@@ -9,6 +9,8 @@ import type { StemId } from '../game/types';
 import { isDemoBundle } from './engine/bundles';
 import type { PlayableSongBundle, RealStemSongBundle } from '../model/bundle';
 import * as decodeCache from './engine/decodeCache';
+import { motionForBuffers, motionForEvents } from './motion/motionSource';
+import type { StemMotionSet } from '../model/stemMotion';
 import { StemMixer } from './engine/mixer';
 import { playClank } from './engine/overstrum';
 import { perfSeconds, SongClock } from './engine/songClock';
@@ -299,6 +301,19 @@ export class StemAudioEngine {
     if (now - this.lastOverstrumAt < OVERSTRUM_COOLDOWN_SEC) return;
     this.lastOverstrumAt = now;
     playClank(ctx, output, this.noiseBuffer, now);
+  }
+
+  // ── Stage motion ───────────────────────────────────────────────────────────
+
+  /**
+   * Loudness and hits of the loaded song's parts, for the stage to move with.
+   * Null before there is anything to listen to. Cheap enough to ask every frame.
+   */
+  stemMotion(): StemMotionSet | null {
+    const bundle = this.bundle;
+    if (!bundle) return null;
+    if (isDemoBundle(bundle)) return motionForEvents(bundle.synthEvents);
+    return this.stems.hasAudio() ? motionForBuffers(this.stems.decodedStems) : null;
   }
 
   // ── Internals ──────────────────────────────────────────────────────────────

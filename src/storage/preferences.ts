@@ -23,6 +23,8 @@ export interface UserPrefs {
   latencySync?: boolean;
   /** false = calm, static stage. */
   venueMotion?: boolean;
+  /** false = the stage does not move with the music. */
+  musicReaction?: boolean;
   /** false = one steady scroll speed, with no section speed-up. */
   sectionFlow?: boolean;
 }
@@ -45,6 +47,7 @@ function optionalPrefs(p: Partial<UserPrefs>): Partial<UserPrefs> {
   if (p.inputOffsetMs !== undefined) out.inputOffsetMs = clampInputOffsetMs(p.inputOffsetMs);
   if (typeof p.latencySync === 'boolean') out.latencySync = p.latencySync;
   if (typeof p.venueMotion === 'boolean') out.venueMotion = p.venueMotion;
+  if (typeof p.musicReaction === 'boolean') out.musicReaction = p.musicReaction;
   if (typeof p.sectionFlow === 'boolean') out.sectionFlow = p.sectionFlow;
   return out;
 }

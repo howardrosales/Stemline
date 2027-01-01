@@ -33,7 +33,7 @@ export function useGameLoop({
   timeDisplayRef,
 }: GameLoopOptions) {
   const { session, mountRef, rendererRef, bundleRef, wakeRenderRef } = refs;
-  const { venueMotionRef, flowOf } = settings;
+  const { venueMotionRef, musicReactionRef, flowOf } = settings;
   const { scorerRef, refreshRunUi } = scoring;
   const { syncBodyState } = stemUi;
 
@@ -50,6 +50,7 @@ export function useGameLoop({
     );
     session.attachAudio(audio, bundleRef.current);
     renderer.setMotion(venueMotionRef.current);
+    renderer.setReactive(musicReactionRef.current);
     renderer.setFlowSource(flowOf);
 
     document.body.dataset.lanes = '4';
@@ -119,6 +120,7 @@ export function useGameLoop({
         paintClock(Math.max(0, session.state.songTime));
       }
 
+      renderer.setStemMotion(audio.stemMotion());
       renderer.render(session.state, dt, session.clockRate());
 
       if (renderer.isIdle(session.state)) {
@@ -169,6 +171,7 @@ export function useGameLoop({
     cancelPreviewDecode,
     flowOf,
     mountRef,
+    musicReactionRef,
     refreshRunUi,
     rendererRef,
     scorerRef,
