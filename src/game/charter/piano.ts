@@ -1,33 +1,53 @@
 /**
  * What a hand charter does for piano, using what the transcription (Transkun)
- * knows: which keys were struck, which together, how hard, and which is on top.
+ * knows: which keys were struck, which together, how many, how hard, how far
+ * apart, which is on top and how long each stayed down.
  *   - the notes are the keys that were struck: the audio only says the stem is
  *     really playing there, so a soft or pedalled attack is not lost, and a
  *     note is timed to its key, however loosely it sits on the grid;
+ *   - every played note is charted: the difficulty is the song's;
  *   - a rolled chord is one chord;
  *   - a chord is made of keys struck together, never of keys still ringing;
- *   - the two hands merely coinciding is a two-thumb hit only on the strong
- *     beats (or when it is hit hard), so chords stay an event;
- *   - quiet accompaniment is left off the off-16ths, accents survive thinning;
+ *   - both hands at once is a two-thumb hit; where they merely coincide on one
+ *     note each, only on the strong beats (or when hit hard), so it stays an event;
+ *   - quiet accompaniment is left off the off-16ths;
  *   - a sustain is a key that was really held down, never just a ringing stem;
  *   - one hand may hold while the other plays: the held key takes an outer lane
  *     and its thumb, the moving part is tapped on the far side;
  *   - repeated bars are sustained alike, and a sustain ends on a 16th line;
- *   - chords use one thumb each side; single notes are hand positions, shared
- *     with bass and guitar (`bass.ts`), as are the two-thumb speed limits.
+ *   - lanes are planned bar by bar (`pianoLanes.ts`).
  */
-import { BASS_LIMITS, bassDynamics, bassLanes } from './bass';
+import { bassDynamics } from './bass';
 import type { SpeedLimits } from './bass';
 import type { PatternBars, SourceEvent, Strike } from './common';
 import { STROKE_SEC, strokeAt } from './guitar';
 import type { Slot } from './pitched';
+export { pianoLanes } from './pianoLanes';
 import { MAX_STRUCK_SHIFT_SEC } from './timing';
 
-/** Standard piano: the same ceilings a thumb gets on bass. */
-export const PIANO_LIMITS: SpeedLimits = { ...BASS_LIMITS };
+/**
+ * Standard piano charts what is played, as bass and guitar do: a 16th run or an
+ * arpeggio keeps every note, calm sections included. Only what two thumbs cannot
+ * physically do is thinned (16ths up to about 180 BPM).
+ */
+export const PIANO_LIMITS: SpeedLimits = {
+  minGap: 0.07,
+  burst: 14,
+  sustained: 12,
+  fastGap: 0.17,
+  maxRun: Infinity,
+  // A key struck again and again is a real repeat and stays on its lane.
+  maxRepeat: Infinity,
+  jackGap: 0.17,
+  calmRun: Infinity,
+};
 
-/** Off-beat chords closer than this to another chord become single notes (s). */
-const CHORD_PUMP_SEC = 0.3;
+/** Off-beat chords closer than this to another chord become single notes (s): 16th chugs. */
+const CHORD_PUMP_SEC = 0.2;
+/** Two keys this far apart (semitones: over a tenth) take two hands. */
+export const TWO_HANDS_SEMITONES = 17;
+/** Two keys too close to tap when one of them is far off the grid (s). */
+const STRAY_GAP_SEC = 0.11;
 
 /** A sustain needs the key held at least this long (beats). */
 const HOLD_KEY_BEATS = 1.2;
@@ -52,7 +72,7 @@ const UNDER_OVER_BAR_BEATS = 4;
 /** The other hand is at least this far from the held key (semitones: a fourth). */
 export const HAND_SPLIT = 5;
 /** Closest two taps (or the hold and its first tap) may come (s). */
-export const UNDER_GAP_SEC = 0.22;
+export const UNDER_GAP_SEC = 0.15;
 /** The last tap is struck at least this long before letting go (s). */
 const UNDER_END_SEC = 0.08;
 
@@ -119,11 +139,28 @@ const MAX_LAG_SEC = 0.05;
 /** Different notes, octaves counted once. */
 const noteCount = (pitches: readonly number[]) => new Set(pitches.map((p) => p % 12)).size;
 
-/** `chord`: a triad, or two notes far enough apart to be two hands. `dyad`: only two notes. */
+const twoHands = (pitches: readonly number[]) =>
+  pitches.length > 1 && Math.max(...pitches) - Math.min(...pitches) >= TWO_HANDS_SEMITONES;
+
+/**
+ * Both hands full: five keys or more, or four spread over two octaves. Judged on
+ * the keys alone, so the same hit is always read the same way.
+ */
+export function isFullHit(pitches: readonly number[]): boolean {
+  if (!twoHands(pitches)) return false;
+  const keys = new Set(pitches).size;
+  return keys >= 5 || (keys >= 4 && Math.max(...pitches) - Math.min(...pitches) >= 24);
+}
+
+/**
+ * `chord`: a triad, two notes a fifth or more apart, or the same note in both
+ * hands. `dyad`: no more than two different notes.
+ */
 function shapeOfKeys(pitches: readonly number[]): { chord: boolean; dyad: boolean } {
   const notes = noteCount(pitches);
-  const chord = notes >= 3 || (notes === 2 && Math.max(...pitches) - Math.min(...pitches) >= 7);
-  return { chord, dyad: chord && notes === 2 };
+  const chord =
+    notes >= 3 || (notes === 2 && Math.max(...pitches) - Math.min(...pitches) >= 7) || twoHands(pitches);
+  return { chord, dyad: chord && notes <= 2 };
 }
 
 /** The keys struck at `t`, or else the ringing one that names the pitch. */
@@ -255,6 +292,8 @@ export function pianoStrikes(
     s.root = s.on ? melodyNote(pitches) : -1;
     s.struck = s.on ? Math.min(...together.map((e) => e.onset)) : undefined;
     s.keys = s.on ? noteCount(pitches) : 0;
+    s.hands = s.on && twoHands(pitches);
+    s.full = s.on && isFullHit(pitches);
     // Both models heard a key of this stroke: it outlasts an unsure one when thinning.
     s.confirmed = s.on && keys.some((e) => (e.agree ?? 0) >= 2);
     // A single note is held as long as its melody key; a chord only while the
@@ -279,7 +318,7 @@ function dropStrays(slots: Slot[]): void {
   let prev: Slot | undefined;
   for (const s of slots) {
     if (!s.on) continue;
-    if (prev && s.struck! - prev.struck! < PIANO_LIMITS.minGap) {
+    if (prev && s.struck! - prev.struck! < STRAY_GAP_SEC) {
       const stray = off(s) > off(prev) ? s : prev;
       if (off(stray) > MAX_STRUCK_SHIFT_SEC) {
         stray.on = stray.heard = stray.backed = false;
@@ -307,62 +346,38 @@ function sixteenthSec(hits: readonly Slot[]): number {
 
 /**
  * Which of the surviving chords stay two-thumb hits. Run after the speed limits.
- *   - never inside a 16th run, nor opening one;
- *   - a two-note chord only on the bar line, the half bar, or an accented beat;
- *   - no chord pumping: an off-beat chord right beside another one is a single.
+ *   - a two-note chord only on the bar line, the half bar, or an accented beat
+ *     (or when both hands hit it hard);
+ *   - inside a fast run or opening one, only both hands landing on a beat;
+ *   - a run may land on a chord, on the beat or with an accent;
+ *   - no chord chugging: an off-beat chord right beside another one is a single.
+ * Closeness is measured in time (whole 16ths), so triplets and swung 8ths are
+ * not mistaken for 16ths, and every bar thins the same way.
  */
 export function decidePianoChords(hits: Slot[], phase: number, patterns?: PatternBars): void {
   const step = sixteenthSec(hits);
   const where = hits.map((h) => inBar(h.i, phase, patterns));
+  const apart = (j: number, k: number) => Math.abs(hits[j].i - hits[k].i) * step;
+  const fast = (j: number, k: number) => Boolean(hits[j] && hits[k]) && apart(j, k) < PIANO_LIMITS.fastGap;
   const allowed = hits.map((h, k) => {
     if (!h.chord) return false;
-    const prev = hits[k - 1];
-    const opensRun = hits[k + 1]?.i === h.i + 1 && hits[k + 2]?.i === h.i + 2;
     const { at, length } = where[k];
-    const strong = at === 0 || (length >= 16 && at === length / 2) || (at % 4 === 0 && Boolean(h.accent));
-    return (!prev || h.i - prev.i > 1) && !opensRun && (!h.dyad || strong);
+    const beat = at % 4 === 0;
+    const strong = at === 0 || (length >= 16 && at === length / 2) || (beat && Boolean(h.accent));
+    // Both hands full is a hit, even when it is only two different notes.
+    const full = Boolean(h.full) || (Boolean(h.hands) && Boolean(h.accent));
+    if (h.dyad && !strong && !full) return false;
+    const into = fast(k - 1, k);
+    const onwards = fast(k, k + 1);
+    const inRun = onwards && (into || fast(k + 1, k + 2));
+    if (inRun) return beat && Boolean(h.hands);
+    return !into || beat || Boolean(h.accent);
   });
   // Judged on `allowed`, so a chord already ruled out cannot cost its neighbour.
   hits.forEach((h, k) => {
-    const beside = (j: number) =>
-      allowed[j] && Math.abs(hits[j].i - h.i) * step <= CHORD_PUMP_SEC + 0.01;
+    const beside = (j: number) => allowed[j] && apart(j, k) < CHORD_PUMP_SEC;
     h.chord = allowed[k] && (where[k].at % 4 === 0 || !(beside(k - 1) || beside(k + 1)));
   });
-}
-
-/**
- * Chords: one thumb on each side of the highway, higher chords further right.
- * Single notes: hand positions, with the top note of a chord sitting on that
- * chord's right lane.
- */
-export function pianoLanes(
-  hits: readonly Slot[],
-  laneCount: number,
-  phase: number,
-  home: (pitch: number) => number,
-  patterns?: PatternBars,
-): number[][] {
-  const shapes = laneCount >= 5 ? [[0, 3], [1, 3], [1, 4]] : [[0, 2], [1, 2], [1, 3]];
-  const byRange = (pitch: number) => Math.round((home(pitch) / (laneCount - 1)) * (shapes.length - 1));
-  // Chords under a high melody all sit at the bottom of the part's range and
-  // would share one shape. Then they are ranked among themselves, so a chord
-  // change is still a move of the thumbs.
-  const tops = [...new Set(hits.filter((h) => h.chord && h.root >= 0).map((h) => h.root))].sort((a, b) => a - b);
-  const flat = tops.length > 1 && new Set(tops.map(byRange)).size === 1;
-  const byRank = (pitch: number) => Math.round((tops.indexOf(pitch) / (tops.length - 1)) * (shapes.length - 1));
-  const shapeOf = (pitch: number) =>
-    shapes[pitch < 0 ? 1 : flat && tops.includes(pitch) ? byRank(pitch) : byRange(pitch)];
-  const chordTops = new Set(hits.filter((h) => h.chord && h.root >= 0).map((h) => h.root));
-  const singles = bassLanes(
-    hits.filter((h) => !h.chord),
-    laneCount,
-    phase,
-    (pitch) => (chordTops.has(pitch) ? shapeOf(pitch)[1] : home(pitch)),
-    patterns,
-    PIANO_LIMITS,
-  );
-  let k = 0;
-  return hits.map((h) => (h.chord ? [...shapeOf(h.root)] : singles[k++]));
 }
 
 /* -------------------------------- sustains -------------------------------- */
@@ -501,7 +516,12 @@ function holdUnder(hits: readonly Slot[], k: number, ctx: SustainContext): Under
       const n = hits[last--];
       snapped = down(n.t - h.t - period * (n.chord ? RELEASE_BEATS.chord : RELEASE_BEATS.single));
     }
-    if (!side || last === k || snapped < period * UNDER_MIN_BEATS - 1e-4) continue;
+    // Both hands struck, one let go at once and the other stayed down: hold that
+    // one and tap the other, even if nothing else is played meanwhile.
+    const other = keys.find((key) => key.pitch !== pitch);
+    const split = Boolean(h.hands) && other !== undefined && other.sec < period * HOLD_MIN_BEATS;
+    if (split && !side) side = pitch === h.low ? 1 : -1;
+    if (!side || (last === k && !split) || snapped < period * UNDER_MIN_BEATS - 1e-4) continue;
     if (!best || snapped > best.len) best = { len: snapped, last, pitch, side };
   }
   return best;
@@ -509,8 +529,8 @@ function holdUnder(hits: readonly Slot[], k: number, ctx: SustainContext): Under
 
 /**
  * Lanes and lengths of every piano note. A held key takes the outer lane on its
- * side and the moving part the two lanes furthest from it (rising = right), so
- * each thumb has its own half, also when the chart is viewed on the other lane
+ * side and the moving part the two lanes furthest from it (a new key, the other
+ * lane), so each thumb has its own half, also when the chart is viewed on the other lane
  * count. A chord struck with the held key becomes hold + tap, and a chord struck
  * while it is held becomes a single note: only one thumb is free.
  */
@@ -535,14 +555,17 @@ export function pianoSustains(hits: readonly Slot[], lanes: readonly number[][],
     const h = hits[k];
 
     // The other key of a chord struck with the held one is the free thumb's first tap.
-    const other = out[k].chord ? (pitch === h.root ? h.low! : h.root) : -1;
+    // Two hands count even where the chord rules left only the top note.
+    const other = out[k].chord || h.hands ? (pitch === h.root ? h.low! : h.root) : -1;
     const moving = hits.slice(k + 1, last + 1).map((n) => n.root);
     const sorted = [...moving, ...(other >= 0 ? [other] : [])].sort((a, b) => a - b);
     let prev = -1;
     let lane = left;
     const next = (p: number) => {
+      // Two lanes only: the first key is placed by height, then every change of
+      // key changes lane, so a climbing line never piles up on one.
       if (prev < 0) lane = p > sorted[(sorted.length - 1) >> 1] ? right : left;
-      else if (p !== prev) lane = p > prev ? right : left;
+      else if (p !== prev) lane = lane === left ? right : left;
       prev = p;
       return lane;
     };

@@ -5,7 +5,7 @@ import { chartSongFromAudio } from './charter';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
 import { CHART_REVISION } from './charter/charterVersion';
-import { PIANO_LIMITS, melodyNote, pianoHarmony, pianoHold, pianoRolls, pianoStrikes, pianoStrokes } from './charter/piano';
+import { PIANO_LIMITS, isFullHit, melodyNote, pianoHarmony, pianoHold, pianoRolls, pianoStrikes, pianoStrokes } from './charter/piano';
 import type { Slot } from './charter/pitched';
 import { getEffectiveLane } from './engine';
 import { laneView } from './laneLayout';
@@ -233,14 +233,20 @@ test('a struck chord stays a chord when only half the repeats have it', () => {
   }
 });
 
-test('off-beat chords thin the same way every bar, at exactly the pumping distance', () => {
-  // At 100 BPM an 8th is 0.3 s, right on the limit.
+test('8th chords are charted as struck, the same way every bar', () => {
   const comp = () => [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [60, 64, 67].map((p) => ({ b: k / 2, len: 0.45, p })));
-  const { notes, beat } = play(100, comp, 5);
+  const { notes, beat } = play(100, comp, 4);
+  assert.equal(new Set(bars(notes, beat)).size, 1, bars(notes, beat).join(' | '));
+  assert.equal(touches(notes).length, BARS * 8);
+  for (const x of touches(notes)) assert.equal(x.lanes.length, 2);
+});
+
+test('16th chord chugs keep the chord on the beat and thin the rest alike', () => {
+  const chug = () => Array.from({ length: 16 }, (_, k) => [60, 64, 67].map((p) => ({ b: k / 4, len: 0.2, p }))).flat();
+  const { notes, beat } = play(100, chug, 4);
   assert.equal(new Set(bars(notes, beat)).size, 1, bars(notes, beat).join(' | '));
   for (const x of touches(notes)) {
-    const eighth = Math.round((x.t - START) / (beat / 2));
-    assert.equal(x.lanes.length, eighth % 2 ? 1 : 2, `8th ${eighth}`);
+    if (x.lanes.length === 2) assert.equal(Math.round((x.t - START) / (beat / 4)) % 4, 0);
   }
 });
 
@@ -490,5 +496,72 @@ test('a copied sustain is never held past its own key', () => {
   for (const n of notes) {
     const key = events.reduce((a, e) => (Math.abs(e.onset - n.spotTime) < Math.abs(a.onset - n.spotTime) ? e : a));
     assert.ok(n.spotTime + n.length <= key.offset! + beat / 4 + 0.02, `held past the key at ${n.spotTime}`);
+  }
+});
+
+test('triplet chords are not mistaken for 16ths', () => {
+  const doowop = () => Array.from({ length: 12 }, (_, k) => [72, 76, 79].map((p) => ({ b: k / 3, len: 0.3, p }))).flat();
+  const list = touches(play(72, doowop, 4).notes);
+  assert.equal(list.length, BARS * 12);
+  assert.ok(list.every((x) => x.lanes.length === 2));
+});
+
+test('a 16th arpeggio keeps every note and never stacks two keys on one lane', () => {
+  const pitches = [60, 64, 67, 72, 76, 79, 84, 79, 76, 72, 67, 64, 60, 64, 67, 72];
+  const list = touches(play(110, () => pitches.map((p, k) => ({ b: k / 4, len: 0.22, p })), 4).notes);
+  assert.equal(list.length, BARS * 16);
+  for (let i = 1; i < list.length; i++) {
+    if (pitches[i % 16] !== pitches[(i - 1) % 16]) assert.notEqual(list[i].lanes[0], list[i - 1].lanes[0], `note ${i}`);
+  }
+});
+
+test('a downbeat chord survives a 16th pickup', () => {
+  const part = () => [
+    ...[60, 64, 67].map((p) => ({ b: 0, len: 0.9, p })),
+    { b: 2, len: 0.4, p: 72 },
+    { b: 3.75, len: 0.2, p: 74 },
+  ];
+  const { notes, beat } = play(100, part, 4);
+  const downbeats = touches(notes).filter((x) => Math.round((x.t - START) / (beat / 4)) % 16 === 0);
+  assert.equal(downbeats.length, BARS);
+  assert.ok(downbeats.every((x) => x.lanes.length === 2));
+});
+
+test('a full two-hand hit takes the widest shape', () => {
+  assert.ok(isFullHit([36, 48, 64, 67, 72]));
+  assert.ok(isFullHit([36, 60, 64, 67]));
+  assert.ok(!isFullHit([60, 64, 67, 72]), 'one hand can reach this');
+  const part = () => [0, 2].flatMap((b) => [36, 48, 64, 67, 72].map((p) => ({ b, len: 0.9, p })));
+  for (const x of touches(play(100, part, 4).notes)) assert.deepEqual(x.lanes, [0, 3]);
+});
+
+test('a melody note struck with a held bass is tapped, not lost', () => {
+  const part = () => [
+    { b: 0, len: 3.8, p: 36 }, { b: 0, len: 0.4, p: 60 },
+    ...[1, 2, 3].map((b) => ({ b, len: 0.4, p: 64 + b })),
+  ];
+  const { notes, beat } = play(90, part, 4);
+  const first = notes.filter((n) => Math.round((n.spotTime - START) / beat) % 4 === 0);
+  assert.equal(first.length, BARS * 2);
+  assert.equal(first.filter((n) => n.type === 'hold').length, BARS);
+});
+
+test('one hand holds and the other taps, even with nothing else to play', () => {
+  const part = () => [{ b: 0, len: 3.5, p: 36 }, { b: 0, len: 0.3, p: 72 }];
+  const { notes } = play(90, part, 4);
+  assert.equal(notes.length, BARS * 2);
+  assert.equal(notes.filter((n) => n.type === 'hold' && n.lane === 0).length, BARS);
+  assert.equal(notes.filter((n) => n.type === 'tap' && n.lane >= 2).length, BARS);
+});
+
+test('lanes follow the keys through chords and single notes alike', () => {
+  const part = () => [
+    ...[48, 52, 55].map((p) => ({ b: 0, len: 0.9, p })),
+    { b: 1, len: 0.4, p: 72 }, { b: 2, len: 0.4, p: 48 }, { b: 3, len: 0.4, p: 76 },
+  ];
+  const list = touches(play(100, part, 4).notes);
+  for (let i = 0; i + 1 < list.length; i += 4) {
+    const top = (k: number) => list[i + k].lanes[list[i + k].lanes.length - 1];
+    assert.ok(top(1) > top(0) && top(2) < top(1) && top(3) > top(2), `${[0, 1, 2, 3].map(top)}`);
   }
 });

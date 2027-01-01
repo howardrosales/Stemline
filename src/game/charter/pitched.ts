@@ -19,7 +19,8 @@
  * The bass profile is also `mono`, and adds the rules in `bass.ts`, the lanes in
  * `bassPositions.ts` and the sustains in `bassSustains.ts`. The piano
  * profile is `keys`, and adds the rules in `piano.ts`: its transcription decides
- * which notes exist, and its key releases decide the sustains.
+ * which notes exist, and its key releases decide the sustains. Its lanes are
+ * planned in `pianoLanes.ts`.
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
 import {
@@ -119,6 +120,10 @@ export interface Slot {
   dyad?: boolean;
   /** Piano: how many different notes this bar struck here. */
   keys?: number;
+  /** Piano: the keys struck here are too far apart for one hand. */
+  hands?: boolean;
+  /** Piano: both hands full (`isFullHit`). */
+  full?: boolean;
   /** Piano: when its first key was struck (s). */
   struck?: number;
   /** Piano: how long the melody key stays down (s). */
@@ -737,7 +742,6 @@ export function finishPitched(
       : profile.keys
         ? pianoLanes(hits, laneCount, phase, homeLane(hits.map((h) => ({ ...h, chord: false })), laneCount, true), patterns)
         : assignLanes(hits, laneCount, profile.centredLanes);
-  if (profile.keys) breakLaneRuns(hits, lanes, laneCount, profile.limits!);
 
   // Sustains are measured in beats of the passage they sit in.
   const periodAt = (s: Slot) => tempo[s.i >> 2] ?? grid.period;

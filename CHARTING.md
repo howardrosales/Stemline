@@ -18,7 +18,8 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/bassWitness.ts` | Bass evidence: slides, unwritten thumps, unwritten pitches |
 | `src/game/charter/guitar.ts` | Guitar voicing, chord ladder, legato and sustain rules |
 | `src/game/charter/guitarBends.ts` | Guitar bends, slides and vibrato folded into one note |
-| `src/game/charter/piano.ts` | Piano chords, dynamics and lane shapes |
+| `src/game/charter/piano.ts` | Piano notes, chords, sustains and limits |
+| `src/game/charter/pianoLanes.ts` | Piano lanes, planned bar by bar |
 | `src/game/charter/drums.ts` | Drums: kick / snare / hat / tom / crash |
 | `src/game/charter/drumTranscription.ts` | Puts the adt-str transcription on the grid |
 | `src/game/charter/drumBars.ts` | Bar lines from the model's downbeats |
@@ -90,7 +91,7 @@ Three habits of human charters, for Standard only. All of them only take notes o
 away; none adds, moves or invents a note. Guitar chords, drums, bass and piano keep every
 other rule below.
 
-**1. Calm sections breathe** (piano; not bass since revision 32, not guitar since revision 29, not drums since 31). In an intro, verse, bridge or outro, at most 3 notes in a row
+**1. Calm sections breathe** (no Standard part uses this now: not drums since revision 31, guitar since 29, bass since 32, piano since 34). In an intro, verse, bridge or outro, at most 3 notes in a row
 closer than 170 ms (elsewhere 5): a five-note 16th run becomes three 16ths and an 8th.
 - Chorus, instrumental/solo and pre-chorus keep the full allowance.
 - So does the last bar of a calm section that leads into another: the fill stays.
@@ -109,7 +110,7 @@ also means "no second model ran".
 - Piano: nothing is dropped (Transkun is the specialist).
 - Every part: when a fast line is thinned, a note both models heard outlasts an equal one.
 
-**3. Fast chord streams are chugged (drums and piano only).** Guitar did this too until
+**3. Fast chord streams are chugged (drums; piano only for 16ths).** Guitar did this too until
 revision 33; see **Guitar rules**.
 
 Not measured yet on real Kaggle output: check calm sections and `agree` by ear.
@@ -156,9 +157,9 @@ Bass and piano (`eventAssist` in `charter/pitched.ts`) also use it to:
 
 Without a transcription these parts chart from the audio, as before.
 
-## Piano rules (`charter/piano.ts`, the `keys` profile)
-The rules a hand charter follows for keys, for two thumbs on 4 or 5 lanes. They read
-Transkun's notes (`events.piano`: onset, key release, pitch, velocity). The pip
+## Piano rules (`charter/piano.ts` and `pianoLanes.ts`, the `keys` profile)
+The rules a hand charter follows for keys, for two thumbs on 4 lanes (5 also works). They
+read Transkun's notes (`events.piano`: onset, key release, pitch, velocity). The pip
 checkpoint does not extend offsets by the sustain pedal.
 
 - **The struck keys are the notes** (`pianoStrikes`). Each transcribed onset belongs to its
@@ -173,16 +174,19 @@ checkpoint does not extend offsets by the sustain pedal.
   30 ms of the transcribed onset wins, else the onset itself. It stays within 70 ms of its
   grid line (the slack bar lines and harder tiers read with), and loose notes are not
   squeezed closer than 110 ms.
-- **Chords are struck together** (keys within 50 ms of the loudest, or rolled): a triad, or
-  two notes a fifth or more apart. Keys that are only still ringing never make one.
+- **Chords are struck together** (keys within 50 ms of the loudest, or rolled): a triad, two
+  notes a fifth or more apart, or the same note in both hands (17 semitones or more apart).
+  Keys that are only still ringing never make one.
 - **Rolled chords** (`pianoRolls`, revision 28): keys that follow each other within 45 ms,
   at most 120 ms from first to last, and are still all down 50 ms after the last one, are
   one chord at the time of the first. A run lets its keys go and stays separate notes.
-- **Chords are an event.** Where the hands merely coincide (two different notes), it is a
-  two-thumb hit only on the bar line, the half bar, or an accented beat; otherwise the
-  top note alone. No chord sits inside or opens a 16th run, and an off-beat chord within
-  0.3 s of another chord becomes a single (measured in whole 16ths, so every bar thins the
-  same way).
+- **Which chords stay two-thumb hits** (revision 34). A triad or bigger stays a chord, 8th
+  and triplet comping included. A two-note chord only on the bar line, the half bar or an
+  accented beat, unless both hands hit it hard. Inside a fast run (or opening one) only
+  both hands landing on a beat; a run may land on a chord. Off-beat chords closer than
+  0.2 s to another chord are singles (16th chugs). All of this is measured in time, not
+  grid lines, so triplets and swung 8ths are not mistaken for 16ths, and a single 16th
+  pickup no longer costs the downbeat its chord.
 - **Melody on top:** the highest key names the lane. A bare octave on top (nothing struck
   between the two) is a doubling or ghost and is ignored; with keys between them it is the
   top of a voicing (`A C E A`) and counts.
@@ -196,29 +200,38 @@ checkpoint does not extend offsets by the sustain pedal.
 - **One hand holds, one plays** (`holdUnder`). A key held 2 beats or more (top or bottom of
   the stroke) stays held while the other thumb taps what follows, when every note struck
   meanwhile is at least a fourth away on the same side (all above, or all below), the taps
-  are at least 0.22 s apart (8ths up to 136 BPM), and at least 1.75 beats of sustain remain.
-  The sustain stops at the bar line (up to 4 beats over it only when the bar is nearly over),
-  and short of the first note that breaks a rule.
+  are at least 0.15 s apart, and at least 1.75 beats of sustain remain. The sustain stops
+  at the bar line (up to 4 beats over it only when the bar is nearly over), and short of
+  the first note that breaks a rule. When both hands strike and one lets go at once, the
+  held one is a sustain and the other a tap, even if nothing follows (revision 34).
   - The held key takes the outer lane on its side (bass left, melody right). Taps use the
-    two lanes furthest from it, rising = right. The thumbs stay on their own halves in the
-    4- and the 5-lane view.
-  - A chord struck with the held key is one hold and one tap. A chord struck while holding
-    is tapped as one note. Never more than two thumbs, never two sustains from this rule.
+    two lanes furthest from it: the first is placed by height, then every change of key
+    changes lane. The thumbs stay on their own halves in the 4- and the 5-lane view.
+  - A two-hand stroke with the held key is one hold and one tap, so the other hand's note
+    is never lost. A chord struck while holding is tapped as one note. Never more than two
+    thumbs, never two sustains from this rule.
 - **Repeats are sustained alike.** Bars with the same positions and lanes hold the same
   notes, at the usual length, when at least half the copies hold them. A key under
   0.9 beat stays a tap, and no copy is held more than a 16th past its own key (revision 28).
 - **Both models agree:** a stroke with an `agree: 2` key outlasts an unsure one when a fast
   line is thinned, soft attacks included.
-- **Dynamics:** as bass (quiet notes leave the off-16ths, accents outlast neighbours),
-  judged per stroke so a soft inner voice does not mark its chord.
-- **Speed limits** (`PIANO_LIMITS`): the same as bass. Above about 136 BPM, 16ths are too
-  close and are left out of Standard. Virtuoso (0.12 s minimum gap) can add 16ths back
-  only up to 125 BPM.
-- **Lanes:** single notes are hand positions (see bass). Chords put one thumb on each
-  side of the highway, also when a 5-lane chart is viewed on 4 lanes, and sit further
-  right the higher they are. The same bar always gets the same lanes. When every chord
-  would get the same shape (chords under a high melody), they are ranked against each
-  other so a chord change still moves.
+- **Dynamics:** quiet notes leave the off-16ths, judged per stroke so a soft inner voice
+  does not mark its chord. Accents keep a chord that would otherwise be a single note.
+- **Every played note** (revision 34, `PIANO_LIMITS`): as bass and guitar, the difficulty
+  is the song's. 16th runs and arpeggios are charted whole, calm sections included. The
+  limits left (70 ms apart, 14 in a second, 12 a second over four) only catch what two
+  thumbs cannot do.
+- **Lanes** (revision 34, `pianoLanes.ts`), planned a bar at a time:
+  - up goes right, down goes left, the same key stays; a leap looks wider than a step;
+  - two different keys do not share a lane while there is another; a run wraps at the edge;
+  - a key that returns after one other note returns to its lane (Alberti bass, trills);
+  - a chord is part of the line: its right lane is where its top note sits;
+  - chords put one thumb on each side, higher ones further right, and the same chord keeps
+    its shape;
+  - a **full two-hand hit** (5+ keys, or 4 spread over two octaves) takes the widest shape,
+    `[0,3]` on 4 lanes;
+  - a bar that comes back is copied. When every chord would get the same shape (chords
+    under a high melody), they are ranked against each other.
 - **What a bar struck survives repeats:** its notes are never voted away, one key is never
   turned into a chord, and a struck chord stays one. The vote only repairs a chord that lost
   a key in one repeat (two different notes left). A struck key also keeps its own pitch
@@ -228,9 +241,11 @@ checkpoint does not extend offsets by the sustain pedal.
 - **Kaggle data used:** `events.piano` (onset, offset, pitch, velocity, `agree`), `beats`,
   `downbeats`, `bpm` and `sections`. Not used: `candidates`, `stemEnergy`, `beatCheck`,
   `presence`.
-- **Saved charts** get these rules only through "Update chart" (`CHART_REVISION` 28), so
+- **Saved charts** get these rules only through "Update chart" (`CHART_REVISION` 34), so
   their scores stay until then. Charts older than `PIANO_KEYS_REVISION` also keep the
   older top-key reading in their harder tiers.
+- **Harder tiers:** with every note already in Standard, piano songs will rarely have
+  anything left to add for Encore or Virtuoso.
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.
 - **Not covered:** triplets are timed to their keys but still counted on the 16th grid, so
   speed limits judge them by the nearest line. A pedalled note whose key was released early
@@ -264,7 +279,7 @@ Bass only; the other parts have their own rules.
   charted whole, calm sections included. Doubtful notes still go, but on evidence (ghost,
   second opinion, no ring), never because the line is fast. The limits left (60 ms apart,
   16 in a second) only stop a double detection. The older two-thumb ceilings
-  (`BASS_LIMITS`) still serve piano and the harder tiers.
+  (`BASS_LIMITS`) still serve the harder tiers.
 - **Hand positions** (revision 32, `bassPositions.ts`): a position gives each pitch of a
   bar a lane, in pitch order. More pitches than lanes: the bar is cut into half bars, then
   beats. All positions are chosen together over the whole song:
