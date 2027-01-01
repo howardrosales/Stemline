@@ -3,11 +3,6 @@
  * everything outside that folder keeps importing from here.
  */
 export { getAvailableStems, getSpawnStem, getEffectiveLane } from './engine/lanes';
-export {
-  getChordMembers,
-  countIndependentGroupsAtTime,
-  enforceMobileGroupLimit,
-} from './engine/chords';
 export { tailGraceSec, sustainHeldSec } from './engine/sustain';
 export { getLookaheadSec, projectTimeToDepth } from './engine/projection';
 export {

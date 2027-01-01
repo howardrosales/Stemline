@@ -1,4 +1,3 @@
-import { enforceMobileGroupLimit } from './engine';
 import { makeTwoThumbPlayable } from './twoThumbs';
 import { ChartNote, SongSection } from './types';
 import type { SynthEvent, DemoSongBundle } from '../model/bundle';
@@ -9,7 +8,7 @@ function midiToHz(midi: number): number {
 
 /**
  * Song 1: Midnight Drive (112 BPM, 8 bars, all 4 stems plus a backing pad)
- * Gives an immediate musical groove with taps, holds, and bar-connected chords.
+ * Gives an immediate musical groove with taps, holds, and two-note chords.
  */
 function buildMidnightDrive(): DemoSongBundle {
   const bpm = 112;
@@ -70,7 +69,6 @@ function buildMidnightDrive(): DemoSongBundle {
     }
     for (const sb of [1, 3]) {
       const time = t(b0 + sb);
-      const chordId = isChorus ? nextId('dc') : undefined;
       drums.push({
         id: nextId('d'),
         stem: 'drums',
@@ -78,7 +76,6 @@ function buildMidnightDrive(): DemoSongBundle {
         lane: 1,
         type: 'tap',
         length: 0,
-        chordId,
       });
       synthEvents.push({ stem: 'drums', time, duration: 0.14, drumKind: 'snare', gain: 0.72 });
       if (isChorus) {
@@ -89,7 +86,6 @@ function buildMidnightDrive(): DemoSongBundle {
           lane: 4,
           type: 'tap',
           length: 0,
-          chordId,
         });
         synthEvents.push({ stem: 'drums', time, duration: 0.1, drumKind: 'clap', gain: 0.45 });
       }
@@ -181,9 +177,8 @@ function buildMidnightDrive(): DemoSongBundle {
       gain: 0.6,
     });
 
-    // ── GUITAR (bar-connected chords + syncopated strums + holds) ──
+    // ── GUITAR (two-note chords + syncopated strums + holds) ──
     const voicing = chordVoicings[bar];
-    const gChord1 = nextId('gc');
     const gTime1 = t(b0);
     const gLen1 = isChorus ? 0.9 * beat : 0;
     guitar.push({
@@ -193,7 +188,6 @@ function buildMidnightDrive(): DemoSongBundle {
       lane: 1,
       type: gLen1 > 0 ? 'hold' : 'tap',
       length: gLen1,
-      chordId: gChord1,
     });
     guitar.push({
       id: nextId('g'),
@@ -202,7 +196,6 @@ function buildMidnightDrive(): DemoSongBundle {
       lane: 3,
       type: gLen1 > 0 ? 'hold' : 'tap',
       length: gLen1,
-      chordId: gChord1,
     });
     for (const m of voicing) {
       synthEvents.push({
@@ -224,7 +217,6 @@ function buildMidnightDrive(): DemoSongBundle {
       gain: 0.26,
     });
 
-    const gChord2 = nextId('gc');
     const gTime3 = t(b0 + 2.5);
     guitar.push({
       id: nextId('g'),
@@ -233,7 +225,6 @@ function buildMidnightDrive(): DemoSongBundle {
       lane: 0,
       type: 'tap',
       length: 0,
-      chordId: gChord2,
     });
     guitar.push({
       id: nextId('g'),
@@ -242,7 +233,6 @@ function buildMidnightDrive(): DemoSongBundle {
       lane: 4,
       type: 'tap',
       length: 0,
-      chordId: gChord2,
     });
     for (const m of voicing) {
       synthEvents.push({
@@ -313,10 +303,10 @@ function buildMidnightDrive(): DemoSongBundle {
       downbeats,
       sections,
       stems: {
-        drums: enforceMobileGroupLimit(drums, 2),
-        bass: enforceMobileGroupLimit(bass, 2),
-        guitar: enforceMobileGroupLimit(guitar, 2),
-        piano: enforceMobileGroupLimit(piano, 2),
+        drums,
+        bass,
+        guitar,
+        piano,
       },
     },
     synthEvents,
@@ -409,10 +399,9 @@ function buildDryGroove(): DemoSongBundle {
     });
 
     // Guitar stabs
-    const cId = nextId('dgc');
     const gt = t(b0 + 1);
-    guitar.push({ id: nextId('dg'), stem: 'guitar', spotTime: gt, lane: 1, type: 'tap', length: 0, chordId: cId });
-    guitar.push({ id: nextId('dg'), stem: 'guitar', spotTime: gt, lane: 3, type: 'tap', length: 0, chordId: cId });
+    guitar.push({ id: nextId('dg'), stem: 'guitar', spotTime: gt, lane: 1, type: 'tap', length: 0 });
+    guitar.push({ id: nextId('dg'), stem: 'guitar', spotTime: gt, lane: 3, type: 'tap', length: 0 });
     for (const m of [roots[bar] + 7, roots[bar] + 10, roots[bar] + 14]) {
       synthEvents.push({ stem: 'guitar', time: gt, duration: 0.22, freq: midiToHz(m), gain: 0.26 });
     }
@@ -437,9 +426,9 @@ function buildDryGroove(): DemoSongBundle {
       downbeats,
       sections: [{ start: 0, end: duration, label: 'verse' }],
       stems: {
-        drums: enforceMobileGroupLimit(drums, 2),
-        bass: enforceMobileGroupLimit(bass, 2),
-        guitar: enforceMobileGroupLimit(guitar, 2),
+        drums,
+        bass,
+        guitar,
         piano: [],
       },
     },

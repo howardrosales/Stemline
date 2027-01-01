@@ -19,55 +19,6 @@ export const CHORD_SHAPES: Readonly<Record<4 | 5, ReadonlyArray<readonly [number
   4: [[0, 2], [1, 2], [0, 3], [1, 3]],
   5: [[0, 2], [1, 3], [0, 4], [2, 4]],
 };
-/* ------------------------------- full chords ------------------------------- */
-
-/**
- * A full chord (three different notes, not a power chord) is struck with three
- * notes where it matters: the first stroke of a bar and accents. Two of them are
- * joined into a bar for one thumb and the third is the other thumb's, so the
- * joined two sit side by side and the third stands a lane apart. The closer
- * interval is the pair: it is one hand shape (`lowPair` = the bottom two).
- */
-export function tripleShape(shape: readonly [number, number], lowPair: boolean, laneCount: number): number[] {
-  if (laneCount < 5) return lowPair ? [0, 1, 3] : [0, 2, 3];
-  if (shape[0] === 0) return lowPair ? [0, 1, 3] : [0, 2, 3];
-  return lowPair ? [1, 2, 4] : [1, 3, 4];
-}
-
-/** Share of a root's chord strokes that must have three different notes. */
-const FULL_SHARE = 0.5;
-
-/**
- * Which roots are full chords, and which two of their voices belong together.
- * Judged over all of a root's strokes, so one dropped string changes nothing.
- */
-export function fullChords(
-  strokes: ReadonlyArray<{ root: number; pitches?: readonly number[] }>,
-): Map<number, { lowPair: boolean }> {
-  const votes = new Map<number, { all: number; full: number; low: number }>();
-  for (const s of strokes) {
-    if (s.root < 0 || !s.pitches?.length) continue;
-    const v = votes.get(s.root) ?? { all: 0, full: 0, low: 0 };
-    // The lowest sounding of each different note; octaves and twelfths add nothing.
-    const voices: number[] = [];
-    for (const p of [...s.pitches].sort((a, b) => a - b)) {
-      if (!voices.some((q) => q % 12 === p % 12)) voices.push(p);
-    }
-    // A chugged root on its own says nothing about how the chord is voiced.
-    if (voices.length < 2) continue;
-    votes.set(s.root, v);
-    v.all++;
-    if (voices.length < 3) continue;
-    v.full++;
-    if (voices[1] - voices[0] <= voices[2] - voices[1]) v.low++;
-  }
-  return new Map(
-    [...votes]
-      .filter(([, v]) => v.full / v.all >= FULL_SHARE)
-      .map(([root, v]) => [root, { lowPair: v.low * 2 >= v.full }]),
-  );
-}
-
 /** The wide shape, used only when a song needs a fourth one. */
 const WIDE_SHAPE = 2;
 
@@ -398,8 +349,8 @@ const UNDER_SEC = 0.8;
 /**
  * A note written ringing on while others are played (a pedal tone, an open
  * string under a melody) stays held: one thumb keeps it down and the other
- * plays what comes over it. Chords there are joined into one bar by the
- * two-thumb pass, and that bar may lie over the held lane. A chord whose lowest
+ * plays what comes over it. Of a chord there, the
+ * two-thumb pass keeps the one note clear of the held lane. A chord whose lowest
  * note rings on is struck as a chord, with only that note held. The hold ends
  * before anything one thumb could not do: a single note in its lane, its own
  * pitch struck again, or two strikes too close together. Where single notes
@@ -432,7 +383,7 @@ function holdUnder(
     const lasts = (lane: number): number => {
       for (let j = k + 1; j < hits.length && hits[j].t < s.t + full + BUSY_RELEASE_SEC; j++) {
         const blocked =
-          // A chord bar is reached from its other end; a single note is not.
+          // A chord is reached from its other note; a single note is not.
           lanes[j].every((l) => l === lane) || hits[j].root === s.root ||
           (j > k + 1 && hits[j].t - hits[j - 1].t < ONE_THUMB_SEC) ||
           // Too close to its end to be clearly over it or after it.

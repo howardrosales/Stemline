@@ -50,7 +50,6 @@ const song: HighwaySong = {
           ...n,
           id: `${n.id}_${k}`,
           spotTime: n.spotTime + k * demo.duration,
-          ...(n.chordId ? { chordId: `${n.chordId}_${k}` } : {}),
         }))
       ).flat(),
     ])

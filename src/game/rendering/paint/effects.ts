@@ -136,9 +136,9 @@ export class LaneEffects {
   }
 
   /** A struck note: lane flash, one ripple and a fan of sparks. */
-  burst(lane: number, cx: number, cy: number, isChord: boolean): void {
+  burst(lane: number, cx: number, cy: number): void {
     this.laneGlow[lane] = 1.0;
-    this.receptorPop[lane] = isChord ? 1.0 : 0.82;
+    this.receptorPop[lane] = 0.82;
 
     const ripple = this.ripples[this.rippleCursor];
     this.rippleCursor = (this.rippleCursor + 1) % MAX_RIPPLES;
@@ -146,19 +146,19 @@ export class LaneEffects {
     ripple.active = true;
     ripple.lane = lane;
     ripple.life = 0;
-    ripple.maxLife = isChord ? 0.34 : 0.26;
+    ripple.maxLife = 0.26;
 
-    const count = isChord ? 10 : 6;
+    const count = 6;
     for (let i = 0; i < count; i++) {
       const p = this.claimParticle();
       const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.5;
-      const speed = 80 + Math.random() * (isChord ? 185 : 130);
+      const speed = 80 + Math.random() * 130;
       p.x = cx + (Math.random() - 0.5) * 26;
       p.y = cy;
       p.vx = Math.cos(angle) * speed;
       p.vy = Math.sin(angle) * speed - 30;
       p.maxLife = 0.24 + Math.random() * 0.20;
-      p.size = 2.4 + Math.random() * (isChord ? 3.2 : 2.2);
+      p.size = 2.4 + Math.random() * 2.2;
       p.lane = lane;
       p.isWhite = i % 3 === 0;
       p.streak = false;

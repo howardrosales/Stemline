@@ -35,7 +35,7 @@ export interface ChartConfig {
   /** Minimum meaningful event count to show a stem's highway. */
   minStemEvents: number;
   /** Maximum independent simultaneous touch groups (2 for mobile thumbs). */
-  maxTouchGroups: number;
+  maxTouches: number;
 }
 
 export const DEFAULT_CHART_CONFIG: ChartConfig = {
@@ -53,5 +53,5 @@ export const DEFAULT_CHART_CONFIG: ChartConfig = {
   verseSectionMultiplier: 0.8,
   minStemBeatEnergy: 0.16,
   minStemEvents: 1,
-  maxTouchGroups: 2,
+  maxTouches: 2,
 };

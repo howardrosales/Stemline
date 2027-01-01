@@ -9,7 +9,7 @@ import {
   StemId,
   StemRuntimeState,
 } from '../types';
-import { getAvailableStems, getSpawnStem, screenLane } from './lanes';
+import { getAvailableStems, getSpawnStem } from './lanes';
 import { isCarried, sustainHeldSec } from './sustain';
 
 function createEmptyStemRuntime(notes: readonly ChartNote[]): StemRuntimeState {
@@ -64,27 +64,6 @@ export function resetSongRuntime(state: EngineState): EngineState {
 }
 
 /**
- * Where a running sustain can be held after a lane change. A sustain struck as
- * part of a chord bar is still held by a finger on any of that chord's lanes.
- * Members are matched by onset and lane, because a new layout can renumber chordIds.
- */
-function lanesAfterMove(
-  state: EngineState,
-  hold: ActiveHold,
-  laneOf: ReadonlyMap<string, number>
-): number[] {
-  const own = laneOf.get(hold.noteId) ?? 0;
-  const onset = hold.endTime - hold.lengthSec;
-  if (!hold.chordId) return [own];
-
-  const chordLanes = state.song.stems[state.activeStem]
-    .filter((n) => Math.abs(n.spotTime - onset) <= 0.005)
-    .filter((n) => hold.lanes.includes(screenLane(state, n.lane)))
-    .map((n) => laneOf.get(n.id) ?? 0);
-  return Array.from(new Set([own, ...chordLanes]));
-}
-
-/**
  * Running sustains follow their notes into the new layout and wait for a finger,
  * unless already carried (the same rule as clearAllPressedLanes).
  */
@@ -95,11 +74,7 @@ function moveHoldsToLayout(state: EngineState, song: HighwaySong): EngineState['
   const laneOf = new Map(song.stems[state.activeStem].map((n) => [n.id, n.lane]));
   const judgeTime = state.songTime - (state.inputOffsetSec ?? 0);
   const activeHolds = runtime.activeHolds.map((h) => {
-    const moved = {
-      ...h,
-      triggerLane: laneOf.get(h.noteId) ?? 0,
-      lanes: lanesAfterMove(state, h, laneOf),
-    };
+    const moved = { ...h, triggerLane: laneOf.get(h.noteId) ?? 0 };
     if (!h.lifted && isCarried(h, judgeTime)) return moved;
     return { ...moved, lifted: true, liftedSec: sustainHeldSec(h, judgeTime) };
   });

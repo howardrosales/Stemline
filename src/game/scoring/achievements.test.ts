@@ -29,7 +29,7 @@ function perfectRun() {
   for (const n of song.stems[stem]) {
     scorer.apply([
       {
-        type: 'hit', stem, lanes: [n.lane], songTime: n.spotTime, noteTime: n.spotTime, chord: false,
+        type: 'hit', stem, lanes: [n.lane], songTime: n.spotTime, noteTime: n.spotTime,
         timingDelta: 0, changedNotes: [{ id: n.id, status: 'hit' }],
       },
     ]);

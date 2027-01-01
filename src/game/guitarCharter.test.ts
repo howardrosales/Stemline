@@ -558,33 +558,24 @@ test('a busy song is charted busy: 16ths at 140 BPM are not halved', () => {
   assert.ok(chart(song).length >= song.strokes.length * 0.9);
 });
 
-/* -------------------------------- chord bars ------------------------------- */
+/* ------------------------------ chords and holds ---------------------------- */
 
-test('a full chord takes three notes on the downbeat, two of them in one bar', () => {
+test('a full chord is two notes, on the downbeat too', () => {
   const song = part(100, 6, [[0, [40, 47, 56], 4], [8, [40, 47, 56], 4]]);
   for (const lanes of [4, 5] as const) {
-    const out = chart(song, lanes);
-    const open = barOfOutput(out, 100, 1)[0].list;
-    assert.equal(open.length, 3);
-    assert.equal(new Set(open.map((n) => n.chordId).filter(Boolean)).size, 1);
-    assert.equal(open.filter((n) => n.chordId).length, 2);
-    assert.equal(barOfOutput(out, 100, 1)[1].list.length, 2);
+    for (const o of chart(song, lanes)) assert.equal(o.list.length, 2);
   }
-  // A power chord is two notes, however many strings are struck.
-  for (const o of chart(part(100, 4, [[0, [40, 47, 52], 4]]))) assert.equal(o.list.length, 2);
 });
 
-test('a note ringing under a melody stays held, and chords over it are barred', () => {
+test('a note ringing under a melody stays held, and a chord over it becomes one note', () => {
   const song = part(100, 6, [[0, [40], 14], [4, [64]], [6, [67]], [8, [55, 62], 2], [12, [64]]]);
   for (const lanes of [4, 5] as const) {
     const bar = barOfOutput(chart(song, lanes), 100, 2);
     const held = bar[0].list[0];
     assert.equal(held.type, 'hold');
     assert.ok(held.length > bar[3].t - bar[0].t, 'still held under the chord');
-    const chord = bar[3].list;
-    assert.equal(chord.length, 2);
-    assert.ok(chord[0].chordId && chord[0].chordId === chord[1].chordId);
-    assert.ok(chord.every((n) => n.lane !== held.lane));
+    assert.equal(bar[3].list.length, 1);
+    assert.notEqual(bar[3].list[0].lane, held.lane);
   }
 });
 
@@ -596,15 +587,6 @@ test('single notes in a 16th run do not turn a stab on the same root into one no
   const strokes = [...song.strokes, ...solo];
   const out = chart({ bpm: 110, bars: 9, strokes, duration: song.duration + 12 });
   assert.equal(out[0].list.length, 2);
-});
-
-test('a three-note chord keeps its joined pair on the other lane count', () => {
-  for (const [from, lanes, want] of [[4, [0, 1, 3], [0, 1, 3]], [5, [1, 2, 4], [0, 1, 3]], [5, [1, 3, 4], [0, 2, 3]]] as const) {
-    const notes: ChartNote[] = lanes.map((lane) => ({ id: `n${lane}`, stem: 'guitar', spotTime: 1, lane, type: 'tap', length: 0 }));
-    const out = relaneNotes(notes, from, from === 4 ? 5 : 4, 'guitar', [1], true, true);
-    assert.deepEqual(out.map((n) => n.lane), want);
-    assert.equal(out.filter((n) => n.chordId).length, 2);
-  }
 });
 
 test('a short note under a ringing chord does not borrow its ring as a sustain', () => {

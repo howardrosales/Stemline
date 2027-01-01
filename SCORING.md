@@ -12,8 +12,6 @@ The hit window is unchanged (±101 ms). Inside it:
 | Early / Late | ≤ 101 ms | 50 | 0.60 |
 | Miss | – | 0 | 0 |
 
-Chords pay up to 2x.
-
 ## Sustains (Guitar Hero style)
 - Points tick up while the note is held: 60 per second x the current multiplier.
 - Lifting within 120 ms of the tail end counts as carried and pays in full (never more
@@ -26,7 +24,6 @@ Chords pay up to 2x.
 - Leaving mid-sustain by switching stems follows the same rule.
 - After a pause or lost focus a running sustain needs a finger again. You can hold the
   lane during the countdown, or press within 0.6 s of it ending; otherwise it drops.
-- On a chord bar, a finger already on another chord lane takes the sustain over.
 
 ## Multiplier
 - Streak 10 / 25 / 50: 2x / 3x / 4x.
@@ -79,7 +76,7 @@ It appears on the horizon and travels to you.
 | What you do | What it changes |
 |---|---|
 | Hit left or right lanes | That side grows taller |
-| Chords, busy beats | More forks (up to the road level) |
+| Busy beats | More forks (up to the road level) |
 | Early or late | It leans |
 | Clean timing | Even forks; loose timing drops limbs |
 | Sustains | It bends over toward the road |
@@ -125,7 +122,6 @@ Bars grow in proportion, most in a chorus. Accents are a second note for the oth
 | Closest two onsets | 190 ms | 120 ms |
 | Onsets per second (over 4 s / over 1 s) | 3.8 / 5 | 5.5 / 7 |
 | Longest fast run (under 170 ms apart) | 2 | 4 |
-| Barred three-note chords | no | chorus downbeats |
 | Taps while the other thumb holds | no | yes |
 
 A Standard chart that is already past a limit is left as it is there. A tier that would add

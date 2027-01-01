@@ -1,9 +1,8 @@
-/** Draws the chart's notes: sustain ribbons, then chord bars, then gems on top. */
+/** Draws the chart's notes: sustain ribbons, then gems on top. */
 import type { LaneCount } from '../../types';
 import type { HighwayGeometry } from '../geometry';
 import type { StemRenderIndex } from '../sceneBuilder';
 import type { AnyCanvasCtx } from './canvas';
-import { drawChordBars } from './chordBars';
 import { HoldRibbons } from './holdRibbons';
 import type { NoteFrame } from './noteFrame';
 import { NotePucks } from './notePucks';
@@ -57,7 +56,6 @@ export class NoteLayer {
     };
 
     this.ribbons.draw(ctx, g, frame, this.holds);
-    drawChordBars(ctx, g, frame);
     this.pucks.draw(ctx, g, frame);
   }
 }

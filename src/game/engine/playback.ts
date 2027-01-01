@@ -7,11 +7,9 @@ import {
   HIT_WINDOW_LATE,
   HOLD_REGRAB_SEC,
   NoteStatus,
-  NoteStatusDelta,
   StemRuntimeState,
   SWITCH_GRACE_SEC,
 } from '../types';
-import { getChordMembers } from './chords';
 import { screenLane } from './lanes';
 import { EngineResult } from './result';
 
@@ -40,9 +38,8 @@ function refreshLiftedHold(
   judgeTime: number
 ): ActiveHold {
   if (!hold.lifted) return hold;
-  const lane = hold.lanes.find((l) => pressedLanes[l]);
-  if (lane !== undefined) {
-    return { ...hold, triggerLane: lane, lifted: false, regrabUntil: undefined };
+  if (pressedLanes[hold.triggerLane]) {
+    return { ...hold, lifted: false, regrabUntil: undefined };
   }
   if (hold.regrabUntil === undefined) {
     return { ...hold, regrabUntil: judgeTime + HOLD_REGRAB_SEC };
@@ -79,9 +76,8 @@ function settleActiveHolds(
     draft.events.push({
       type: dropped ? 'hold_fail' : 'hold_complete',
       stem: state.activeStem,
-      lanes: hold.lanes,
+      lanes: [hold.triggerLane],
       songTime,
-      chord: Boolean(hold.chordId),
       holdSec: hold.lengthSec,
       sustains: [{ noteId: hold.noteId, heldSec }],
       changedNotes: [{ id: hold.noteId, status }],
@@ -94,7 +90,7 @@ function settleActiveHolds(
   }
 }
 
-/** Marks one target (a note, or a whole chord bar) as missed and reports it. */
+/** Marks one note as missed and reports it. */
 function missTarget(
   state: EngineState,
   draft: Draft,
@@ -107,28 +103,20 @@ function missTarget(
   const wasPlayable =
     state.activeSince === undefined || note.spotTime >= state.activeSince + SWITCH_GRACE_SEC;
   const noteStatus = writableStatus(draft);
-  const lanes: number[] = [];
-  const changedNotes: NoteStatusDelta[] = [];
-
-  for (const member of getChordMembers(state.song.stems[state.activeStem], note)) {
-    if (noteStatus[member.id] !== 'pending') continue;
-    noteStatus[member.id] = 'missed';
-    lanes.push(screenLane(state, member.lane));
-    changedNotes.push({ id: member.id, status: 'missed' });
-  }
+  if (noteStatus[note.id] !== 'pending') return;
+  noteStatus[note.id] = 'missed';
 
   if (wasPlayable) draft.ducked = true;
   draft.changed = true;
   draft.events.push({
     type: 'miss',
     stem: state.activeStem,
-    lanes: Array.from(new Set(lanes)),
+    lanes: [screenLane(state, note.lane)],
     songTime,
-    chord: Boolean(note.chordId),
     timingDelta: judgeTime - note.spotTime,
     noteTime: note.spotTime,
     stale: !wasPlayable,
-    changedNotes,
+    changedNotes: [{ id: note.id, status: 'missed' }],
   });
 }
 

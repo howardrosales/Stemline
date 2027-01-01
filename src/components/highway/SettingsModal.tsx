@@ -243,7 +243,7 @@ export function SettingsModal({
               How scoring works
             </summary>
             <p className="mt-1.5">
-              Pocket (±35 ms) 100 · Tight (±65 ms) 80 · Early or Late 50. Chords pay extra.
+              Pocket (±35 ms) 100 · Tight (±65 ms) 80 · Early or Late 50.
               Sustains keep paying while you hold: let go early and you keep what you
               earned.
             </p>

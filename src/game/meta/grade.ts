@@ -40,11 +40,9 @@ const TIMING_WEIGHT = { pocket: 1, tight: 0.85, loose: 0.6 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-/** Separately tappable targets: a barred chord is one, as the scorer counts it. */
+/** Separately tappable targets, as the scorer counts them. */
 export function targetCount(notes: readonly ChartNote[]): number {
-  const seen = new Set<string>();
-  for (const n of notes) seen.add(n.chordId ?? n.id);
-  return seen.size;
+  return notes.length;
 }
 
 /** 1 (a few slow taps) to 15 (relentless). 0 for a part with no notes. */

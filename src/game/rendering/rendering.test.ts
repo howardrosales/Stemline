@@ -28,9 +28,9 @@ function makeSong(): HighwaySong {
     downbeats: [1.0, 3.0],
     stems: {
       drums: [
-        { id: 'd1', stem: 'drums', spotTime: 1.0, lane: 0, type: 'tap', length: 0, chordId: 'ch1' },
-        { id: 'd2', stem: 'drums', spotTime: 1.0, lane: 2, type: 'tap', length: 0, chordId: 'ch1' },
-        { id: 'd3', stem: 'drums', spotTime: 1.0, lane: 4, type: 'tap', length: 0, chordId: 'ch1' },
+        { id: 'd1', stem: 'drums', spotTime: 1.0, lane: 0, type: 'tap', length: 0 },
+        { id: 'd2', stem: 'drums', spotTime: 1.0, lane: 2, type: 'tap', length: 0 },
+        { id: 'd3', stem: 'drums', spotTime: 1.0, lane: 4, type: 'tap', length: 0 },
         { id: 'd4', stem: 'drums', spotTime: 2.0, lane: 1, type: 'tap', length: 0 },
       ],
       bass: [
@@ -56,21 +56,13 @@ test('lowerBound finds exact first index >= target', () => {
   assert.equal(lowerBound(arr, 9.1), 5);
 });
 
-test('buildSongRenderIndex sorts beats, flags downbeats, indexes chords, and computes holdMaxTailPrefix', () => {
+test('buildSongRenderIndex sorts beats, flags downbeats, and computes holdMaxTailPrefix', () => {
   const song = makeSong();
   const payload = serializeSongForWorker(song);
   const idx = buildSongRenderIndex(payload);
 
   assert.deepEqual(Array.from(idx.beats), [0.5, 1.0, 2.0, 3.0, 4.0]);
   assert.deepEqual(Array.from(idx.beatIsDownbeat), [0, 1, 0, 1, 0]);
-
-  // Chords
-  assert.equal(idx.stems.drums.chordCount, 1);
-  assert.equal(idx.stems.drums.chordMemberCounts[0], 3);
-  assert.equal(idx.stems.drums.chordIdx[0], 0);
-  assert.equal(idx.stems.drums.chordIdx[1], 0);
-  assert.equal(idx.stems.drums.chordIdx[2], 0);
-  assert.equal(idx.stems.drums.chordIdx[3], -1);
 
   // Overlapping long hold b1 (tail 9.0) followed by shorter holds b2 (tail 3.0) and b3 (tail 7.0)
   const bass = idx.stems.bass;

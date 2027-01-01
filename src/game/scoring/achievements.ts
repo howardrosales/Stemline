@@ -20,15 +20,13 @@ export function songLimits(song: HighwaySong): SongLimits {
   const busiest = new Map<number, number>();
   let sustains = 0;
   for (const stem of stems) {
-    const at = new Map<number, Set<string>>();
+    const at = new Map<number, number>();
     for (const note of song.stems[stem]) {
       const key = Math.round(note.spotTime * 200);
-      const set = at.get(key) ?? new Set<string>();
-      set.add(note.chordId ?? note.id);
-      at.set(key, set);
+      at.set(key, (at.get(key) ?? 0) + 1);
       if (note.type === 'hold') sustains += 1;
     }
-    for (const [key, set] of at) busiest.set(key, Math.max(busiest.get(key) ?? 0, set.size));
+    for (const [key, count] of at) busiest.set(key, Math.max(busiest.get(key) ?? 0, count));
   }
   let targets = 0;
   for (const n of busiest.values()) targets += n;

@@ -99,7 +99,3 @@ export function stageDimRgba(alpha: number): string {
 export function redRailRgba(alpha: number): string {
   return RED_RAIL_LUT[alphaToIdx(alpha)];
 }
-
-export function chordMissedRgba(alpha: number): string {
-  return CHORD_MISSED_LUT[alphaToIdx(alpha)];
-}

@@ -30,7 +30,7 @@ import { dropBassOvertones } from './bass';
 import { bassSustains } from './bassSustains';
 import { dropBassThumps, fillBassPitches } from './bassWitness';
 import {
-  QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, isStruck, fullChords, tripleShape, strokeAt, voicingOf,
+  QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, isStruck, strokeAt, voicingOf,
   witnessedStroke, WEAK_ATTACK,
 } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
@@ -145,10 +145,6 @@ export interface Slot {
   hushed?: boolean;
   /** Guitar: pitch classes of the transcribed stroke. */
   classes?: number[];
-  /** Guitar: pitches of the transcribed stroke. */
-  pitches?: number[];
-  /** Guitar: a full chord on the first stroke of a bar or an accent: three notes. */
-  triple?: { lowPair: boolean };
   /** Guitar: a written stroke sits on this line: it is not ringing. */
   restruck?: boolean;
   /** Guitar: neither model wrote this note; its pitch is read from the audio. */
@@ -313,7 +309,6 @@ function voiceSlot(s: Slot, sorted: SourceEvent[], second: readonly SourceEvent[
   Object.assign(s, harmony(sorted, s.t, profile));
   const pitches = strokeAt(sorted, s.t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
   s.voicing = voicingOf(pitches);
-  s.pitches = pitches;
   s.classes = pitches.map((p) => p % 12);
   // The first transcriber wrote no stroke here (at most a note still ringing):
   // the second model may have heard what was struck.
@@ -591,15 +586,6 @@ function assignLanes(hits: Slot[], laneCount: number, centred = false): number[]
   return out;
 }
 
-/** Full chords take a third note on the first stroke of a bar and on accents. */
-function markTriples(hits: Slot[], phase: number, patterns?: PatternBars): void {
-  const full = fullChords(hits.filter((h) => h.chord));
-  if (!full.size) return;
-  const opens = (i: number) =>
-    patterns ? patterns.starts.includes(i) : (((i - phase * 4) % 16) + 16) % 16 === 0;
-  for (const h of hits) if (h.chord && (opens(h.i) || h.accent)) h.triple = full.get(h.root);
-}
-
 /** Guitar lanes: chords keep their fixed shapes, single notes sit in hand positions. */
 function frettedLanes(
   hits: Slot[],
@@ -622,7 +608,7 @@ function frettedLanes(
   const lanes = hits.map((h) => {
     if (!h.chord) return placed[k++];
     const shape = shapes.get(h.root % 12) ?? fallback;
-    return h.triple ? tripleShape(shape, h.triple.lowPair, laneCount) : [...shape];
+    return [...shape];
   });
   breakLaneRuns(hits, lanes, laneCount, limits);
   return lanes;
@@ -724,7 +710,6 @@ export function finishPitched(
   if (profile.chords === 'power') {
     decideVoicedChords(hits, lowStabs(hits));
     easeChordStreams(hits);
-    if (profile.fretted) markTriples(hits, phase, patterns);
   }
   if (profile.keys) decidePianoChords(hits, phase, patterns);
   const lanes = profile.mono

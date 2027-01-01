@@ -15,9 +15,8 @@ function releaseReport(
   return {
     type,
     stem,
-    lanes: Array.from(new Set(holds.flatMap((h) => h.lanes))),
+    lanes: Array.from(new Set(holds.map((h) => h.triggerLane))),
     songTime,
-    chord: holds.some((h) => Boolean(h.chordId)),
     holdSec: holds.reduce((sum, h) => sum + h.lengthSec, 0),
     sustains: holds.map((h) => ({
       noteId: h.noteId,
@@ -33,7 +32,6 @@ function releaseReport(
  * - Lifting earlier ends it there: points earned so far are kept and the part is
  *   cut until the next hit (Guitar Hero).
  * - Holding past the end is harmless (already completed by advancePlayback).
- * - On a chord bar, another finger already on the chord takes the sustain over.
  */
 export function handleLaneRelease(
   state: EngineState,
@@ -69,12 +67,9 @@ export function handleLaneRelease(
       remaining.push(hold);
       continue;
     }
-    const spare = hold.lanes.find((l) => pressedLanes[l]);
     if (isCarried(hold, judgeTime)) {
       noteStatus[hold.noteId] = 'hit';
       carried.push(hold);
-    } else if (spare !== undefined) {
-      remaining.push({ ...hold, triggerLane: spare });
     } else {
       noteStatus[hold.noteId] = 'missed';
       ducked = true;

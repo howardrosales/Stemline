@@ -12,7 +12,7 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 - **Diegetic miss ducking:** Missing a note or breaking a hold cuts *only* the stem you are playing while the rest of the band keeps going; landing a single hit brings your part straight back.
 - **Full-band backing:** Vocals and everything the separator could not name (synths, strings and so on) play behind the highway. They are never charted.
 - **Audio-driven charting:** Import your own `.zip` stem bundles and Stemline analyzes the separated stem audio directly (with `analysis.json` providing pitch and drum class). Includes built-in demo songs ready to play immediately.
-- **Two-thumb playability pass:** Charts keep chords and sustains comfortable on phone screens in both 4-lane and 5-lane modes.
+- **Two-thumb playability pass:** Charts never ask for more than two touches at once (one while a sustain is held), in both 4-lane and 5-lane modes.
 - **Four stem-reactive venues:** Each stem has its own quiet stage behind the highway—*The Foundry* (Drums), *The Abyss* (Bass), *Sunset Strip* (Guitar), and *Moonlit Hall* (Piano)—rendered off the main thread via `OffscreenCanvas` (with automatic main-thread fallback).
 - **Fresh skies every run:** Each venue deals a new palette, weather and sky feature per run, and its lighting changes with the song's sections.
 - **A road you build by playing:** Clean play raises the road through Kerbs, Guard rails, Roadside and Overdrive, each made from the current venue's materials and paced to the length of the song. Beside it, things grow beat by beat out of how you actually play, with no final form. Milestones rumble the scenery and trigger a set piece (overpass, skyburst or light run). Misses wear the road back down.
@@ -33,7 +33,7 @@ A multi-stem rhythm highway game built for both mobile touch (two-thumb friendly
 
 | Action | Desktop | Mobile / Touch |
 |---|---|---|
-| Hit lanes (4-lane) | `D` `F` `J` `K` (or `Space` for chords/lanes) | Tap anywhere inside a lane column |
+| Hit lanes (4-lane) | `D` `F` `J` `K` | Tap anywhere inside a lane column |
 | Hit lanes (5-lane) | `D` `F` `Space` `J` `K` | Tap anywhere inside a lane column |
 | Switch stem | `1`–`4` | Tap a stem chip at the top |
 | Pause / Resume | `Esc` (or `Space` when paused) | Pause / Resume button |

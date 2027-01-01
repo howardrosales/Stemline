@@ -167,9 +167,9 @@ export class Roadside {
     return (this.grow[1] + this.grow[2] + this.grow[3] + this.grow[4]) / MAX_ROAD_LEVEL;
   }
 
-  hit(lane: number, laneCount: number, isChord: boolean): void {
+  hit(lane: number, laneCount: number): void {
     const right = (lane + 0.5) / Math.max(1, laneCount);
-    const amount = isChord ? 1 : 0.75;
+    const amount = 0.75;
     this.flashLeft = Math.max(this.flashLeft, amount * (right < 0.6 ? 1 : 0));
     this.flashRight = Math.max(this.flashRight, amount * (right > 0.4 ? 1 : 0));
   }

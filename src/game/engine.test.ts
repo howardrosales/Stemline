@@ -2,11 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   advancePlayback,
-  countIndependentGroupsAtTime,
   clearAllPressedLanes,
   computeSongSummary,
   createInitialState,
-  enforceMobileGroupLimit,
   finalizeSongEnd,
   getAvailableStems,
   getEffectiveLane,
@@ -57,10 +55,10 @@ function makeFixtureSong(): HighwaySong {
         { id: 'b2', stem: 'bass', spotTime: 2.5, lane: 0, type: 'tap', length: 0 },
       ],
       guitar: [
-        { id: 'g1', stem: 'guitar', spotTime: 1.0, lane: 1, type: 'tap', length: 0, chordId: 'c1' },
-        { id: 'g2', stem: 'guitar', spotTime: 1.0, lane: 3, type: 'tap', length: 0, chordId: 'c1' },
-        { id: 'g3', stem: 'guitar', spotTime: 2.0, lane: 2, type: 'hold', length: 0.8, chordId: 'c2' },
-        { id: 'g4', stem: 'guitar', spotTime: 2.0, lane: 4, type: 'hold', length: 0.8, chordId: 'c2' },
+        { id: 'g1', stem: 'guitar', spotTime: 1.0, lane: 1, type: 'tap', length: 0 },
+        { id: 'g2', stem: 'guitar', spotTime: 1.0, lane: 3, type: 'tap', length: 0 },
+        { id: 'g3', stem: 'guitar', spotTime: 2.0, lane: 2, type: 'hold', length: 0.8 },
+        { id: 'g4', stem: 'guitar', spotTime: 2.0, lane: 4, type: 'hold', length: 0.8 },
       ],
       piano: [],
     },
@@ -113,12 +111,12 @@ test('only the part being played can be cut; a part you leave rejoins the mix', 
   state = switchStem(state, 'guitar').state;
   assert.equal(state.stems.drums.ducked, false);
 
-  // c1 expired before the switch: still counted missed, but the guitar is not cut.
+  // g1 and g2 expired before the switch: still counted missed, but the guitar is not cut.
   state = advancePlayback(state, 1.3).state;
   assert.equal(state.stems.guitar.noteStatus.g1, 'missed');
   assert.equal(state.stems.guitar.ducked, false);
 
-  // c2 is missed while playing guitar, so it is cut.
+  // g3 and g4 are missed while playing guitar, so it is cut.
   state = advancePlayback(state, 2.2).state;
   assert.equal(state.stems.guitar.ducked, true);
 });
@@ -127,8 +125,8 @@ test('extra fingers and taps during a sustain are not bad strums', () => {
   const song = makeFixtureSong();
   const start: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
 
-  const chord = handleLanePress(start, 1, 1.0);
-  const second = handleLanePress(chord.state, 3, 1.02);
+  const first = handleLanePress(start, 1, 1.0);
+  const second = handleLanePress(first.state, 1, 1.02);
   assert.equal(second.events[0].overstrum, false);
   assert.equal(second.state.stems.guitar.ducked, false);
 
@@ -140,14 +138,14 @@ test('extra fingers and taps during a sustain are not bad strums', () => {
   assert.equal(countdown.events[0].overstrum, false);
 });
 
-test('chord triggers entire group when pressing any member lane', () => {
+test('notes struck together need a press each', () => {
   const song = makeFixtureSong();
   let state = { ...createInitialState(song, 5, 1.0), phase: 'playing' as const };
   // activeStem spawns on guitar
   const { state: next, events } = handleLanePress(state, 3, 1.01);
   assert.equal(events[0].type, 'hit');
-  assert.equal(events[0].chord, true);
-  assert.equal(next.stems.guitar.noteStatus.g1, 'hit');
+  assert.deepEqual(events[0].lanes, [3]);
+  assert.equal(next.stems.guitar.noteStatus.g1, 'pending');
   assert.equal(next.stems.guitar.noteStatus.g2, 'hit');
 });
 
@@ -253,62 +251,21 @@ test('timing window is tightened to 75% (~101ms early/late, 120ms tail lift-off)
   assert.equal(validLate.state.stems.drums.noteStatus.d1, 'hit');
 });
 
-test('enforceMobileGroupLimit strips chordId on 2-note onsets and only groups 3+ simultaneous notes', () => {
-  const twoNotes: ChartNote[] = [
-    { id: 'a', stem: 'guitar', spotTime: 1.0, lane: 1, type: 'tap', length: 0, chordId: 'c1' },
-    { id: 'b', stem: 'guitar', spotTime: 1.0, lane: 3, type: 'tap', length: 0, chordId: 'c1' },
-  ];
-  const ungrouped = enforceMobileGroupLimit(twoNotes, 2);
-  assert.equal(ungrouped[0].chordId, undefined);
-  assert.equal(ungrouped[1].chordId, undefined);
-  assert.equal(countIndependentGroupsAtTime(ungrouped, 1.0), 2);
-
-  const threeNotes: ChartNote[] = [
-    { id: 'n0', stem: 'drums', spotTime: 2.0, lane: 0, type: 'tap', length: 0 },
-    { id: 'n2', stem: 'drums', spotTime: 2.0, lane: 2, type: 'tap', length: 0 },
-    { id: 'n3', stem: 'drums', spotTime: 2.0, lane: 3, type: 'tap', length: 0 },
-  ];
-  const grouped = enforceMobileGroupLimit(threeNotes, 2);
-  assert.equal(countIndependentGroupsAtTime(grouped, 2.0), 2);
-  // Lane 0 remains independent; adjacent lanes 2 & 3 share one chordId
-  const n0 = grouped.find((n) => n.id === 'n0')!;
-  const n2 = grouped.find((n) => n.id === 'n2')!;
-  const n3 = grouped.find((n) => n.id === 'n3')!;
-  assert.equal(n0.chordId, undefined);
-  assert.ok(n2.chordId);
-  assert.equal(n2.chordId, n3.chordId);
-});
-
-test('demo songs keep <= 2 independent touch groups and only group onsets with 3+ notes', () => {
+test('demo songs never put more than two notes on one instant', () => {
   for (const bundle of DEMO_SONGS) {
     for (const stem of SPATIAL_STEM_ORDER) {
       const notes = bundle.song.stems[stem];
       for (const n of notes) {
         const atTime = notes.filter((m) => Math.abs(m.spotTime - n.spotTime) <= 0.005);
-        const groups = countIndependentGroupsAtTime(notes, n.spotTime);
-        assert.ok(
-          groups <= 2,
-          `${bundle.song.id}/${stem} at ${n.spotTime.toFixed(3)}s has ${groups} independent simultaneous groups`
-        );
-        if (atTime.length <= 2) {
-          assert.equal(
-            n.chordId,
-            undefined,
-            `${bundle.song.id}/${stem} at ${n.spotTime.toFixed(3)}s should not have chordId for only ${atTime.length} notes`
-          );
-        }
+        const where = `${bundle.song.id}/${stem} at ${n.spotTime.toFixed(3)}s`;
+        assert.ok(atTime.length <= 2, `${where} has ${atTime.length} simultaneous notes`);
         // Also ensure no two simultaneous notes collapse onto the same lane in 4-lane mode
         const effLanes = atTime.map((m) => getEffectiveLane(m.lane, 4));
-        assert.equal(
-          new Set(effLanes).size,
-          effLanes.length,
-          `${bundle.song.id}/${stem} at ${n.spotTime.toFixed(3)}s has colliding lanes in 4-lane mode`
-        );
+        assert.equal(new Set(effLanes).size, effLanes.length, `${where} has colliding lanes in 4-lane mode`);
       }
     }
   }
 });
-
 test('default highway state uses 4 lanes, 0.8 scroll speed, and osu!mania key labels', () => {
   const s = createInitialState(makeFixtureSong());
   assert.equal(s.laneCount, 4);
@@ -492,17 +449,18 @@ test('a sustain does not play itself out after a pause: it waits for a finger', 
   assert.equal(advancePlayback(regrabbed, 2.05).events[0].type, 'hold_complete');
 });
 
-test('a second finger on a chord bar takes the sustain over', () => {
+test('two sustains struck together each need their own finger', () => {
   const song = makeFixtureSong();
   song.stems.bass = [0, 2].map((lane) => (
-    { id: `h${lane}`, stem: 'bass', spotTime: 1, lane, type: 'hold', length: 1, chordId: 'c' }
+    { id: `h${lane}`, stem: 'bass', spotTime: 1, lane, type: 'hold', length: 1 }
   ));
   const base: EngineState = { ...createInitialState(song, 5, 1.0), phase: 'playing' };
   const first = handleLanePress(switchStem(base, 'bass').state, 0, 1.0).state;
   const second = handleLanePress(first, 2, 1.02).state;
   const lifted = handleLaneRelease(second, 0, 1.3);
-  assert.equal(lifted.events.length, 0);
-  assert.ok(lifted.state.stems.bass.activeHolds.every((h) => h.triggerLane === 2));
+  assert.equal(lifted.events[0].type, 'hold_fail');
+  assert.equal(lifted.state.stems.bass.noteStatus.h0, 'missed');
+  assert.equal(lifted.state.stems.bass.noteStatus.h2, 'holding');
 });
 
 /** The fixture's bass sustain, struck and still running. */

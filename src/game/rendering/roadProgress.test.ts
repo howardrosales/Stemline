@@ -28,7 +28,6 @@ const hit = (songTime: number, timingDelta = 0): EngineFeedbackEvent => ({
   stem: 'guitar',
   lanes: [0],
   songTime,
-  chord: false,
   timingDelta,
 });
 
@@ -37,7 +36,6 @@ const miss = (songTime: number): EngineFeedbackEvent => ({
   stem: 'guitar',
   lanes: [0],
   songTime,
-  chord: false,
 });
 
 const hits = (count: number, delta = 0, from = 0) =>
@@ -73,7 +71,7 @@ test('every demo stem can reach the top on clean play, but only late in the song
   for (const { song: demo } of DEMO_SONGS) {
     const plan = roadPlan(demo);
     for (const stem of SPATIAL_STEM_ORDER) {
-      const presses = [...new Map(demo.stems[stem].map((n) => [n.chordId ?? n.id, n.spotTime])).values()];
+      const presses = demo.stems[stem].map((n) => n.spotTime);
       const times = presses.sort((a, b) => a - b);
       if (times.length === 0) continue;
       const road = new RoadProgress();
@@ -225,7 +223,6 @@ test('letting a sustain go never wears the road down', () => {
       stem: 'bass',
       lanes: [0],
       songTime: 30 + i,
-      chord: false,
     }))
   );
   assert.equal(road.read(run(0), 40).level, MAX_ROAD_LEVEL);

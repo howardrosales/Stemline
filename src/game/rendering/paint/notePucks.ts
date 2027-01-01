@@ -199,18 +199,5 @@ export class NotePucks {
       ctx.fill();
     }
 
-    // 5) Non-hue-only affordance: crisp perspective notch mark on chord members
-    if (frame.stem.chordIdx[item.noteIdx] !== -1) {
-      const notchY = (capTopY + capBotY) * 0.5;
-      const notchCx = (backCx + frontCx) * 0.5;
-      const notchHalf = (backHalfW + frontHalfW) * 0.18;
-      ctx.fillStyle = 'rgba(11, 13, 16, 0.65)';
-      ctx.fillRect(
-        notchCx - notchHalf,
-        notchY - Math.max(0.8, 1.3 * frontScale * u),
-        notchHalf * 2,
-        Math.max(1.2, 2.6 * frontScale * u)
-      );
-    }
   }
 }

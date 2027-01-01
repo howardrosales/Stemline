@@ -1,5 +1,4 @@
 /** The charting pipeline for one stem, from raw transcription to playable notes. */
-import { enforceMobileGroupLimit } from '../../engine';
 import type { ChartNote, StemId } from '../../types';
 import { buildCandidates } from './candidates';
 import { resolveLaneCollisions } from './collisions';
@@ -65,9 +64,7 @@ export function chartSingleStem(
 
   if (resolved.length < config.minStemEvents) return [];
 
-  // Two thumbs on one instant: 3+ notes merge the closest pair into a chord bar.
-  const grouped = enforceMobileGroupLimit(resolved.map(toChartNote), config.maxTouchGroups);
-  // Two thumbs over time: holds still ringing when new notes arrive.
+  // Two thumbs: at most two notes at once, counting holds still ringing.
   const candidateById = new Map(resolved.map((c) => [c.id, c]));
-  return enforceActiveTouchBudget(grouped, candidateById, spots, config);
+  return enforceActiveTouchBudget(resolved.map(toChartNote), candidateById, spots, config);
 }

@@ -9,17 +9,16 @@ import {
   NoteStatusDelta,
   STALE_LATE_SEC,
 } from '../types';
-import { getChordMembers } from './chords';
 import { screenLane } from './lanes';
 import { EngineResult } from './result';
 
-/** Extra leniency (s) for a second finger landing on a chord that already triggered. */
-const CHORD_STRAGGLER_GRACE = 0.06;
+/** Extra leniency (s) for a second finger landing on a note that already triggered. */
+const STRAGGLER_GRACE = 0.06;
 
 /**
  * A press that found no pending note is a bad strum, except when it cannot be a
  * mistake: the lead-in countdown, while a sustain is held, or an extra finger on
- * a note or chord that has just been hit.
+ * a note that has just been hit.
  */
 function isOverstrum(state: EngineState, lane: number, songTime: number): boolean {
   const runtime = state.stems[state.activeStem];
@@ -30,7 +29,7 @@ function isOverstrum(state: EngineState, lane: number, songTime: number): boolea
     const delta = songTime - note.spotTime;
     return (
       delta >= -HIT_WINDOW_EARLY &&
-      delta <= HIT_WINDOW_LATE + CHORD_STRAGGLER_GRACE &&
+      delta <= HIT_WINDOW_LATE + STRAGGLER_GRACE &&
       screenLane(state, note.lane) === lane
     );
   });
@@ -66,20 +65,15 @@ function findPressTarget(state: EngineState, lane: number, judgeTime: number): C
 }
 
 /**
- * Every note one press triggers: the full chord group (Rule 3), plus notes on the
- * same beat line that share an on-screen lane (5 lanes shown as 4).
+ * Every note one press triggers: the target, plus notes on the same beat line
+ * that share its on-screen lane (5 lanes shown as 4).
  */
 function collectTargetNotes(state: EngineState, target: ChartNote, lane: number): ChartNote[] {
-  const notes = state.song.stems[state.activeStem];
-  const members = [...getChordMembers(notes, target)];
-  for (const note of notes) {
-    if (Math.abs(note.spotTime - target.spotTime) > 0.005 || members.includes(note)) continue;
-    if (screenLane(state, note.lane) !== lane) continue;
-    for (const m of getChordMembers(notes, note)) {
-      if (!members.includes(m)) members.push(m);
-    }
-  }
-  return members;
+  return state.song.stems[state.activeStem].filter(
+    (note) =>
+      note === target ||
+      (Math.abs(note.spotTime - target.spotTime) <= 0.005 && screenLane(state, note.lane) === lane)
+  );
 }
 
 /** Marks the pending members as hit, starting a sustain for each long one. */
@@ -90,17 +84,9 @@ function strikeNotes(state: EngineState, members: readonly ChartNote[], lane: nu
   const hitLanes: number[] = [];
   const changedNotes: NoteStatusDelta[] = [];
   let startedHold = false;
-  // A bar may lie over a running sustain. The finger holding that one must not
-  // count as a spare for a sustain started by this bar.
-  const taken = new Set(runtime.activeHolds.map((h) => h.triggerLane));
-  const chordLanes = Array.from(new Set(members.map((m) => screenLane(state, m.lane)))).filter(
-    (l) => l === lane || !taken.has(l)
-  );
-
   for (const m of members) {
     if (noteStatus[m.id] !== 'pending') continue;
-    const noteLane = screenLane(state, m.lane);
-    hitLanes.push(noteLane);
+    hitLanes.push(screenLane(state, m.lane));
 
     const isHold = m.type === 'hold' && m.length > 0;
     const status = isHold ? 'holding' : 'hit';
@@ -110,11 +96,9 @@ function strikeNotes(state: EngineState, members: readonly ChartNote[], lane: nu
 
     activeHolds.push({
       noteId: m.id,
-      chordId: m.chordId,
       endTime: m.spotTime + m.length,
       triggerLane: lane,
       lengthSec: m.length,
-      lanes: m.chordId ? chordLanes : [noteLane],
     });
     startedHold = true;
   }
@@ -146,7 +130,6 @@ function emptyTap(
         stem: activeId,
         lanes: [lane],
         songTime,
-        chord: false,
         overstrum,
       },
     ],
@@ -156,7 +139,7 @@ function emptyTap(
 /**
  * Whole-column press handler (game-rules.md):
  * - Press anywhere in lane; timing decides.
- * - Chords: pressing ANY member triggers the entire chord at this press's timing.
+ * - A press hits the note in its own lane; notes struck together need a press each.
  * - A tap with no note to hit is a bad strum: it cuts the part (see isOverstrum).
  * - One hit brings a cut part straight back.
  */
@@ -198,7 +181,6 @@ export function handleLanePress(state: EngineState, lane: number, songTime: numb
         stem: activeId,
         lanes: uniqueLanes,
         songTime,
-        chord: uniqueLanes.length > 1,
         timingDelta: judgeTime - target.spotTime,
         noteTime: target.spotTime,
         changedNotes,

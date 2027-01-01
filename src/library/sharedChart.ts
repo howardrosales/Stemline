@@ -68,7 +68,6 @@ export function unpackChart(raw: unknown): SharedChart | undefined {
         lane: n.lane!,
         type: n.type,
         length: n.length,
-        ...(typeof n.chordId === 'string' ? { chordId: n.chordId } : {}),
       });
     }
     total += clean.length;

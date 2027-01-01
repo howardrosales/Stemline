@@ -7,7 +7,7 @@ import {
   mapDrumClassToLane,
   mapPitchToLane,
 } from './charting';
-import { countIndependentGroupsAtTime, getAvailableStems, getEffectiveLane } from './engine';
+import { getAvailableStems, getEffectiveLane } from './engine';
 import { SPATIAL_STEM_ORDER } from './types';
 import type { ChartNote } from './types';
 import { enforceActiveTouchBudget } from './charter/analysis/touchBudget';
@@ -90,11 +90,9 @@ test('dedupe collapses duplicate same-class hits within 35ms while preserving ch
   const kicksAtStart = song.stems.drums.filter((n) => Math.abs(n.spotTime - 0.24) < 0.02);
   assert.equal(kicksAtStart.length, 1);
 
-  // At 1.48s, guitar has two distinct pitches -> both survive as ungrouped pair
+  // At 1.48s, guitar has two distinct pitches -> both survive as a pair
   const gChord = song.stems.guitar.filter((n) => Math.abs(n.spotTime - 1.48) < 0.02);
   assert.equal(gChord.length, 2);
-  assert.equal(gChord[0].chordId, undefined);
-  assert.equal(gChord[1].chordId, undefined);
   assert.notEqual(gChord[0].lane, gChord[1].lane);
 });
 
@@ -121,7 +119,7 @@ test('global pitch scale and drum class map order left-to-right across 4 lanes',
   assert.equal(mapDrumClassToLane(49, 4), 3); // crash rightmost
 });
 
-test('charted stems obey <= 2 independent touch groups and no simultaneous lane collisions', () => {
+test('charted stems obey <= 2 simultaneous notes and no simultaneous lane collisions', () => {
   const song = buildChartFromAnalysis(makeRealStyleAnalysis(), {
     config: { maxEventsPerBeat: 4, maxEventsPerGroup: 12 },
   });
@@ -129,9 +127,8 @@ test('charted stems obey <= 2 independent touch groups and no simultaneous lane 
     const notes = song.stems[stem];
     for (const n of notes) {
       assert.ok(n.lane >= 0 && n.lane < 4);
-      const groups = countIndependentGroupsAtTime(notes, n.spotTime);
-      assert.ok(groups <= 2, `${stem} at ${n.spotTime} has ${groups} independent groups`);
       const sameTime = notes.filter((m) => Math.abs(m.spotTime - n.spotTime) <= 0.005);
+      assert.ok(sameTime.length <= 2, `${stem} at ${n.spotTime} has ${sameTime.length} simultaneous notes`);
       const eff = sameTime.map((m) => getEffectiveLane(m.lane, 4, song.nativeLaneCount));
       assert.equal(new Set(eff).size, eff.length, `${stem} at ${n.spotTime} collides on 4-lane layout`);
     }
@@ -259,7 +256,7 @@ test('hold offsets snap cleanly to offbeat, beat, and downbeat grid lines', () =
   assert.equal(bass[2].spotTime + bass[2].length, 4.5);
 });
 
-test('3+ simultaneous notes on the same beat line survive default beat caps and form chord groups', () => {
+test('3+ simultaneous notes on the same beat line survive default beat caps and are cut to two notes', () => {
   const analysis: AnalysisJson = {
     duration: 4.0,
     bpm: 120,
@@ -287,17 +284,13 @@ test('3+ simultaneous notes on the same beat line survive default beat caps and 
 
   const song = buildChartFromAnalysis(analysis); // Uses DEFAULT_CHART_CONFIG!
   const gBeat0 = song.stems.guitar.filter((n) => n.spotTime === 0);
-  assert.equal(gBeat0.length, 3, 'all 3 notes of chord on beat 0 must survive default maxEventsPerBeat=2');
-  assert.equal(countIndependentGroupsAtTime(song.stems.guitar, 0), 2, '3-note chord must group into <= 2 touch groups');
-  assert.ok(gBeat0.some((n) => Boolean(n.chordId)), '3-note chord must connect adjacent pair via chordId');
+  assert.equal(gBeat0.length, 2, 'a 3-note chord on beat 0 is cut to two notes, one per thumb');
 
   const gBeat1 = song.stems.guitar.filter((n) => n.spotTime === 0.5);
   assert.equal(gBeat1.length, 2);
-  assert.ok(gBeat1.every((n) => n.chordId === undefined), '2-note onset must stay ungrouped');
 
   const pBeat2 = song.stems.piano.filter((n) => n.spotTime === 2.0);
-  assert.equal(pBeat2.length, 4);
-  assert.equal(countIndependentGroupsAtTime(song.stems.piano, 2.0), 2, '4-note chord must group into <= 2 touch groups');
+  assert.equal(pBeat2.length, 2, 'a 4-note chord is cut to two notes');
 });
 
 test('group-repeat rhythms preserve the recurring groove across bars even with noisy ghost hits', () => {
@@ -487,17 +480,17 @@ test('staggered overlapping holds and taps never exceed 2 active thumb groups an
   assert.equal(h05.type, 'hold');
   assert.ok(h05.spotTime + h05.length <= 0.851, `expected 0.5s hold trimmed <= 0.85s, got ${h05.spotTime + h05.length}`);
 
-  // At every onset instant, active holds + incoming touch groups <= 2
+  // At every onset instant, active holds + incoming notes <= 2
   const gapSec = 0.15;
   for (const n of piano) {
     const activeHolds = piano.filter(
       (m) => m.spotTime < n.spotTime - 0.005 && m.type === 'hold' && m.spotTime + m.length > n.spotTime - gapSec + 1e-6
     );
-    const activeHoldGroups = new Set(activeHolds.map((m) => m.chordId ?? m.id)).size;
-    const incomingGroups = countIndependentGroupsAtTime(piano, n.spotTime);
+    const heldCount = activeHolds.length;
+    const incoming = piano.filter((m) => Math.abs(m.spotTime - n.spotTime) <= 0.005).length;
     assert.ok(
-      activeHoldGroups + incomingGroups <= 2,
-      `at t=${n.spotTime}s activeHolds=${activeHoldGroups} + incoming=${incomingGroups} exceeds 2 thumbs`
+      heldCount + incoming <= 2,
+      `at t=${n.spotTime}s activeHolds=${heldCount} + incoming=${incoming} exceeds 2 thumbs`
     );
   }
 });
@@ -647,12 +640,12 @@ test('dedupeRawEvents keeps the stronger velocity duplicate within dedupeMs', ()
 });
 
 
-test('the fallback charter keeps a sustain when the free thumb can take the notes as one bar', () => {
+test('the fallback charter keeps a sustain and gives the free thumb one note', () => {
   const held: ChartNote = { id: 'h', stem: 'guitar', spotTime: 1, lane: 0, type: 'hold', length: 2 };
   const tap = (id: string, lane: number): ChartNote => ({ id, stem: 'guitar', spotTime: 2, lane, type: 'tap', length: 0 });
   const notes = [held, tap('t', 0), tap('u', 2)];
   const candidates = new Map(notes.map((n) => [n.id, { id: n.id, priority: 1, strength: 1 } as never]));
-  const out = enforceActiveTouchBudget(notes, candidates, [], { maxTouchGroups: 2, collisionGapMs: 70, holdMinMs: 200 } as never);
-  assert.equal(out.length, 3);
-  assert.equal(out.find((n) => n.id === 'h')!.length, 2);
+  const out = enforceActiveTouchBudget(notes, candidates, [], { maxTouches: 2, collisionGapMs: 70, holdMinMs: 200 } as never);
+  assert.deepEqual(out.map((n) => n.id), ['h', 'u'], 'the note on the held lane is dropped');
+  assert.equal(out[0].length, 2);
 });

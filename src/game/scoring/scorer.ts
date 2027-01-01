@@ -2,7 +2,7 @@
  * Run scoring. A read-only listener on engine feedback events: it never changes
  * what counts as a hit, and never touches the charts.
  *
- * score per target = judgement points x chord bonus x multiplier
+ * score per press  = judgement points x multiplier
  * multiplier       = streak step (1..4) + 1 per locked stem (+2 for Full Band)
  */
 import {
@@ -59,7 +59,7 @@ export interface StemTally {
   /** Charted notes / notes hit on this stem (drives coverage and mastery). */
   chartNotes: number;
   notesHit: number;
-  /** Targets hit / missed (a barred chord is one target). */
+  /** Presses hit / missed. */
   hits: number;
   misses: number;
   drops: number;
@@ -344,8 +344,7 @@ export class RunScorer {
       }
     }
 
-    const chordBonus = Math.min(2, 1 + 0.5 * (size - 1));
-    this.award(tally, Math.round(JUDGEMENT_POINTS[grade] * chordBonus) * this.multiplier(time));
+    this.award(tally, JUDGEMENT_POINTS[grade] * this.multiplier(time));
   }
 
   private paySustain(stem: StemId, noteId: string, heldSec: number, time: number): void {

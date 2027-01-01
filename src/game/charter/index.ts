@@ -179,7 +179,6 @@ function toNotes(stem: StemId, strikes: Strike[], duration: number, laneCount: L
           lane,
           type: held ? ('hold' as const) : ('tap' as const),
           length: held ? Number(len.toFixed(4)) : 0,
-          ...(s.chord ? { chordId: `${stem}_c${i}` } : {}),
         };
       });
     });

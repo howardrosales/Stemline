@@ -61,8 +61,8 @@ test('a sustain not yet carried still has to be pressed again', () => {
   assert.equal(state.stems.guitar.noteStatus.a, 'missed');
 });
 
-test('a chord bar sustain is still held with one finger after lane changes', () => {
-  const notes = [hold('a', 0, { chordId: 'c' }), hold('b', 1, { chordId: 'c' }), hold('d', 4)];
+test('two sustains struck together are each still held after lane changes', () => {
+  const notes = [hold('a', 0), hold('d', 4)];
   for (const layouts of [[4], [4, 5], [4, 5, 4]] as LaneCount[][]) {
     let state = playing(notes);
     state = handleLanePress(state, 0, 1).state;
@@ -77,7 +77,7 @@ test('a chord bar sustain is still held with one finger after lane changes', () 
     }
     state = advancePlayback(state, 3.1).state;
 
-    assert.deepEqual(state.stems.guitar.noteStatus, { a: 'hit', b: 'hit', d: 'hit' }, `${layouts}`);
+    assert.deepEqual(state.stems.guitar.noteStatus, { a: 'hit', d: 'hit' }, `${layouts}`);
     assert.equal(state.stems.guitar.ducked, false);
   }
 });

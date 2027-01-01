@@ -9,7 +9,7 @@ export type NoteType = 'tap' | 'hold';
 /**
  * Exact charting-layer -> highway output contract from charting-rules.md:
  * spotTime (seconds), lane (0..4), type ('tap' | 'hold'), length (seconds, 0 for taps).
- * chordId groups simultaneous notes so a connecting bar renders and any member triggers all.
+ * Every note is one press of its own lane.
  */
 export interface ChartNote {
   id: string;
@@ -18,7 +18,6 @@ export interface ChartNote {
   lane: number; // 0..4 (remapped cleanly when testing 4 lanes)
   type: NoteType;
   length: number; // 0 for tap, > 0 for hold (seconds)
-  chordId?: string;
 }
 
 export interface SongSection {

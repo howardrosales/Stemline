@@ -20,7 +20,7 @@ export interface Strike {
   lanes: number[];
   /** hold length in seconds, 0 = tap */
   len: number;
-  /** true when the lanes are one connected chord bar */
+  /** true when the stroke is a chord rather than a single note */
   chord: boolean;
   /** Piano and guitar: how many of the following strikes are tapped while this one is held. */
   over?: number;

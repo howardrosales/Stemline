@@ -91,8 +91,8 @@ export function roadPlan(song: HighwaySong): RoadPlan {
   for (const stem of SPATIAL_STEM_ORDER) {
     const notes = song.stems[stem];
     const times = targets(notes.map((n) => n.spotTime));
-    // A chord is one press; a kick and a hat on the same beat are two.
-    const presses = new Set(notes.map((n) => n.chordId ?? n.id)).size;
+    // Every note is a press: a kick and a hat on the same beat are two.
+    const presses = notes.length;
     worth[stem] = presses ? coveredSec(times) / presses : 0;
     for (const t of times) all.push(t);
   }

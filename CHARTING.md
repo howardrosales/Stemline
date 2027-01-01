@@ -126,7 +126,7 @@ Each stem runs through these in order (`stem.ts`):
 | `patterns.ts` | Riff phrases and repeated grooves |
 | `density.ts` | Stray 16ths, pacing, per-beat and per-bar caps |
 | `collisions.ts` | Lane collisions, keeping pitch order |
-| `touchBudget.ts` | Two thumbs across held notes; keeps a sustain when the free thumb can take the rest as one bar |
+| `touchBudget.ts` | Two thumbs across held notes; keeps a sustain and gives the free thumb one note |
 
 `config.ts`, `types.ts`, `lanes.ts`, `sections.ts` and `priority.ts` hold the tuning
 values, shapes, lane mapping, density signals and the "which note wins" rule.
@@ -351,14 +351,12 @@ the other parts are not affected.
   are not thinned further. The bar line, beats and accents go last.
 - **Runs do not outvote chords** (revision 29): single notes inside a 16th run no longer count
   when deciding whether a stab on the same root is a chord.
-- **Full chords** (revision 29): a chord with three different notes (not a power chord)
-  takes three on the first stroke of a bar and on accents: two side by side in one bar
-  for one thumb (the closer interval), the third a lane or more apart for the other.
+- **Two notes at most:** a chord is charted as two notes, however many pitches are heard.
 - **Held under** (revision 29, widened in 30): a note written ringing at least a beat past
   the next one (1.5 beats and 0.8 s or more, still heard) stays held while the other thumb
   plays the notes over it. It ends before a single note in its lane, a re-strike of its
   pitch, or notes under 170 ms apart. A single held note may move to a free lane.
-  - Chords over it become one bar, which may lie over the held lane.
+  - Of a chord over it, one note is kept, clear of the held lane.
   - A **chord** whose lowest note rings on is struck as a chord with that note held and
     the rest tapped; when every voice is written ringing, whichever lane lasts longest.
 - **Hand positions:** within a bar the same note is the same lane and a higher note is
@@ -542,23 +540,18 @@ No charter can fix that; check the separation step in `kaggle/stemline_kaggle.ip
 ## Two-thumb pass (`src/game/twoThumbs.ts`)
 
 Runs on every finished chart, including saved library tracks as they load. It never adds,
-removes, moves or re-lanes a note, and repeats until nothing changes. Lanes are judged as
+moves or re-lanes a note; it drops the notes two thumbs cannot reach. Lanes are judged as
 charted; the other lane count is re-laid out first (`laneLayout.ts`) and then passes
 through here itself.
 
-- 1-2 notes on a beat line have no chord bar while both thumbs are free.
-- 3+ notes are cut into two bars of lane neighbours (a bar never skips a middle note),
-  choosing in this order (`engine/chords.ts`): sustains together in one bar, so the other
-  thumb stays free; the narrowest bar; even sizes; the cut at the widest gap; the top
-  voice (melody) standing as freely as it can.
-- While one thumb holds a sustain, all notes on a later line are barred into one group for
-  the other thumb. **The bar may lie over the sustain**, including a note in its lane: the
-  free thumb presses another lane of the bar.
-- A held chord of two (struck and released together) becomes one barred hold when a later
-  line needs the other thumb.
+Every note is one press of its own lane. Notes struck together need a press each.
+
+- A beat line keeps at most two notes. Of a bigger chord: sustains first, then the widest
+  pair of lanes, then the higher one.
+- While one thumb holds a sustain, a later line keeps one note, clear of the held lane (a
+  sustain first, else the farthest from it). The sustain keeps its length.
 - A sustain is shortened (release 70 ms earlier; under 0.2 s left it becomes a tap) only
-  when a third thumb would be needed, every note of the next line is on its lane, or a new
-  sustain starts on its lane.
+  when a third thumb would be needed, or every note of the next line is on its lane.
 - Notes that share a lane on screen are hit by one tap.
 
 `twoThumbsPlay.test.ts` plays random 1-5 note mixes with two fingers through the real

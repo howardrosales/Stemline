@@ -47,8 +47,12 @@ function playWithTwoThumbs(song: HighwaySong, stem: StemId, lanes: LaneCount) {
     state = step.state;
     assert.ok(!step.events.some((e) => e.type === 'miss' || e.type === 'hold_fail'), `missed before ${now}`);
     const line = notes.filter((n) => Math.abs(n.spotTime - now) <= 0.005 && !done.has(n.id));
-    const groups = new Map<string, ChartNote[]>();
-    for (const n of line) groups.set(n.chordId ?? n.id, [...(groups.get(n.chordId ?? n.id) ?? []), n]);
+    // One press per note; notes merged onto one screen lane share it.
+    const groups = new Map<number, ChartNote[]>();
+    for (const n of line) {
+      const key = getEffectiveLane(n.lane, lanes, view.nativeLaneCount);
+      groups.set(key, [...(groups.get(key) ?? []), n]);
+    }
     for (const group of groups.values()) {
       if (group.every((n) => state.stems[stem].noteStatus[n.id] !== 'pending')) continue;
       const lane = getEffectiveLane(group[0].lane, lanes, view.nativeLaneCount);
@@ -68,7 +72,7 @@ function playWithTwoThumbs(song: HighwaySong, stem: StemId, lanes: LaneCount) {
 }
 
 test('harder tiers keep every easier note, respect the ceilings and only add real onsets', () => {
-  const seen = { 2: 0, 3: 0, chords: 0, overHold: 0 };
+  const seen = { 2: 0, 3: 0, overHold: 0 };
   for (const c of CASES) {
     const { song, events } = seededChart(c.seed, c.bpm, c.native);
     const a = arrangements(song, () => events);
@@ -110,9 +114,8 @@ test('harder tiers keep every easier note, respect the ceilings and only add rea
           }
         }
         // The two-thumb pass must have nothing left to fix.
-        assert.deepEqual(enforceTwoThumbs(now, c.native).map((n) => [n.id, n.length, n.chordId]).sort(),
-          now.map((n) => [n.id, n.length, n.chordId]).sort());
-        seen.chords += new Set(now.map((n) => n.chordId).filter(Boolean)).size;
+        assert.deepEqual(enforceTwoThumbs(now, c.native).map((n) => [n.id, n.length]).sort(),
+          now.map((n) => [n.id, n.length]).sort());
         for (const n of now) {
           if (n.id.includes('_x') && now.some((h) => h.type === 'hold' && n.spotTime > h.spotTime + 0.1 && n.spotTime < h.spotTime + h.length)) seen.overHold++;
         }
@@ -122,7 +125,6 @@ test('harder tiers keep every easier note, respect the ceilings and only add rea
   console.log('coverage', seen);
   assert.ok(seen[2] >= CASES.length * 0.8, 'most songs get an Encore');
   assert.ok(seen[3] >= CASES.length * 0.6, 'most songs get a Virtuoso');
-  assert.ok(seen.chords > 0, 'barred chords appear');
 });
 
 test('two thumbs can play every note of every tier, on 4 and on 5 lanes', () => {

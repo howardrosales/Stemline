@@ -129,7 +129,7 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
     }
     case 'burst': {
       if (!painter) return;
-      painter.spawnHitBurst(msg.lane, msg.laneCount, msg.isChord);
+      painter.spawnHitBurst(msg.lane, msg.laneCount);
       ensureLoop();
       break;
     }

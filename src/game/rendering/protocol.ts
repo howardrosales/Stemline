@@ -29,7 +29,6 @@ export interface SerializableSongPayload {
       lane: number;
       type: 'tap' | 'hold';
       length: number;
-      chordId?: string;
     }>
   >;
 }
@@ -66,7 +65,7 @@ export type WorkerInMessage =
   | { type: 'setSong'; song: SerializableSongPayload }
   | { type: 'flow'; flow: FlowKeys | null }
   | { type: 'frame'; snapshot: RenderFrameSnapshot }
-  | { type: 'burst'; lane: number; laneCount: number; isChord: boolean }
+  | { type: 'burst'; lane: number; laneCount: number }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }
   | { type: 'flare' }
   | { type: 'roadSong'; song: RoadSong | null }

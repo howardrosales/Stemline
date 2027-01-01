@@ -45,7 +45,6 @@ export function finalizeSongEnd(
         stem: activeId,
         lanes: [],
         songTime: finishAt,
-        chord: Boolean(hold.chordId),
         holdSec: hold.lengthSec,
         sustains: [
           { noteId: hold.noteId, heldSec: hold.lifted ? (hold.liftedSec ?? 0) : hold.lengthSec },

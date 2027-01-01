@@ -306,13 +306,13 @@ export class HighwayRenderer {
     );
   }
 
-  spawnHitBurst(lane: number, laneCount: number, isChord: boolean): void {
+  spawnHitBurst(lane: number, laneCount: number): void {
     this.needsWakeDraw = true;
     if (this.worker) {
-      const msg: WorkerInMessage = { type: 'burst', lane, laneCount, isChord };
+      const msg: WorkerInMessage = { type: 'burst', lane, laneCount };
       this.worker.postMessage(msg);
     } else {
-      this.painter?.spawnHitBurst(lane, laneCount, isChord);
+      this.painter?.spawnHitBurst(lane, laneCount);
     }
   }
 

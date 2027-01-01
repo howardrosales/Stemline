@@ -17,7 +17,6 @@ function abandonHolds(state: EngineState, stem: StemId) {
     stem,
     lanes: Array.from(new Set(holds.map((h) => h.triggerLane))),
     songTime: state.songTime,
-    chord: false,
     holdSec: holds.reduce((sum, h) => sum + h.lengthSec, 0),
     sustains: holds.map((h) => ({ noteId: h.noteId, heldSec: sustainHeldSec(h, judgeTime) })),
     changedNotes: holds.map((h) => ({ id: h.noteId, status: 'missed' })),
@@ -57,7 +56,6 @@ export function switchStem(state: EngineState, targetStem: StemId): EngineResult
     stem: targetStem,
     lanes: [],
     songTime: state.songTime,
-    chord: false,
   });
 
   return {

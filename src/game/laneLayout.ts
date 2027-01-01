@@ -101,15 +101,6 @@ function lineLanes(
     if (from === 5 && b - a === 2) return [a, a + 1];
     if (from === 4 && b - a === 1) return [a, a + 2];
   }
-  // A three-note guitar chord keeps its joined pair side by side and the third apart.
-  if (shapes && line.length === 3) {
-    const [a, b, c] = line.map((n) => n.lane);
-    const low = b - a === 1 && c - b > 1;
-    if (low || (c - b === 1 && b - a > 1)) {
-      if (to === 5) return [a, b, c];
-      return low ? [0, 1, 3] : [0, 2, 3];
-    }
-  }
   const lanes = line.map((n) => map[n.lane]);
   // Keep chord members on separate lanes while there is room for them. Drums stay
   // on their pad: tom + crash share one on 4 lanes, and one tap hits both.
@@ -179,14 +170,10 @@ export function relaneNotes(
       held = held.filter((h) => h.end > time - THUMB_RELEASE_SEC);
       const lanes = lineLanes(line, map, from, to, drums, chordShapes && stem === 'guitar');
       const taken = new Set(held.map((h) => h.lane));
-      // A chord with a lane clear of the sustain is hit from there, so its taps
-      // may lie over the sustain and the chord keeps its shape.
-      const reachable = line.length > 1 && lanes.some((l) => !taken.has(l));
       line.forEach((note, i) => {
         let lane = lanes[i];
-        // Otherwise a lane under a running sustain is busy: take the nearest free one.
-        const stays = reachable && note.type !== 'hold';
-        for (let d = 1; !drums && !stays && taken.has(lane) && d < to; d++) {
+        // A lane under a running sustain is busy: take the nearest free one.
+        for (let d = 1; !drums && taken.has(lane) && d < to; d++) {
           const free = [lanes[i] + d, lanes[i] - d].find((l) => l >= 0 && l < to && !taken.has(l));
           if (free !== undefined) lane = free;
         }

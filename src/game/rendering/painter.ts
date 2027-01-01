@@ -229,12 +229,12 @@ export class HighwayPainter {
     if (this.lastSnapshot.motion !== false) this.road.impact(impact);
   }
 
-  spawnHitBurst(lane: number, laneCount: number, isChord: boolean): void {
+  spawnHitBurst(lane: number, laneCount: number): void {
     this.dirty = true;
-    if (this.lastSnapshot.motion !== false) this.road.hit(lane, laneCount, isChord);
+    if (this.lastSnapshot.motion !== false) this.road.hit(lane, laneCount);
     const layout = this.layouts[laneCount as LaneCount] ?? this.layouts[4];
     const cx = layout.judgeCenters[lane] ?? this.geom.centerX;
-    this.effects.burst(lane, cx, this.geom.judgeY, isChord);
+    this.effects.burst(lane, cx, this.geom.judgeY);
   }
 
   /**

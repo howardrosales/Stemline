@@ -3,7 +3,7 @@
  *
  *   1 Standard  the chart exactly as made
  *   2 Encore    more of the notes that are really played, some two-thumb accents
- *   3 Virtuoso  faster runs, more accents, big barred chords, taps over sustains
+ *   3 Virtuoso  faster runs, more accents, taps over sustains
  *
  * Rules that keep it musical and fair on a phone:
  *   - Every note of the tier below stays where it was: nothing learned is lost.
@@ -48,7 +48,7 @@ export const TIER_COLORS: Record<Tier, string> = { 1: '#F4F2ED', 2: '#63D9C9', 3
 export const TIER_BLURBS: Record<Tier, string> = {
   1: 'The chart as made.',
   2: 'More of the played notes and two-thumb accents.',
-  3: 'Fast runs, barred chords and taps over sustains.',
+  3: 'Fast runs, more accents and taps over sustains.',
 };
 
 export interface TierRules {
@@ -65,8 +65,6 @@ export interface TierRules {
   accentShare: number;
   /** Room a thumb needs either side of an accent (s). */
   accentGap: number;
-  /** Big barred chords on chorus downbeats. */
-  bigChords: boolean;
   /** Taps with one thumb while the other holds. */
   tapsOverHolds: boolean;
 }
@@ -74,11 +72,11 @@ export interface TierRules {
 export const TIER_RULES: Record<2 | 3, TierRules> = {
   2: {
     growth: 1.3, minGap: 0.19, sustained: 3.8, burst: 5, maxRun: 2,
-    accentShare: 0.08, accentGap: 0.3, bigChords: false, tapsOverHolds: false,
+    accentShare: 0.08, accentGap: 0.3, tapsOverHolds: false,
   },
   3: {
     growth: 1.62, minGap: 0.12, sustained: 5.5, burst: 7, maxRun: 4,
-    accentShare: 0.14, accentGap: 0.25, bigChords: true, tapsOverHolds: true,
+    accentShare: 0.14, accentGap: 0.25, tapsOverHolds: true,
   },
 };
 
@@ -610,13 +608,12 @@ function arrangeStem(
       if (!(line.downbeat ? lifted || strong : strong && c!.voices >= 2)) return [];
       const score =
         (line.downbeat ? 1 : 0) + (lifted ? 0.8 : 0) + (c ? c.velocity * 0.6 + Math.min(3, c.voices) * 0.3 : 0);
-      return [{ o, c, score, label }];
+      return [{ o, c, score }];
     })
     .sort((a, b) => b.score - a.score || a.o.t - b.o.t);
 
   const accentedBars = new Set<number>();
-  const bigBars: number[] = [];
-  for (const { o, c, label } of accents) {
+  for (const { o, c } of accents) {
     if (accentsLeft <= 0) break;
     const bar = barOf(o.t);
     if (accentedBars.has(bar)) continue;
@@ -642,23 +639,6 @@ function arrangeStem(
       const added = makeNote(o.notes[0].spotTime, lane);
       notes.push(added);
       o.notes.push(added);
-    } else if (
-      rules.bigChords &&
-      o.notes.length === 2 &&
-      label === 'chorus' &&
-      bigBars.every((b) => Math.abs(b - bar) >= 4)
-    ) {
-      // A third note beside one of the two: the two-thumb pass bars that pair,
-      // giving a chord bar for one thumb and a single for the other.
-      const taken = new Set(o.notes.map((n) => effective(n.lane, native)));
-      const lane = Array.from({ length: native }, (_, l) => l).find(
-        (l) => !taken.has(effective(l, native)) && o.notes.some((n) => Math.abs(n.lane - l) === 1)
-      );
-      if (lane === undefined) continue;
-      const added = makeNote(o.notes[0].spotTime, lane);
-      notes.push(added);
-      o.notes.push(added);
-      bigBars.push(bar);
     } else {
       continue;
     }

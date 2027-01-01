@@ -6,7 +6,7 @@
  * player just did.
  *
  *   side hit        -> that side grows taller (left lanes left, right lanes right)
- *   chords, density -> it forks more
+ *   density         -> it forks more
  *   early / late    -> it leans
  *   clean timing    -> it forks evenly; loose timing makes it lopsided
  *   sustains        -> it bends over toward the road
@@ -94,7 +94,6 @@ export class RoadGrowth {
   // What happened in the beat being played.
   private leftHits = 0;
   private rightHits = 0;
-  private chords = 0;
   private misses = 0;
   private gradeSum = 0;
   private deltaSum = 0;
@@ -130,7 +129,6 @@ export class RoadGrowth {
   private clearBeat(): void {
     this.leftHits = 0;
     this.rightHits = 0;
-    this.chords = 0;
     this.misses = 0;
     this.gradeSum = 0;
     this.deltaSum = 0;
@@ -147,7 +145,6 @@ export class RoadGrowth {
         if (lane >= 2) this.rightHits += 1;
         this.lanes |= 1 << lane;
       }
-      if (ev.chord) this.chords += 1;
       this.gradeSum += grade;
       this.deltaSum += ev.timingDelta ?? 0;
       this.timed += 1;
@@ -208,7 +205,7 @@ export class RoadGrowth {
       return mix(before, fed, hits > 0 ? 0.5 : 0.28) * cut;
     };
 
-    const energy = this.leftHits + this.rightHits + this.chords * 2;
+    const energy = this.leftHits + this.rightHits;
     const before = prev?.depth ?? 0;
     const depth = Math.min(Math.max(0, Math.min(3, level)), Math.round(before * 0.55 + Math.min(4, energy) * 0.55));
 
@@ -238,7 +235,7 @@ export class RoadGrowth {
       arch,
       order,
       bits: this.bits,
-      link: level >= 3 && this.misses === 0 && depth >= 2 && before >= 2 && (this.chords > 0 || order > 0.75),
+      link: level >= 3 && this.misses === 0 && depth >= 2 && before >= 2 && order > 0.75,
       gen: this.gen,
     };
   }

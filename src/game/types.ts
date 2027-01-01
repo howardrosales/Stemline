@@ -19,13 +19,10 @@ export type NoteStatus = 'pending' | 'holding' | 'hit' | 'missed';
 
 export interface ActiveHold {
   noteId: string;
-  chordId?: string;
   endTime: number;
   triggerLane: number;
   /** Charted sustain length in seconds. */
   lengthSec: number;
-  /** Every lane of the chord this sustain was struck with. */
-  lanes: number[];
   /** No finger is on it (pause, lost focus): it must be pressed again. */
   lifted?: boolean;
   /** Song time by which a lifted sustain has to be pressed again. */
@@ -59,7 +56,6 @@ export interface EngineFeedbackEvent {
   stem: StemId;
   lanes: number[];
   songTime: number;
-  chord: boolean;
   /** Signed offset in seconds (songTime - spotTime): negative = early, positive = late. */
   timingDelta?: number;
   /** Set on an 'empty_tap' that counts as a bad strum: clank and cut the part. */

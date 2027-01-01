@@ -33,7 +33,7 @@ export function useFeedback({ session, rendererRef }: EngineRefs, scoring: RunSc
         if (ev.type === 'hit' || ev.type === 'hold_start' || ev.type === 'hold_complete') {
           if (renderer) {
             for (const lane of ev.lanes) {
-              renderer.spawnHitBurst(lane, s.laneCount, ev.chord);
+              renderer.spawnHitBurst(lane, s.laneCount);
             }
             if ((ev.type === 'hit' || ev.type === 'hold_start') && ev.timingDelta !== undefined) {
               renderer.showTimingFeedback(ev.timingDelta, false);
