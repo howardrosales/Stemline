@@ -13,7 +13,14 @@
  * per frame it is a few blits, fills and strokes. No shadowBlur or filters.
  */
 import { LANE_COUNT } from '../types';
-import { HighwayGeometry, LaneLayoutCache, halfWidthAtDepth } from './geometry';
+import type { StemId } from '../types';
+import { HighwayGeometry, LaneLayoutCache, RECEPTOR_BACK_DEPTH, halfWidthAtDepth } from './geometry';
+import {
+  drawReceptorFace,
+  emptyReceptorShape,
+  receptorPath,
+  setReceptorShape,
+} from './paint/receptorFace';
 import { darkRgba, laneRgba, whiteRgba } from './palette';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
@@ -34,6 +41,10 @@ interface LaneSprites {
 
 export interface LaneHold {
   lane: number;
+  /** Which instrument's pad is under it. */
+  part: StemId;
+  /** 0..1, the pad's bounce after the strike. */
+  pop: number;
   /** 0..1 of the charted sustain already past the line. */
   progress: number;
   /** Depth of the far end of the tail (0 = horizon, 1 = judgement line). */
@@ -51,6 +62,7 @@ export interface HoldFrame {
 export class HoldFx {
   private sprites = new Map<number, LaneSprites>();
   private geom: HighwayGeometry | null = null;
+  private shape = emptyReceptorShape();
 
   constructor(private createSurface: (w: number, h: number) => Surface) {}
 
@@ -65,7 +77,7 @@ export class HoldFx {
       this.sprites.clear();
     }
     const pulse = frame.motion ? 0.5 + 0.5 * Math.sin(frame.clock * 14 + hold.lane * 1.7) : 0.5;
-    if (frame.waiting) this.drawWaiting(ctx, g, layout, hold.lane, frame, pulse);
+    if (frame.waiting) this.drawWaiting(ctx, g, layout, hold, frame, pulse);
     else this.drawHeld(ctx, g, layout, hold, frame, pulse);
   }
 
@@ -90,19 +102,22 @@ export class HoldFx {
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
 
-    // 2. Latched pad: the receptor itself, pushed down and lit
-    const drop = 2.4 * u;
-    this.padPath(ctx, g, layout, lane, 0, drop);
+    // 2. Latched pad: the receptor itself, lit, with its own shape and finish
+    const drop = 2.2 * u;
+    const shape = setReceptorShape(this.shape, g, layout, lane, true, hold.pop);
+    receptorPath(ctx, hold.part, shape);
     ctx.fillStyle = laneRgba(lane, 0.94);
     ctx.fill();
-    this.padPath(ctx, g, layout, lane, -0.24, drop);
-    ctx.fillStyle = whiteRgba(0.3 + 0.22 * pulse);
+    ctx.globalAlpha = 0.18 + 0.2 * pulse;
+    ctx.fillStyle = '#F4F2ED';
     ctx.fill();
+    ctx.globalAlpha = 1;
+    drawReceptorFace(ctx, hold.part, shape, layout.receptorMidHalf, true, u, laneRgba(lane, 1));
 
     // 3. Chevrons streaming down the tail into the pad
     if (frame.motion) {
       const from = Math.max(0.55, hold.tailDepth);
-      const span = 1 - from;
+      const span = RECEPTOR_BACK_DEPTH - from;
       if (span > 0.04) {
         ctx.lineWidth = Math.max(1.2, 2.6 * u);
         ctx.lineCap = 'round';
@@ -134,32 +149,50 @@ export class HoldFx {
     ctx.fillStyle = whiteRgba(0.96);
     ctx.fillRect(cx - laneW * 0.3, g.judgeY + drop - 1.4 * u, laneW * 0.6, Math.max(1.6, 2.8 * u));
 
-    // 5. Rim: a faint track, then the carried share traced over it
-    this.padPath(ctx, g, layout, lane, 0.12, drop);
-    ctx.lineWidth = Math.max(1.6, 3.4 * u);
-    ctx.strokeStyle = darkRgba(0.75);
+    // 5. Rim: a dark track that fills with the carried share, up both sides
+    setReceptorShape(shape, g, layout, lane, true, hold.pop, 1);
+    receptorPath(ctx, hold.part, shape);
+    ctx.lineWidth = Math.max(2, 3.4 * u);
+    ctx.strokeStyle = darkRgba(0.8);
     ctx.stroke();
-    this.traceRim(ctx, g, layout, lane, drop, hold.progress);
-    ctx.lineWidth = Math.max(1.4, 2.8 * u);
-    ctx.strokeStyle = whiteRgba(0.98);
-    ctx.stroke();
+    const share = Math.max(0, Math.min(1, hold.progress));
+    if (share > 0) {
+      const reach = Math.max(2, 3 * u);
+      const tall = shape.frontY - shape.backY + reach * 2;
+      const halfW = shape.frontHalfW + reach * 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        Math.min(shape.backCx, shape.frontCx) - halfW,
+        shape.frontY + reach - tall * share,
+        Math.abs(shape.frontCx - shape.backCx) + halfW * 2,
+        tall * share
+      );
+      ctx.clip();
+      receptorPath(ctx, hold.part, shape);
+      ctx.lineWidth = Math.max(1.6, 2.8 * u);
+      ctx.strokeStyle = whiteRgba(0.98);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private drawWaiting(
     ctx: Ctx,
     g: HighwayGeometry,
     layout: LaneLayoutCache,
-    lane: number,
+    hold: LaneHold,
     frame: HoldFrame,
     pulse: number
   ): void {
+    const { lane } = hold;
     const u = g.unitScale;
     const cx = layout.judgeCenters[lane];
 
-    this.padPath(ctx, g, layout, lane, 0, 0);
+    receptorPath(ctx, hold.part, setReceptorShape(this.shape, g, layout, lane, false, 0));
     ctx.fillStyle = laneRgba(lane, 0.3 + 0.3 * pulse);
     ctx.fill();
-    this.padPath(ctx, g, layout, lane, 0.1 + 0.08 * pulse, 0);
+    receptorPath(ctx, hold.part, setReceptorShape(this.shape, g, layout, lane, false, 0, 1 + pulse));
     ctx.lineWidth = Math.max(1.6, 3 * u);
     ctx.strokeStyle = whiteRgba(0.6 + 0.4 * pulse);
     ctx.stroke();
@@ -192,60 +225,6 @@ export class HoldFx {
     ctx.fillText('HOLD', cx, tagY);
     ctx.textAlign = 'start';
     ctx.textBaseline = 'alphabetic';
-  }
-
-  /** Corners of the receptor, grown (or shrunk) by a share of its size. */
-  private padCorners(g: HighwayGeometry, layout: LaneLayoutCache, lane: number, grow: number, drop: number) {
-    const midY = g.receptorMidY + drop;
-    const halfH = ((g.receptorFrontY - g.receptorBackY) / 2) * (1 + grow);
-    const backCx = layout.receptorBackCx[lane];
-    const frontCx = layout.receptorFrontCx[lane];
-    const backHalf = layout.receptorBackHalfW * (1 + grow * 0.6);
-    const frontHalf = layout.receptorFrontHalfW * (1 + grow * 0.6);
-    return {
-      backY: midY - halfH,
-      frontY: midY + halfH,
-      backL: backCx - backHalf,
-      backR: backCx + backHalf,
-      frontL: frontCx - frontHalf,
-      frontR: frontCx + frontHalf,
-    };
-  }
-
-  private padPath(ctx: Ctx, g: HighwayGeometry, layout: LaneLayoutCache, lane: number, grow: number, drop: number): void {
-    const c = this.padCorners(g, layout, lane, grow, drop);
-    ctx.beginPath();
-    ctx.moveTo(c.backL, c.backY);
-    ctx.lineTo(c.backR, c.backY);
-    ctx.lineTo(c.frontR, c.frontY);
-    ctx.lineTo(c.frontL, c.frontY);
-    ctx.closePath();
-  }
-
-  /** The first `share` of the rim, clockwise from the middle of the far edge. */
-  private traceRim(
-    ctx: Ctx,
-    g: HighwayGeometry,
-    layout: LaneLayoutCache,
-    lane: number,
-    drop: number,
-    share: number
-  ): void {
-    const c = this.padCorners(g, layout, lane, 0.12, drop);
-    const midX = (c.backL + c.backR) / 2;
-    const xs = [midX, c.backR, c.frontR, c.frontL, c.backL, midX];
-    const ys = [c.backY, c.backY, c.frontY, c.frontY, c.backY, c.backY];
-    let total = 0;
-    for (let i = 1; i < xs.length; i++) total += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
-    let left = total * Math.max(0, Math.min(1, share));
-    ctx.beginPath();
-    ctx.moveTo(xs[0], ys[0]);
-    for (let i = 1; i < xs.length && left > 0; i++) {
-      const length = Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
-      const t = length > 0 ? Math.min(1, left / length) : 1;
-      ctx.lineTo(xs[i - 1] + (xs[i] - xs[i - 1]) * t, ys[i - 1] + (ys[i] - ys[i - 1]) * t);
-      left -= length;
-    }
   }
 
   private laneSprites(g: HighwayGeometry, layout: LaneLayoutCache, lane: number): LaneSprites {

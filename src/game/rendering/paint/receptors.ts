@@ -1,10 +1,15 @@
 /** The strike zone: judgment line, one receptor per lane and the key labels. */
 import { LANE_COUNT, LANE_KEYS_4, StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
-import { laneRgba, whiteRgba } from '../palette';
+import { LANE_PALETTE, darkRgba, laneRgba, whiteRgba } from '../palette';
 import { AnyCanvasCtx, strokeSegment } from './canvas';
 import type { LaneEffects } from './effects';
-import { ReceptorShape, drawReceptorFace, receptorPath } from './receptorFace';
+import {
+  drawReceptorFace,
+  emptyReceptorShape,
+  receptorPath,
+  setReceptorShape,
+} from './receptorFace';
 
 /** The unlit pad: gunmetal, matte, dark wood, black lacquer. */
 const RECEPTOR_BASE: Record<StemId, string> = {
@@ -35,42 +40,23 @@ export function drawJudgmentLine(
     Math.max(1.5, 2.5 * u)
   );
 
-  const backY = g.receptorBackY;
-  const frontY = g.receptorFrontY;
-  const backHalfW = layout.receptorBackHalfW;
-  const frontHalfW = layout.receptorFrontHalfW;
   const midHalf = layout.receptorMidHalf;
   const receptorStrokeBase = 0.78 * (1 - duckVisual * 0.5);
-  const rimBackPad = 2.5 * u;
-  const rimFrontPad = 3 * u;
-  const rimYPad = 2 * u;
-  const shape: ReceptorShape = { backCx: 0, frontCx: 0, backHalfW: 0, frontHalfW: 0, backY: 0, frontY: 0 };
+  const shape = emptyReceptorShape();
 
   for (let i = 0; i < LANE_COUNT; i++) {
-    const backCx = layout.receptorBackCx[i];
-    const frontCx = layout.receptorFrontCx[i];
     const pressed = (pressedMask & (1 << i)) !== 0;
     const glow = effects.laneGlow[i];
     const pop = effects.receptorPop[i];
-    const popExpand = pop * 2.8 * u;
-    const pressDrop = (pressed ? 2.2 : -pop * 1.6) * u;
 
     // Outer recessed rim
-    shape.backCx = backCx;
-    shape.frontCx = frontCx;
-    shape.backHalfW = backHalfW + rimBackPad + popExpand;
-    shape.frontHalfW = frontHalfW + rimFrontPad + popExpand;
-    shape.backY = backY - rimYPad + pressDrop;
-    shape.frontY = frontY + rimYPad + pressDrop;
+    setReceptorShape(shape, g, layout, i, pressed, pop, 1);
     receptorPath(ctx, part, shape);
     ctx.fillStyle = '#07090C';
     ctx.fill();
 
     // Inner receptor housing
-    shape.backHalfW = backHalfW + popExpand * 0.7;
-    shape.frontHalfW = frontHalfW + popExpand * 0.7;
-    shape.backY = backY + pressDrop;
-    shape.frontY = frontY + pressDrop;
+    setReceptorShape(shape, g, layout, i, pressed, pop);
     receptorPath(ctx, part, shape);
     if (pressed || glow > 0.08) {
       ctx.fillStyle = laneRgba(i, pressed ? 0.90 : Math.max(0.20, glow * 0.72));
@@ -79,11 +65,41 @@ export function drawJudgmentLine(
     }
     ctx.fill();
 
-    ctx.strokeStyle = pressed ? '#F4F2ED' : laneRgba(i, receptorStrokeBase);
+    // A pale tint of the lane, not stark white: a note lands inside this rim.
+    ctx.strokeStyle = pressed ? LANE_PALETTE[i].tailCap : laneRgba(i, receptorStrokeBase);
     ctx.lineWidth = Math.max(1.1, (pressed ? 2.2 : 1.7) * u);
     ctx.stroke();
 
     drawReceptorFace(ctx, part, shape, midHalf, pressed, u, laneRgba(i, receptorStrokeBase * 0.85));
+  }
+}
+
+const rimShape = emptyReceptorShape();
+
+/**
+ * Redraws the rim of each pad a sustain is sliding over, so the strike zone
+ * stays readable. Called before the gems, which always stay on top.
+ */
+export function drawReceptorRims(
+  ctx: AnyCanvasCtx,
+  g: HighwayGeometry,
+  layout: LaneLayoutCache,
+  part: StemId,
+  laneMask: number,
+  pressedMask: number
+): void {
+  if (laneMask === 0) return;
+  const u = g.unitScale;
+  for (let i = 0; i < LANE_COUNT; i++) {
+    if ((laneMask & (1 << i)) === 0) continue;
+    const pressed = (pressedMask & (1 << i)) !== 0;
+    receptorPath(ctx, part, setReceptorShape(rimShape, g, layout, i, pressed, 0));
+    ctx.strokeStyle = darkRgba(0.85);
+    ctx.lineWidth = Math.max(3, 5 * u);
+    ctx.stroke();
+    ctx.strokeStyle = pressed ? LANE_PALETTE[i].tailCap : laneRgba(i, 1);
+    ctx.lineWidth = Math.max(1.2, 2 * u);
+    ctx.stroke();
   }
 }
 
@@ -99,7 +115,14 @@ export function drawKeyLabels(
   const cy = g.judgeY + 34;
 
   for (let i = 0; i < LANE_COUNT; i++) {
-    ctx.fillStyle = (pressedMask & (1 << i)) !== 0 ? '#F4F2ED' : 'rgba(244, 242, 237, 0.45)';
-    ctx.fillText(LANE_KEYS_4[i], layout.judgeCenters[i], cy);
+    const pressed = (pressedMask & (1 << i)) !== 0;
+    const x = layout.judgeCenters[i];
+    // A keycap behind the letter, so a passing sustain never swallows it.
+    ctx.fillStyle = darkRgba(0.82);
+    ctx.fillRect(x - 10, cy - 9, 20, 17);
+    ctx.fillStyle = laneRgba(i, pressed ? 1 : 0.55);
+    ctx.fillRect(x - 10, cy + 8, 20, 2);
+    ctx.fillStyle = pressed ? '#F4F2ED' : 'rgba(244, 242, 237, 0.62)';
+    ctx.fillText(LANE_KEYS_4[i], x, cy);
   }
 }

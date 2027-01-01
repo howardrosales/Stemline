@@ -18,6 +18,7 @@ import { NO_STATUSES, NoteStatusStore } from './paint/noteStatus';
 import { NoteLayer } from './paint/notes';
 import { drawJudgmentLine, drawKeyLabels } from './paint/receptors';
 import { StageLayers } from './paint/stageLayers';
+import { StrikePulse } from './paint/strike';
 import { MotionFrame, StemMotionFx } from './paint/stemMotion';
 import type { StemMotionSet } from '../../model/stemMotion';
 import { SustainLights } from './paint/sustains';
@@ -62,6 +63,9 @@ export class HighwayPainter {
   private road: Footlights;
   private zoneGoals: number[] = [];
   private track = new Track();
+  private strikePulse = new StrikePulse();
+  /** 1 on the beat, decaying; 0 while the room is still. */
+  private beat = 0;
   private kerbs = new Kerbs();
   private notes = new NoteLayer();
   private effects = new LaneEffects();
@@ -140,6 +144,7 @@ export class HighwayPainter {
     this.notes.buildGradients(this.ctx, g);
     this.kerbs.buildGradients(this.ctx, g);
     this.layers.markStale();
+    this.strikePulse.markStale();
     this.laneGlow.markStale();
     this.dirty = true;
   }
@@ -398,6 +403,7 @@ export class HighwayPainter {
     const beatMoving = motion && (isTitle || (snap.phase === 'playing' && (snap.clockRate ?? 0) > 0));
     const pulse = beatMoving && song ? this.clock.beatPulse(song, snap) : 0;
     if (ambientMoving) this.roadClock += dt;
+    this.beat = pulse;
 
     // 1. The stage behind everything.
     this.stage.draw(ctx, g, {
@@ -477,11 +483,16 @@ export class HighwayPainter {
     const isTitle = snap.phase === 'title';
 
     this.track.drawGrid(ctx, g, song, songTime, lookahead);
+    if (!isTitle && !this.stage.lowDetail) {
+      this.strikePulse.draw(ctx, g, activeStem, this.beat * (1 - this.duckVisual));
+    }
     drawJudgmentLine(ctx, g, layout, activeStem, pressedMask, this.duckVisual, this.effects);
 
     // The menu preview shows every note pending, and faded back.
     this.notes.draw(ctx, g, {
       part: activeStem,
+      layout,
+      pressedMask,
       stem: song.stems[activeStem],
       statuses: isTitle ? NO_STATUSES : this.statuses.statusFor(activeStem),
       dropped: isTitle ? NO_STATUSES : this.statuses.droppedFor(activeStem),
@@ -495,7 +506,7 @@ export class HighwayPainter {
     if (!isTitle) {
       this.sustains.draw(ctx, g, layout, this.notes.holds, snap, songTime, dt);
     }
-    this.effects.draw(ctx, g, layout, dt);
+    this.effects.draw(ctx, g, layout, activeStem, dt);
 
     // Key labels beneath receptors on desktop
     if (!g.isCompact) drawKeyLabels(ctx, g, layout, pressedMask);

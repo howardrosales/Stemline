@@ -51,7 +51,7 @@ export class SustainLights {
       if ((holds.mask & (1 << lane)) === 0) continue;
       const length = Math.max(0.001, holds.end[lane] - holds.start[lane]);
       const progress = Math.max(0, Math.min(1, (songTime - holds.start[lane]) / length));
-      this.holdFx.draw(ctx, g, layout, { lane, progress, tailDepth: holds.tail[lane] }, frame);
+      this.holdFx.draw(ctx, g, layout, { lane, progress, tailDepth: holds.tail[lane], part: snap.activeStem, pop: this.effects.receptorPop[lane] }, frame);
       if (waiting) continue;
 
       const glow = this.effects.laneGlow;

@@ -1,7 +1,13 @@
 /** Note pass 1: perspective ribbons for sustained notes. */
 import { projectTimeToDepth } from '../../engine';
 import { LANE_COUNT, StemId } from '../../types';
-import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
+import {
+  HighwayGeometry,
+  RECEPTOR_BACK_DEPTH,
+  RECEPTOR_FRONT_DEPTH,
+  depthToY,
+  halfWidthAtDepth,
+} from '../geometry';
 import {
   HOLD_RIBBON_MISSED,
   LANE_PALETTE,
@@ -52,6 +58,9 @@ function fillWithAlpha(
 }
 
 export class HoldRibbons {
+  /** Bit per lane where a ribbon that is not being held crosses the pad, as of the last `draw`. */
+  overPads = 0;
+
   // Horizon-fade gradients, rebuilt only on resize.
   private darkGrad: CanvasGradient | null = null;
   private coreGrad: CanvasGradient | null = null;
@@ -82,6 +91,7 @@ export class HoldRibbons {
    */
   draw(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: NoteFrame, holds: ActiveHolds): void {
     const { stem, songTime, lookahead, maxSearchTime } = frame;
+    this.overPads = 0;
     if (stem.holdCount === 0) return;
     const q = g.perspectiveRatio;
 
@@ -133,11 +143,16 @@ export class HoldRibbons {
     headDepth: number,
     tailDepth: number
   ): void {
-    // What was already played is gone: it never reappears below the line.
-    const headLimit = dropped ? 1 : g.exitCullDepth;
+    // A sustain that is held, or was, plugs into the far edge of its pad and
+    // goes no further: what was played is gone, and the pad is left clear.
+    const consumed = dropped || status === NOTE_HOLDING;
+    const headLimit = consumed ? RECEPTOR_BACK_DEPTH : g.exitCullDepth;
     const clampedHead = headDepth > headLimit ? headLimit : headDepth;
     const clampedTail = tailDepth < 0 ? 0 : tailDepth;
     if (clampedHead <= clampedTail) return;
+    if (!consumed && clampedHead > RECEPTOR_BACK_DEPTH && clampedTail < RECEPTOR_FRONT_DEPTH) {
+      this.overPads |= 1 << lane;
+    }
 
     const { stageAlpha, dimFactor } = frame;
     const u = g.unitScale;

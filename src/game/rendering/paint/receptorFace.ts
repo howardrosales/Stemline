@@ -8,6 +8,7 @@
  *   piano   a lacquer key with an ivory lip
  */
 import type { StemId } from '../../types';
+import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 
 export interface ReceptorShape {
@@ -17,6 +18,37 @@ export interface ReceptorShape {
   frontHalfW: number;
   backY: number;
   frontY: number;
+}
+
+/**
+ * Where a lane's pad sits right now. The resting pad, the held pad, the ripple
+ * and the rim over a passing sustain all start from this, so they never drift
+ * apart. `margin` is how far outside the housing the outline runs (the outer
+ * rim is 1), in the same units for every part.
+ */
+export function setReceptorShape(
+  out: ReceptorShape,
+  g: HighwayGeometry,
+  layout: LaneLayoutCache,
+  lane: number,
+  pressed: boolean,
+  pop: number,
+  margin = 0
+): ReceptorShape {
+  const u = g.unitScale;
+  const popExpand = pop * 2.8 * u * (margin > 0 ? 1 : 0.7);
+  const drop = (pressed ? 2.2 : -pop * 1.6) * u;
+  out.backCx = layout.receptorBackCx[lane];
+  out.frontCx = layout.receptorFrontCx[lane];
+  out.backHalfW = layout.receptorBackHalfW + popExpand + 2.5 * u * margin;
+  out.frontHalfW = layout.receptorFrontHalfW + popExpand + 3 * u * margin;
+  out.backY = g.receptorBackY + drop - 2 * u * margin;
+  out.frontY = g.receptorFrontY + drop + 2 * u * margin;
+  return out;
+}
+
+export function emptyReceptorShape(): ReceptorShape {
+  return { backCx: 0, frontCx: 0, backHalfW: 0, frontHalfW: 0, backY: 0, frontY: 0 };
 }
 
 /** The pad's outline. Bass is rounded; the others keep square corners. */

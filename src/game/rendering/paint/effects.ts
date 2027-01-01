@@ -2,10 +2,12 @@
  * Short-lived feedback on the lanes: press glow, receptor pop, hit ripples,
  * sparks and the timing call-out. Everything is pooled; nothing allocates per hit.
  */
+import type { StemId } from '../../types';
 import { judge } from '../../scoring/scorer';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { laneRgba, whiteRgba } from '../palette';
-import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
+import { AnyCanvasCtx } from './canvas';
+import { emptyReceptorShape, receptorPath } from './receptorFace';
 
 interface Particle {
   active: boolean;
@@ -61,6 +63,7 @@ export class LaneEffects {
   private rippleCursor = 0;
   private activeParticleCount = 0;
   private activeRippleCount = 0;
+  private rippleShape = emptyReceptorShape();
   private cue: TimingCue = {
     active: false,
     grade: 'pocket',
@@ -198,8 +201,14 @@ export class LaneEffects {
   }
 
   /** Ages and draws everything in flight. */
-  draw(ctx: AnyCanvasCtx, g: HighwayGeometry, layout: LaneLayoutCache, dt: number): void {
-    this.drawRipples(ctx, g, layout, dt);
+  draw(
+    ctx: AnyCanvasCtx,
+    g: HighwayGeometry,
+    layout: LaneLayoutCache,
+    part: StemId,
+    dt: number
+  ): void {
+    this.drawRipples(ctx, g, layout, part, dt);
     this.drawParticles(ctx, dt);
     this.drawTimingCue(ctx, g, dt);
   }
@@ -209,6 +218,7 @@ export class LaneEffects {
     ctx: AnyCanvasCtx,
     g: HighwayGeometry,
     layout: LaneLayoutCache,
+    part: StemId,
     dt: number
   ): void {
     if (this.activeRippleCount === 0) return;
@@ -242,18 +252,28 @@ export class LaneEffects {
       const rBackHalfW = backHalfW * (1 + eased * 0.48);
       const rFrontHalfW = frontHalfW * (1 + eased * 0.52);
 
-      trapezoidQuadPath(
-        ctx,
-        rBackCx - rBackHalfW,
-        rBackCx + rBackHalfW,
-        backY,
-        rFrontCx - rFrontHalfW,
-        rFrontCx + rFrontHalfW,
-        frontY
-      );
+      const shape = this.rippleShape;
+      shape.backCx = rBackCx;
+      shape.frontCx = rFrontCx;
+      shape.backHalfW = rBackHalfW;
+      shape.frontHalfW = rFrontHalfW;
+      shape.backY = backY;
+      shape.frontY = frontY;
+      receptorPath(ctx, part, shape);
       ctx.strokeStyle = laneRgba(r.lane, inv * inv * 0.85);
       ctx.lineWidth = Math.max(1.0, 3.0 * inv * u);
       ctx.stroke();
+
+      // Impact: the judgement line itself flares in the struck lane.
+      const half = layout.judgeLaneW * (0.3 + 0.18 * eased);
+      const cx = layout.judgeCenters[r.lane] ?? g.centerX;
+      const thick = (2 + 7 * inv) * u;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = laneRgba(r.lane, inv * 0.7);
+      ctx.fillRect(cx - half, g.judgeY - thick, half * 2, thick * 2);
+      ctx.fillStyle = whiteRgba(inv * inv);
+      ctx.fillRect(cx - half, g.judgeY - thick * 0.25, half * 2, thick * 0.5);
+      ctx.globalCompositeOperation = 'source-over';
     }
   }
 

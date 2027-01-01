@@ -48,30 +48,6 @@ function paintDrapes(ctx: Ctx, g: HighwayGeometry, s: StageLayout, mood: Mood): 
   ctx.fillRect(0, 0, g.w, s.stageY);
 }
 
-/** Light fanning up from behind the drum riser. */
-function paintSunburst(ctx: Ctx, g: HighwayGeometry, s: StageLayout, mood: Mood): void {
-  const x = g.centerX;
-  const y = s.kitBase;
-  const reach = Math.max(g.w * 0.6, s.stageY * 1.1);
-  const grad = ctx.createRadialGradient(x, y, 0, x, y, reach);
-  grad.addColorStop(0, rgba(mood.house, 0.2 * moodGain(mood)));
-  grad.addColorStop(0.45, rgba(mood.house, 0.07 * moodGain(mood)));
-  grad.addColorStop(1, rgba(mood.house, 0));
-  ctx.fillStyle = grad;
-  const rays = 11;
-  const step = Math.PI / rays;
-  ctx.beginPath();
-  for (let i = 0; i < rays; i++) {
-    const a = Math.PI + i * step + step * 0.28;
-    const b = a + step * 0.44;
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(a) * reach, y + Math.sin(a) * reach);
-    ctx.lineTo(x + Math.cos(b) * reach, y + Math.sin(b) * reach);
-    ctx.closePath();
-  }
-  ctx.fill();
-}
-
 /** Lighting arches, nearest last, so the road runs into a tunnel of them. */
 function paintArches(ctx: Ctx, g: HighwayGeometry, s: StageLayout, mood: Mood): void {
   const u = s.unit;
@@ -177,7 +153,6 @@ export function paintVenue(ctx: Ctx, g: HighwayGeometry, s: StageLayout, mood: M
   // The house light, behind the riser.
   const gain = moodGain(mood);
   softEllipse(ctx, centerX, s.horizon, w * 0.55, h * 0.36, mood.house, 0.24 * gain);
-  paintSunburst(ctx, g, s, mood);
   paintArches(ctx, g, s, mood);
   // Haze lying where the wall meets the floor.
   softEllipse(ctx, centerX, s.stageY, w * 0.75, h * 0.12, mood.house, 0.2 * gain);

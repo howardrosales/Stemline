@@ -1,16 +1,19 @@
 /** Draws the chart's notes: sustain ribbons, then gems on top. */
 import type { StemId } from '../../types';
-import type { HighwayGeometry } from '../geometry';
+import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import type { StemRenderIndex } from '../sceneBuilder';
 import type { AnyCanvasCtx } from './canvas';
 import { HoldRibbons } from './holdRibbons';
 import type { NoteFrame } from './noteFrame';
 import { NotePucks } from './notePucks';
+import { drawReceptorRims } from './receptors';
 import { ActiveHolds } from './sustains';
 
 export interface NoteDrawRequest {
   /** Which instrument's notes these are. */
   part: StemId;
+  layout: LaneLayoutCache;
+  pressedMask: number;
   stem: StemRenderIndex;
   statuses: Uint8Array;
   dropped: Uint8Array;
@@ -55,6 +58,8 @@ export class NoteLayer {
     };
 
     this.ribbons.draw(ctx, g, frame, this.holds);
+    // Between the two passes: over the ribbons, under the gems.
+    drawReceptorRims(ctx, g, request.layout, request.part, this.ribbons.overPads, request.pressedMask);
     this.pucks.draw(ctx, g, frame);
   }
 }

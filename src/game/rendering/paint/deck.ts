@@ -11,6 +11,7 @@ import type { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 import { KERB_IN, KERB_OUT, addStrip, depthY, edgeX, horizonFade } from './edge';
+import { paintRoadLight, paintStrikeBed } from './strike';
 
 const SIDES = [-1, 1] as const;
 
@@ -173,6 +174,10 @@ export function paintDeck(
 
   // 3. The material: floor grain and lane dividers
   SURFACES[stem](ctx, g);
+
+  // The instrument's own light on the road, and the mount its pads sit in.
+  paintRoadLight(ctx, g, theme.glow);
+  paintStrikeBed(ctx, g, stem, theme.glow);
 
   // 4. Kerb beds, just outside the notes
   for (const side of SIDES) {
