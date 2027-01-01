@@ -7,6 +7,7 @@ import { judge } from '../../scoring/scorer';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { laneRgba, whiteRgba } from '../palette';
 import { AnyCanvasCtx } from './canvas';
+import { drumHeadPath } from './drumShape';
 import { emptyReceptorShape, receptorPath } from './receptorFace';
 
 interface Particle {
@@ -209,7 +210,7 @@ export class LaneEffects {
     dt: number
   ): void {
     this.drawRipples(ctx, g, layout, part, dt);
-    this.drawParticles(ctx, dt);
+    this.drawParticles(ctx, part, dt);
     this.drawTimingCue(ctx, g, dt);
   }
 
@@ -269,15 +270,25 @@ export class LaneEffects {
       const cx = layout.judgeCenters[r.lane] ?? g.centerX;
       const thick = (2 + 7 * inv) * u;
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = laneRgba(r.lane, inv * 0.7);
-      ctx.fillRect(cx - half, g.judgeY - thick, half * 2, thick * 2);
-      ctx.fillStyle = whiteRgba(inv * inv);
-      ctx.fillRect(cx - half, g.judgeY - thick * 0.25, half * 2, thick * 0.5);
+      if (part === 'drums') {
+        // A struck head: a round flash that closes in as it fades.
+        drumHeadPath(ctx, cx, g.judgeY, half, thick * 1.8);
+        ctx.fillStyle = laneRgba(r.lane, inv * 0.6);
+        ctx.fill();
+        drumHeadPath(ctx, cx, g.judgeY, half * 0.5, thick * 0.8);
+        ctx.fillStyle = whiteRgba(inv * inv * 0.8);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = laneRgba(r.lane, inv * 0.7);
+        ctx.fillRect(cx - half, g.judgeY - thick, half * 2, thick * 2);
+        ctx.fillStyle = whiteRgba(inv * inv);
+        ctx.fillRect(cx - half, g.judgeY - thick * 0.25, half * 2, thick * 0.5);
+      }
       ctx.globalCompositeOperation = 'source-over';
     }
   }
 
-  private drawParticles(ctx: AnyCanvasCtx, dt: number): void {
+  private drawParticles(ctx: AnyCanvasCtx, part: StemId, dt: number): void {
     if (this.activeParticleCount === 0) return;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
@@ -305,6 +316,11 @@ export class LaneEffects {
         continue;
       }
       const half = size * 0.5;
+      if (part === 'drums') {
+        drumHeadPath(ctx, p.x, p.y, half, half);
+        ctx.fill();
+        continue;
+      }
       ctx.fillRect(p.x - half, p.y - half, size, size);
     }
   }

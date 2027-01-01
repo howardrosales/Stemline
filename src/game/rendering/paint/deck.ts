@@ -39,19 +39,27 @@ function strip(
 /** Position of divider `i` (0..LANE_COUNT) in half widths. */
 const dividerAt = (i: number) => (i / LANE_COUNT) * 2 - 1;
 
-/** Ribbed steel plate. */
-function paintSteel(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+/** Smooth dark stage riser: a soft sheen down each lane and fine warm seams. */
+function paintRiser(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
   for (let lane = 0; lane < LANE_COUNT; lane++) {
-    for (let rib = 1; rib <= 5; rib++) {
-      const at = dividerAt(lane) + (rib / 6) * 0.5;
-      strip(ctx, g, at - 0.012, at, '210,222,236', 0.06);
-      strip(ctx, g, at, at + 0.014, '0,0,0', 0.27);
-    }
+    const mid = dividerAt(lane + 0.5);
+    strip(ctx, g, mid - 0.17, mid + 0.17, '255,225,210', 0.012);
+    strip(ctx, g, mid - 0.09, mid + 0.09, '255,225,210', 0.014);
   }
   for (let i = 1; i < LANE_COUNT; i++) {
     const at = dividerAt(i);
-    strip(ctx, g, at - 0.014, at + 0.014, '0,0,0', 0.7);
-    strip(ctx, g, at - 0.004, at + 0.004, '214,223,233', 0.5);
+    strip(ctx, g, at - 0.012, at + 0.012, '0,0,0', 0.5);
+    strip(ctx, g, at - 0.003, at + 0.003, '255,205,185', 0.22);
+  }
+}
+
+/** The drum's hoop: one round chrome bar down each side, lit from above. */
+function paintHoop(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
+  for (const side of SIDES) {
+    strip(ctx, g, side * 1.03, side * KERB_OUT, '74,82,94', 1);
+    strip(ctx, g, side * 1.038, side * 1.072, '158,168,182', 1);
+    strip(ctx, g, side * 1.046, side * 1.058, '238,242,247', 0.95);
+    strip(ctx, g, side * 1.022, side * 1.03, '0,0,0', 0.6);
   }
 }
 
@@ -115,7 +123,7 @@ function paintLacquer(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
 }
 
 const SURFACES: Record<StemId, (ctx: AnyCanvasCtx, g: HighwayGeometry) => void> = {
-  drums: paintSteel,
+  drums: paintRiser,
   bass: paintMatte,
   guitar: paintWood,
   piano: paintLacquer,
@@ -123,7 +131,7 @@ const SURFACES: Record<StemId, (ctx: AnyCanvasCtx, g: HighwayGeometry) => void> 
 
 /** What the moving kerb details (kerbs.ts) sit on. */
 const KERB_BEDS: Record<StemId, string> = {
-  drums: '52,58,66',
+  drums: '58,26,21',
   bass: '6,5,13',
   guitar: '74,44,22',
   piano: '168,165,154',
@@ -183,4 +191,5 @@ export function paintDeck(
   for (const side of SIDES) {
     strip(ctx, g, side * KERB_IN, side * KERB_OUT, KERB_BEDS[stem], 1);
   }
+  if (stem === 'drums') paintHoop(ctx, g);
 }

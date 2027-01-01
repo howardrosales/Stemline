@@ -18,6 +18,7 @@ import {
 import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
 import { lowerBound } from '../sceneBuilder';
 import { AnyCanvasCtx, laneCenterX, trapezoidQuadPath } from './canvas';
+import { DRUM_TILT, drumHeadPath } from './drumShape';
 import type { NoteFrame } from './noteFrame';
 import type { ActiveHolds } from './sustains';
 
@@ -209,15 +210,19 @@ export class HoldRibbons {
       const tailScale = tailHalfSpanW * g.invJudgeHalfW;
       const capFade = tailDepth < 0.28 ? tailDepth / 0.28 : 1;
       const capH = Math.max(1.2, 4.5 * tailScale * u);
-      trapezoidQuadPath(
-        ctx,
-        tailX - tailHalfW * 1.15,
-        tailX + tailHalfW * 1.15,
-        tailY - capH,
-        tailX - tailHalfW * 1.25,
-        tailX + tailHalfW * 1.25,
-        tailY + capH * 0.35
-      );
+      if (frame.part === 'drums') {
+        drumHeadPath(ctx, tailX, tailY, tailHalfW * 1.25, tailHalfW * 1.25 * DRUM_TILT);
+      } else {
+        trapezoidQuadPath(
+          ctx,
+          tailX - tailHalfW * 1.15,
+          tailX + tailHalfW * 1.15,
+          tailY - capH,
+          tailX - tailHalfW * 1.25,
+          tailX + tailHalfW * 1.25,
+          tailY + capH * 0.35
+        );
+      }
       ctx.globalAlpha = stageAlpha * capFade;
       ctx.fillStyle = isMissed ? MISSED_PALETTE.tailCap : LANE_PALETTE[lane].tailCap;
       ctx.fill();

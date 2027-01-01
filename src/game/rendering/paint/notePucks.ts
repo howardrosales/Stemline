@@ -1,4 +1,4 @@
-/** Note pass 3: the solid 3D note gems, drawn back to front from pooled slots. */
+/** Note pass 3: the solid 3D note gems (round drums on the drum highway), drawn back to front from pooled slots. */
 import { projectTimeToDepth } from '../../engine';
 import { LANE_COUNT } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
@@ -8,6 +8,7 @@ import { lowerBound } from '../sceneBuilder';
 import { AnyCanvasCtx, halfSpanAtY, laneCenterX, trapezoidQuadPath } from './canvas';
 import type { NoteFrame } from './noteFrame';
 import { drawNoteFace } from './noteFace';
+import { DRUM_WALL, drawDrumNote } from './drumShape';
 
 interface VisibleNoteSlot {
   noteIdx: number;
@@ -104,6 +105,18 @@ export class NotePucks {
     const fade = centerDepth < 0.606 ? centerDepth * 1.65 : 1;
     const isMissed = item.status === NOTE_MISSED;
     const pal = isMissed ? MISSED_PALETTE : LANE_PALETTE[lane];
+    const alpha = stageAlpha * (isMissed ? 0.44 * fade : fade * (0.66 + 0.34 * dimFactor));
+
+    // Drum notes are round. Same rule as below: the middle of what is seen
+    // sits on the note's timing position.
+    if (frame.part === 'drums') {
+      const noteY = depthToY(g, centerDepth);
+      const span = halfSpanAtY(g, noteY);
+      const rx = ((span * 2) / LANE_COUNT) * 0.34;
+      ctx.globalAlpha = alpha;
+      drawDrumNote(ctx, laneCenterX(g, span, lane), noteY - (rx * DRUM_WALL) / 2, rx, pal);
+      return;
+    }
 
     const frontScale = halfWidthAtDepth(g, frontDepth) * g.invJudgeHalfW;
     const backScale = halfWidthAtDepth(g, backDepth) * g.invJudgeHalfW;
@@ -134,7 +147,7 @@ export class NotePucks {
     const baseHalfW = ((baseSpan * 2) / LANE_COUNT) * 0.34;
     const outlineW = Math.max(0.9, 1.8 * frontScale * u);
 
-    ctx.globalAlpha = stageAlpha * (isMissed ? 0.44 * fade : fade * (0.66 + 0.34 * dimFactor));
+    ctx.globalAlpha = alpha;
 
     // 1) Deck contact shadow
     trapezoidQuadPath(

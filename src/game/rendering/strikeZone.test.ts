@@ -3,7 +3,9 @@ import test from 'node:test';
 import { RECEPTOR_BACK_DEPTH, computeGeometry, computeLaneLayout, depthToY } from './geometry';
 import { HoldRibbons } from './paint/holdRibbons';
 import type { NoteFrame } from './paint/noteFrame';
-import { emptyReceptorShape, setReceptorShape } from './paint/receptorFace';
+import { DRUM_TILT, DRUM_WALL, drawDrumNote } from './paint/drumShape';
+import { drumPadEllipse, emptyReceptorShape, setReceptorShape } from './paint/receptorFace';
+import { LANE_PALETTE } from './palette';
 import { ActiveHolds } from './paint/sustains';
 import { NOTE_HOLDING, NOTE_MISSED, NOTE_PENDING } from './protocol';
 import { buildSongRenderIndex } from './sceneBuilder';
@@ -76,4 +78,29 @@ test('a pressed pad sits lower, and its outline stays around the housing', () =>
   assert.ok(down.backY > rest.backY);
   assert.ok(rim.backY < down.backY && rim.frontY > down.frontY);
   assert.ok(rim.backHalfW > down.backHalfW && rim.frontHalfW > down.frontHalfW);
+});
+
+test('a drum note fits inside the head of its pad', () => {
+  const layout = computeLaneLayout(g);
+  const pad = drumPadEllipse(setReceptorShape(emptyReceptorShape(), g, layout, 0, false, 0));
+  const noteRx = layout.judgeLaneW * 0.34;
+  assert.ok(noteRx < pad.rx, `${noteRx} >= ${pad.rx}`);
+  assert.ok(noteRx * DRUM_TILT < pad.ry);
+  // Neighbouring pads never touch.
+  assert.ok(pad.rx * 2 < layout.judgeLaneW);
+});
+
+test('a drum note is centred on the line when it is due to be struck', () => {
+  const ys: number[] = [];
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (target, key) => {
+      // Skip the contact shadow, which hangs below the drum by design.
+      if (key === 'ellipse') return (_x: number, y: number, _rx: number, ry: number) => ys.push(y - ry, y + ry);
+      return key in target ? target[key as string] : () => {};
+    },
+  }) as unknown as CanvasRenderingContext2D;
+  const rx = computeLaneLayout(g).judgeLaneW * 0.34;
+  drawDrumNote(ctx, 0, g.judgeY - (rx * DRUM_WALL) / 2, rx, LANE_PALETTE[0]);
+  const drum = ys.slice(2);
+  assert.ok(Math.abs((Math.min(...drum) + Math.max(...drum)) / 2 - g.judgeY) < 0.5);
 });

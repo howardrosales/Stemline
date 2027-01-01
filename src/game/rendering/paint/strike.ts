@@ -61,25 +61,26 @@ interface Mount {
   face: readonly [string, string];
   /** The far edge, which catches the light. */
   lip: string;
-  hardware: 'bolts' | 'slots' | 'pins' | 'felt';
+  hardware: 'slots' | 'pins' | 'felt';
 }
 
-const MOUNTS: Record<StemId, Mount> = {
-  drums: { face: ['#3A4049', '#15181D'], lip: 'rgba(214,222,232,0.6)', hardware: 'bolts' },
+/** The drum pads are free-standing, so the drum highway has no mount. */
+const MOUNTS: Record<Exclude<StemId, 'drums'>, Mount> = {
   bass: { face: ['#1D1940', '#0B0A18'], lip: 'rgba(139,124,255,0.65)', hardware: 'slots' },
   guitar: { face: ['#46291A', '#1A0F0A'], lip: 'rgba(232,186,104,0.7)', hardware: 'pins' },
   piano: { face: ['#1A2433', '#05080D'], lip: 'rgba(232,242,255,0.65)', hardware: 'felt' },
 };
 
-/** A pool of light at the line, and the instrument's mount for its four pads. */
+/** A pool of light at the line, and the instrument's mount for its four pads (not drums). */
 export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: StemId, glow: Rgb): void {
   const u = g.unitScale;
-  const mount = MOUNTS[stem];
   fillBand(ctx, g, 0.8, 1.17, [
     [0, rgba(glow, 0)],
     [0.56, rgba(glow, 0.17)],
     [1, rgba(glow, 0)],
   ]);
+  if (stem === 'drums') return;
+  const mount = MOUNTS[stem];
   fillBand(ctx, g, BED_FAR, BED_NEAR, [
     [0, mount.face[0]],
     [1, mount.face[1]],
@@ -104,12 +105,7 @@ export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: Stem
     const x = edgeX(g, 1, f);
     const r = Math.max(1.4, 3.4 * u);
     ctx.beginPath();
-    if (mount.hardware === 'bolts') {
-      ctx.arc(x, y - r * 2.2, r, 0, Math.PI * 2);
-      ctx.moveTo(x + r, y + r * 2.2);
-      ctx.arc(x, y + r * 2.2, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#B9C2CE';
-    } else if (mount.hardware === 'slots') {
+    if (mount.hardware === 'slots') {
       ctx.rect(x - r * 0.45, y - r * 2.6, r * 0.9, r * 5.2);
       ctx.fillStyle = rgba(glow, 0.9);
     } else if (mount.hardware === 'pins') {

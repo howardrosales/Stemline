@@ -5,7 +5,9 @@ import { LANE_PALETTE, darkRgba, laneRgba, whiteRgba } from '../palette';
 import { AnyCanvasCtx, strokeSegment } from './canvas';
 import type { LaneEffects } from './effects';
 import {
+  drawDrumBody,
   drawReceptorFace,
+  drumPadDrop,
   emptyReceptorShape,
   receptorPath,
   setReceptorShape,
@@ -13,7 +15,7 @@ import {
 
 /** The unlit pad: gunmetal, matte, dark wood, black lacquer. */
 const RECEPTOR_BASE: Record<StemId, string> = {
-  drums: '#252A31',
+  drums: '#1C1A1D',
   bass: '#16152B',
   guitar: '#2D1C10',
   piano: '#10151F',
@@ -29,19 +31,21 @@ export function drawJudgmentLine(
   effects: LaneEffects
 ): void {
   const u = g.unitScale;
-  // Bone-white horizontal judgment line across all lanes
+  // Bone-white horizontal judgment line across all lanes. On the drum highway
+  // it is a fine line that the four drums sit on.
+  const isDrums = part === 'drums';
   strokeSegment(
     ctx,
     g.centerX - g.judgeHalfW,
     g.judgeY,
     g.centerX + g.judgeHalfW,
     g.judgeY,
-    whiteRgba(0.88 - duckVisual * 0.45),
-    Math.max(1.5, 2.5 * u)
+    whiteRgba(isDrums ? 0.55 - duckVisual * 0.3 : 0.88 - duckVisual * 0.45),
+    Math.max(1.5, (isDrums ? 2 : 2.5) * u)
   );
 
   const midHalf = layout.receptorMidHalf;
-  const receptorStrokeBase = 0.78 * (1 - duckVisual * 0.5);
+  const receptorStrokeBase = (part === 'drums' ? 0.95 : 0.78) * (1 - duckVisual * 0.5);
   const shape = emptyReceptorShape();
 
   for (let i = 0; i < LANE_COUNT; i++) {
@@ -51,9 +55,13 @@ export function drawJudgmentLine(
 
     // Outer recessed rim
     setReceptorShape(shape, g, layout, i, pressed, pop, 1);
-    receptorPath(ctx, part, shape);
-    ctx.fillStyle = '#07090C';
-    ctx.fill();
+    if (isDrums) {
+      drawDrumBody(ctx, shape, pressed ? 2.2 * u : 0, u);
+    } else {
+      receptorPath(ctx, part, shape);
+      ctx.fillStyle = '#07090C';
+      ctx.fill();
+    }
 
     // Inner receptor housing
     setReceptorShape(shape, g, layout, i, pressed, pop);
@@ -67,7 +75,10 @@ export function drawJudgmentLine(
 
     // A pale tint of the lane, not stark white: a note lands inside this rim.
     ctx.strokeStyle = pressed ? LANE_PALETTE[i].tailCap : laneRgba(i, receptorStrokeBase);
-    ctx.lineWidth = Math.max(1.1, (pressed ? 2.2 : 1.7) * u);
+    // The drum's wider chrome hoop needs a bolder band of lane colour beside it.
+    ctx.lineWidth = isDrums
+      ? Math.max(2.4, (pressed ? 4 : 4.6) * u)
+      : Math.max(1.1, (pressed ? 2.2 : 1.7) * u);
     ctx.stroke();
 
     drawReceptorFace(ctx, part, shape, midHalf, pressed, u, laneRgba(i, receptorStrokeBase * 0.85));
@@ -107,12 +118,18 @@ export function drawKeyLabels(
   ctx: AnyCanvasCtx,
   g: HighwayGeometry,
   layout: LaneLayoutCache,
+  part: StemId,
   pressedMask: number
 ): void {
   ctx.font = '600 12px "IBM Plex Mono", ui-monospace, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const cy = g.judgeY + 34;
+  // A drum's shell reaches lower than the flat pads, so its keycaps move down.
+  const below =
+    part === 'drums'
+      ? drumPadDrop(setReceptorShape(rimShape, g, layout, 0, false, 0, 1)) + 15
+      : 34;
+  const cy = g.judgeY + Math.max(34, below);
 
   for (let i = 0; i < LANE_COUNT; i++) {
     const pressed = (pressedMask & (1 << i)) !== 0;

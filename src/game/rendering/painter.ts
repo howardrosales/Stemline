@@ -514,6 +514,6 @@ export class HighwayPainter {
     this.effects.draw(ctx, g, layout, activeStem, dt);
 
     // Key labels beneath receptors on desktop
-    if (!g.isCompact) drawKeyLabels(ctx, g, layout, pressedMask);
+    if (!g.isCompact) drawKeyLabels(ctx, g, layout, activeStem, pressedMask);
   }
 }

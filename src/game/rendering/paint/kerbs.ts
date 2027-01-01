@@ -3,7 +3,7 @@
  * and floor grain) is cached by deck.ts; this draws what travels with the song
  * and the two rails that frame it.
  *
- *   drums   ribbed steel and rivets
+ *   drums   a chrome hoop (bed) with one tension lug per beat
  *   bass    a thick rolling wave rail, one cycle every two beats
  *   guitar  brass fret wires and pearl inlays
  *   piano   a keyboard: ivory keys (bed) with grouped black keys
@@ -40,8 +40,8 @@ interface Rail {
 /** Outer rail first, then the inner one, which turns red while ducked. */
 const RAILS: Record<StemId, readonly [Rail, Rail]> = {
   drums: [
-    { at: KERB_OUT, rgb: '214,222,230', alpha: 0.85, width: 2.6 },
-    { at: KERB_IN, rgb: '255,107,69', alpha: 0.85, width: 2 },
+    { at: KERB_OUT, rgb: '214,222,230', alpha: 0.4, width: 1.2 },
+    { at: KERB_IN, rgb: '255,107,69', alpha: 0.75, width: 1.6 },
   ],
   bass: [
     { at: KERB_OUT, rgb: '139,124,255', alpha: 0.28, width: 5 },
@@ -109,7 +109,7 @@ export class Kerbs {
       if (weight < 0.02) continue;
       const stem = SPATIAL_STEM_ORDER[i];
       const alpha = weight * (1 - 0.3 * frame.duck);
-      if (stem === 'drums') this.drawRibs(ctx, g, frame, alpha);
+      if (stem === 'drums') this.drawLugs(ctx, g, frame, alpha);
       else if (stem === 'bass') this.drawWave(ctx, g, frame, alpha);
       else if (stem === 'guitar') this.drawFrets(ctx, g, frame, alpha);
       else this.drawKeys(ctx, g, frame, alpha);
@@ -212,16 +212,16 @@ export class Kerbs {
     ctx.fill();
   }
 
-  private drawRibs(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: KerbFrame, alpha: number): void {
-    const period = frame.beatSec / 4;
-    this.eachPeriod(frame, period, (start) => {
-      this.band(ctx, g, frame, start, start + period * 0.36, KERB_IN, KERB_OUT, '#A6B1BE', alpha);
-      this.band(ctx, g, frame, start - period * 0.24, start, KERB_IN, KERB_OUT, '#07090B', alpha * 0.85);
-    });
-    if (frame.lowDetail) return;
+  /** Rounded chrome lugs on the shell, travelling with the beat. */
+  private drawLugs(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: KerbFrame, alpha: number): void {
+    const at = 0.99;
+    const half = 0.017;
+    const length = frame.beatSec * 0.22;
     this.eachPeriod(frame, frame.beatSec, (beat) => {
-      this.disc(ctx, g, frame, beat, KERB_OUT, 0.017, '#F2F6FA', alpha);
-      this.disc(ctx, g, frame, beat, KERB_IN, 0.012, '#FFD2C2', alpha);
+      this.band(ctx, g, frame, beat, beat + length, at - half, at + half, '#BFC8D4', alpha);
+      if (frame.lowDetail) return;
+      this.disc(ctx, g, frame, beat, at, half, '#BFC8D4', alpha);
+      this.disc(ctx, g, frame, beat + length, at, half, '#EEF2F7', alpha);
     });
   }
 
