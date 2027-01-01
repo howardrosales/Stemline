@@ -23,7 +23,7 @@
  */
 import { Band, Features, FPS, SR, SILENCE_RMS, fft } from './dsp';
 import {
-  BASS_LIMITS, GUITAR_LIMITS, applyBassDynamics, bassDynamics, bassLanes, limitSpeed, stepAside,
+  BASS_LIMITS, GUITAR_LIMITS, TRILL_THUMB_COST, applyBassDynamics, bassDynamics, bassLanes, limitSpeed, stepAside,
 } from './bass';
 import type { SpeedLimits } from './bass';
 import { dropBassOvertones } from './bass';
@@ -31,6 +31,7 @@ import { bassSustains } from './bassSustains';
 import { dropBassThumps, fillBassPitches } from './bassWitness';
 import {
   QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, strokeAt, voicingOf,
+  witnessedStroke,
 } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
@@ -142,6 +143,8 @@ export interface Slot {
   hushed?: boolean;
   /** Guitar: pitch classes of the transcribed stroke. */
   classes?: number[];
+  /** Guitar: neither model wrote this note; its pitch is read from the audio. */
+  byEar?: boolean;
   /** Both transcription models heard the note here. */
   confirmed?: boolean;
   /** In an intro, verse, bridge or outro, clear of its fill (`handRules.ts`). */
@@ -223,12 +226,13 @@ export function detectSlots(
   events: SourceEvent[],
   grid: Grid,
   profile: Profile,
-  /** Bass: notes only the second transcriber heard. Never charted by themselves. */
+  /** Bass and guitar: notes only the second transcriber heard. Never charted by themselves. */
   witness: readonly SourceEvent[] = [],
 ): Slot[] {
   const novelty = f.flux.map((v, i) => (1 - profile.attackMix) * v + profile.attackMix * f.attack[i]);
   const floor = localThreshold(novelty);
   const sorted = [...events].sort((a, b) => a.onset - b.onset);
+  const second = profile.fretted ? [...witness].sort((a, b) => a.onset - b.onset) : [];
   const reach = Math.max(1, Math.floor(Math.min(0.06, grid.period / 8) * FPS));
 
   const slots: Slot[] = grid.lines.map((t, i) => {
@@ -281,6 +285,10 @@ export function detectSlots(
         const pitches = strokeAt(sorted, t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
         slot.voicing = voicingOf(pitches);
         slot.classes = pitches.map((p) => p % 12);
+        // The first transcriber wrote no stroke here (at most a note still
+        // ringing): the second model may have heard what was struck.
+        const other = pitches.length ? undefined : witnessedStroke(second, t);
+        if (other) Object.assign(slot, other, { chord: other.voicing === 'chord' });
       }
     }
     return slot;
@@ -542,7 +550,9 @@ function frettedLanes(
   const roots = new Map(hits.filter((h) => h.chord && h.root >= 0).map((h) => [h.root, shapes.get(h.root % 12)!]));
   const range = homeLane(singles, laneCount, true);
   const home = (pitch: number) => roots.get(pitch)?.[0] ?? range(pitch);
-  const placed = bassLanes(singles, laneCount, phase, home, patterns, limits);
+  // Fast pairs of different notes straddle the two thumbs, as on bass, and a
+  // trill insists: rocking one thumb is the hardest thing to play on a phone.
+  const placed = bassLanes(singles, laneCount, phase, home, patterns, limits, true, TRILL_THUMB_COST);
   const fallback = [0, 2];
   let k = 0;
   const lanes = hits.map((h) => (h.chord ? [...(shapes.get(h.root % 12) ?? fallback)] : placed[k++]));
@@ -618,6 +628,20 @@ export function finishPitched(
   }
   // Bass: also where the transcription exists but missed this note.
   if (profile.mono) fillBassPitches(hits, witness, (t) => estimatePitch(pcm, t));
+  // Guitar: a note neither model wrote takes the pitch heard in the audio, so a
+  // missed passage still moves along the highway instead of sitting on one lane.
+  // Autocorrelation cannot tell a chord from a note, so it never makes one.
+  const second = profile.fretted ? [...witness].sort((a, b) => a.onset - b.onset) : [];
+  if (profile.fretted && events.length) {
+    for (const h of hits) {
+      if (h.root >= 0) continue;
+      // Switched on by a repeated bar: the second model may still have written it.
+      const other = witnessedStroke(second, h.t);
+      if (other) h.root = other.root;
+      else h.byEar = true;
+    }
+    fillBassPitches(hits, [], (t) => estimatePitch(pcm, t));
+  }
   if (profile.chords === 'none') hits.forEach((h) => (h.chord = false));
   const tempo = localPeriods(grid.beats, grid.period);
   if (profile.mono) {
@@ -683,7 +707,9 @@ export function finishPitched(
       holdGapBeats: profile.holdGapBeats,
       period: (k) => periodAt(hits[k]),
       ring: (k, gap, floor = profile.ringFloor) => ringOf(hits[k], gap, periodAt(hits[k]), floor),
-      written: (k) => writtenLength(sorted, hits[k].t),
+      // A note only the second model wrote brings its release with it. The ring
+      // must still be heard, as for any written sustain.
+      written: (k) => writtenLength(sorted, hits[k].t) || writtenLength(second, hits[k].t),
     });
   }
 

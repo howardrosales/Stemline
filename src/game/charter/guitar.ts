@@ -138,7 +138,7 @@ export function decideVoicedChords(hits: Slot[], fallback: (hit: Slot, k: number
     const room = k === 0 || h.i - hits[k - 1].i > 1 || (h.i % 4 === 0 && h.t - hits[k - 1].t >= PICKUP_ROOM_SEC);
     const spaced = room && !opensRun;
     const v = votes.get(h.root);
-    if (!spaced || h.root < 0) h.chord = false;
+    if (!spaced || h.root < 0 || h.byEar) h.chord = false;
     else if (!v) h.chord = guess[k];
     else {
       const need =
@@ -169,6 +169,24 @@ export function isLegato(sorted: readonly SourceEvent[], t: number, reach: numbe
   if (strokeAt(sorted, prev.onset).length !== 1) return false;
   const end = prev.offset ?? prev.onset;
   return end >= e.onset - 0.05 && end <= e.onset + 0.08 && (e.offset ?? e.onset) - e.onset >= 0.08;
+}
+
+/* ------------------------------ second witness ----------------------------- */
+
+/**
+ * A note the first transcriber missed, as the second one heard it
+ * (`candidates.guitar`): its pitch and, for a stroke of several strings, whether
+ * it was a chord. It never adds a note: the audio decides what is struck.
+ * Undefined when the second model wrote nothing there either. `witness` is in
+ * onset order.
+ */
+export function witnessedStroke(
+  witness: readonly SourceEvent[],
+  t: number,
+): { root: number; voicing: Voicing | undefined; classes: number[] } | undefined {
+  const pitches = strokeAt(witness, t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
+  if (!pitches.length) return undefined;
+  return { root: Math.min(...pitches), voicing: voicingOf(pitches), classes: pitches.map((p) => p % 12) };
 }
 
 /* ------------------------------ quiet passages ----------------------------- */

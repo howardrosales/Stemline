@@ -12,6 +12,16 @@ const isNote = (e: unknown): boolean => {
   return Boolean(n) && Number.isFinite(n!.onset) && Number.isFinite(n!.pitch);
 };
 
+/** The second transcriber's own notes, kept for the parts the charter asks it about. */
+function candidateNotes(raw: AnalysisJson['candidates']): Pick<AnalysisJson, 'candidates'> {
+  const kept: NonNullable<AnalysisJson['candidates']> = {};
+  for (const stem of ['bass', 'guitar'] as const) {
+    const notes = raw?.[stem];
+    if (Array.isArray(notes)) kept[stem] = notes.filter(isNote);
+  }
+  return Object.keys(kept).length ? { candidates: kept } : {};
+}
+
 export function validateAnalysisJson(raw: unknown): AnalysisJson {
   if (!raw || typeof raw !== 'object') {
     throw new Error('analysis.json must be a JSON object.');
@@ -40,7 +50,7 @@ export function validateAnalysisJson(raw: unknown): AnalysisJson {
     sections: Array.isArray(obj.sections) ? obj.sections : [],
     stemEnergy: validStemEnergy,
     events: obj.events,
-    ...(Array.isArray(obj.candidates?.bass) ? { candidates: { bass: obj.candidates.bass.filter(isNote) } } : {}),
+    ...candidateNotes(obj.candidates),
     ...(obj.engines && typeof obj.engines === 'object' ? { engines: obj.engines } : {}),
     stemsReady: Boolean(obj.stemsReady),
     modelsRun: Array.isArray(obj.modelsRun) ? obj.modelsRun : [],

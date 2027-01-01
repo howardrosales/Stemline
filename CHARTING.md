@@ -334,6 +334,15 @@ the other parts are not affected.
   are never thinned up to 170 BPM; above about 136 BPM, 16ths are left out.
 - **Hand positions:** within a bar the same note is the same lane and a higher note is
   further right; repeated bars get identical lanes.
+- **Two thumbs** (revision 27): as bass, two different notes played less than 170 ms apart
+  straddle the middle of the highway where the pitch order allows. A trill (the pair
+  switched 3 times or more in a bar) weighs far more, and may give its bar a position of
+  its own. A bar with too many notes for that keeps its contour: higher stays right.
+- **Missed notes** (revision 27): where Harmonica wrote nothing, the second model's note
+  (`candidates.guitar`) names the pitch, says chord or single, and supplies the written
+  length of a sustain (the ring must still be heard). It never adds a note. A note neither
+  model wrote takes the pitch heard in the audio, within an octave of the note before,
+  and is never made a chord. Before, a missed passage sat on one lane.
 - **Chord shapes** (`CHORD_SHAPES`): a two-note chord is two separate touches, so every shape
   puts one note on each half of the highway.
 
@@ -355,9 +364,12 @@ the other parts are not affected.
 - **Other lane count:** a chord moves shape for shape (the same column of the table).
 - **Saved charts** made before revision 20 keep their shapes and their old other-lane-count
   view until "Update chart" is used (`GUITAR_CHORDS_REVISION`).
-- **Kaggle data used:** `events.guitar` (onset, offset, pitch, velocity, `agree`), `beats`,
-  `downbeats`, `bpm` and `sections`. Not used: `candidates` (notes only the second model
-  heard), `stemEnergy` (the stem is measured directly), `beatCheck`, `presence`.
+- **Kaggle data used:** `events.guitar` (onset, offset, pitch, velocity, `agree`),
+  `candidates.guitar` (see **Missed notes**), `beats`, `downbeats`, `bpm` and `sections`.
+  Not used on purpose: `stemEnergy` (the stem is measured directly), `beatCheck`,
+  `presence` and `sectionsByModel`.
+- **Songs saved before revision 27** did not keep `candidates.guitar`; "Update chart" reads
+  those pitches from the audio. Import the bundle again to use the second model.
 - **Harder tiers** keep hand positions too: an added note takes the lane its pitch already
   has in that bar, or is left out.
 - **Quiet passages** (revision 23): a note the transcription wrote is kept down to
@@ -376,8 +388,8 @@ the other parts are not affected.
   - *Grid.* A sustain ends on a 16th line.
   - *Repeats.* Identical bars hold the same notes at the same length when at least half
     of them do. A copy heard far shorter (a palm-muted verse of an open riff) stays taps.
-- **Kaggle offsets** are what decide written length. `candidates`, `stemEnergy`,
-  `beatCheck` and `presence` are still not used.
+- **Kaggle offsets** are what decide written length, from the second model only where the
+  first wrote nothing.
 - **Not measured yet:** checked on synthesized guitar with known notes and noisy
   transcriptions, not on real separated stems or real Harmonica output.
 

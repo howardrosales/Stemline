@@ -330,6 +330,11 @@ function thumbOf(lane: number, laneCount: number): 0 | 1 | undefined {
 /** Cost of a fast pair of different notes that one thumb would have to play alone. */
 const ONE_THUMB_COST = 0.6;
 
+/** A pair switched this often in one bar is a trill, not a passing flick. */
+const TRILL_SWITCHES = 3;
+/** Guitar: what a trill left on one thumb costs. It outweighs a lane or two of pitch range. */
+export const TRILL_THUMB_COST = 4;
+
 /**
  * Bass: a note that would be a third fast strike on one lane steps to the lane
  * beside it, the way its pitch went. Two hand positions meeting mid-run can
@@ -372,8 +377,10 @@ export function bassLanes(
   home: (pitch: number) => number,
   patterns?: PatternBars,
   limits: SpeedLimits = BASS_LIMITS,
-  /** Bass only: fast pairs straddle the two thumbs where the contour allows. */
+  /** Bass and guitar: fast pairs straddle the two thumbs where the contour allows. */
   twoThumbs = false,
+  /** Cost of a one-thumb trill; bass treats it like any other fast pair. */
+  trillCost = ONE_THUMB_COST,
 ): number[][] {
   const length = patterns?.length ?? 16;
   const origin = patterns?.starts[0] ?? phase * 4;
@@ -396,15 +403,19 @@ export function bassLanes(
   const position = (from: number, groups: number[][]): Map<number, number> => {
     const set = groups.flat();
     const key = groups.map((g) => g.join('+')).join(',');
-    let map = chosen.get(key);
-    if (map) return map;
-    // Each different pair of notes this bar plays back to back, fast.
-    const pairs = new Map<string, [number, number]>();
+    // Each different pair of notes this bar plays back to back, fast, and how often.
+    const pairs = new Map<string, [number, number, number]>();
     for (let k = from + 1; twoThumbs && k < hits.length && barOf(hits[k].i) === barOf(hits[from].i); k++) {
       const [a, b] = [pitches[k - 1], pitches[k]];
       if (a === b || !set.includes(a) || !set.includes(b) || hits[k].t - hits[k - 1].t >= limits.fastGap) continue;
-      pairs.set(a < b ? `${a}:${b}` : `${b}:${a}`, [a, b]);
+      const pair = a < b ? `${a}:${b}` : `${b}:${a}`;
+      pairs.set(pair, [a, b, (pairs.get(pair)?.[2] ?? 0) + 1]);
     }
+    // A bar that trills these notes may need its own position (guitar).
+    const trills = trillCost === ONE_THUMB_COST ? [] : [...pairs].filter(([, p]) => p[2] >= TRILL_SWITCHES).map(([k]) => k);
+    const cacheKey = trills.length ? `${key}|${trills.sort().join(',')}` : key;
+    let map = chosen.get(cacheKey);
+    if (map) return map;
     let best: number[] = [];
     let bestCost = Infinity;
     for (const spots of positions(groups.length, laneCount)) {
@@ -421,12 +432,15 @@ export function bassLanes(
           if (wide !== lanes[i] - lanes[i - 1] > 1) cost += 0.6;
         }
       });
-      for (const [a, b] of pairs.values()) {
+      let trilled = 0;
+      for (const [a, b, switches] of pairs.values()) {
         const [x, y] = [lanes[set.indexOf(a)], lanes[set.indexOf(b)]];
         const thumb = thumbOf(x, laneCount);
-        if (x !== y && thumb !== undefined && thumb === thumbOf(y, laneCount)) cost += ONE_THUMB_COST;
+        if (x === y || thumb === undefined || thumb !== thumbOf(y, laneCount)) continue;
+        if (switches >= TRILL_SWITCHES && trillCost !== ONE_THUMB_COST) trilled += trillCost;
+        else cost += ONE_THUMB_COST;
       }
-      cost /= Math.sqrt(set.length);
+      cost = cost / Math.sqrt(set.length) + trilled;
       // The move into this position must go the way the pitch goes.
       const first = pitches[from];
       if (prevPitch >= 0 && first !== prevPitch) {
@@ -439,7 +453,7 @@ export function bassLanes(
       }
     }
     map = new Map(set.map((p, i) => [p, best[i]]));
-    chosen.set(key, map);
+    chosen.set(cacheKey, map);
     return map;
   };
 

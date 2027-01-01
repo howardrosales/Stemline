@@ -11,6 +11,7 @@ import {
 } from './charter/guitar';
 import { relaneNotes } from './laneLayout';
 import { arrangements } from './tiers';
+import { validateAnalysisJson } from '../audio/zip/analysis';
 import type { ChartNote, HighwaySong, LaneCount } from './types';
 
 interface Stroke {
@@ -436,4 +437,101 @@ test('a downbeat chord keeps both notes after a pickup when there is time for it
     const onBeat = Math.abs(((o.t - 1) / (60 / 180)) % 4) < 0.1 || Math.abs((((o.t - 1) / (60 / 180)) % 4) - 4) < 0.1;
     if (onBeat) assert.equal(o.list.length, 2, `single at ${o.t.toFixed(2)}`);
   }
+});
+
+/* ----------------------------- second witness ------------------------------ */
+
+/** Eight bars of 8ths, no two alike; the first transcriber loses bars 4 to 6. */
+function missedPassage() {
+  const climb = [52, 55, 57, 59, 62, 64, 67, 69];
+  const song = part(110, 8, eighths(climb));
+  // Each bar starts somewhere else in the climb, so no repeat can fill a gap.
+  song.strokes.forEach((s, i) => (s.pitches = [climb[(i + Math.floor(i / 8) * 3) % 8] + (Math.floor(i / 8) % 3)]));
+  const lost = (s: Stroke) => s.t >= 1 + 3 * (240 / 110) - 0.01 && s.t < 1 + 6 * (240 / 110) - 0.01;
+  return { song, heard: transcribed(song.strokes.filter((s) => !lost(s))), rest: song.strokes.filter(lost) };
+}
+
+function chartWithWitness(
+  song: ReturnType<typeof part>,
+  events: SourceEvent[],
+  candidates: SourceEvent[],
+  laneCount: LaneCount = 4,
+  pcm = render(song.strokes, song.duration),
+) {
+  const beat = 60 / song.bpm;
+  return chartSongFromAudio({
+    pcm: { guitar: pcm },
+    events: { guitar: events },
+    candidates: { guitar: candidates },
+    bpm: song.bpm,
+    beats: Array.from({ length: song.bars * 4 + 1 }, (_, i) => 1 + i * beat),
+    downbeats: Array.from({ length: song.bars }, (_, i) => 1 + i * 4 * beat),
+    duration: song.duration,
+    laneCount,
+  }).stems.guitar!;
+}
+
+test('a passage the first transcriber missed still follows the melody', () => {
+  const { song, heard, rest } = missedPassage();
+  for (const lanes of [4, 5] as const) {
+    // With the second model's notes, and with neither model (pitch from the audio).
+    for (const candidates of [transcribed(rest), []]) {
+      const notes = chartWithWitness(song, heard, candidates, lanes);
+      for (const bar of [3, 4, 5]) {
+        const inBar = notes.filter((n) => Math.floor((n.spotTime - 1 + 0.05) / (240 / 110)) === bar);
+        assert.equal(inBar.length, 8);
+        const lanesInOrder = inBar.sort((a, b) => a.spotTime - b.spotTime).map((n) => n.lane);
+        assert.ok(new Set(lanesInOrder).size >= 3, `bar ${bar} sits on ${lanesInOrder}`);
+      }
+    }
+  }
+});
+
+test('the second transcriber names notes but never adds one', () => {
+  const { song, heard } = missedPassage();
+  // It claims a note on every 16th; the audio only plays 8ths.
+  const six = 15 / 110;
+  const extra = Array.from({ length: 64 }, (_, i) => ({ onset: 1 + (2 * i + 1) * six, offset: 1 + (2 * i + 2) * six, pitch: 76 }));
+  const count = (c: SourceEvent[]) => chartWithWitness(song, heard, c).length;
+  assert.equal(count(extra), count([]));
+});
+
+test('a chord only the second transcriber wrote is charted as a chord', () => {
+  const song = part(100, 8, [[0, [40, 47], 4], [8, [43, 50], 4]]);
+  const late = (e: SourceEvent) => e.onset > 1 + 4 * 2.4 - 0.05;
+  const all = transcribed(song.strokes);
+  const notes = chartWithWitness(song, all.filter((e) => !late(e)), all.filter(late));
+  assert.equal(notes.length, song.strokes.length * 2);
+});
+
+test('the second transcriber’s release holds a fading note the first one missed', () => {
+  const song = part(120, 6, [[0, [52], 16]]);
+  const all = transcribed(song.strokes);
+  const late = (e: SourceEvent) => e.onset > 1 + 3 * 2 - 0.05;
+  const pcm = render(song.strokes, song.duration, 0.6);
+  const notes = chartWithWitness(song, all.filter((e) => !late(e)), all.filter(late), 4, pcm);
+  assert.equal(notes.length, 6);
+  for (const n of notes) assert.equal(n.type, 'hold', `tap at ${n.spotTime}`);
+});
+
+test('a trill with room to spare is split between the two thumbs', () => {
+  const trill: Array<[number, number[]]> = [[8, [64]], [9, [67]], [10, [64]], [11, [67]]];
+  const song = part(116, 8, [[0, [52], 4], [4, [52], 4], ...trill, [12, [52], 4]]);
+  for (const lanes of [4, 5] as const) {
+    const out = chart(song, lanes);
+    assert.equal(out.length, song.strokes.length);
+    const [a, b] = barOfOutput(out, 116, 1).slice(2, 4).map((o) => Number(o.lanes));
+    assert.ok(a < b, 'higher is still further right');
+    // One lane on each half; the middle of five serves either thumb.
+    assert.ok(a <= Math.floor((lanes - 1) / 2) && b >= Math.ceil((lanes - 1) / 2), `trill on ${a} and ${b} of ${lanes}`);
+  }
+});
+
+test('analysis.json keeps the second transcriber’s bass and guitar notes, checked', () => {
+  const note = { onset: 1, offset: 1.5, pitch: 52 };
+  const read = (candidates: unknown) => validateAnalysisJson({ duration: 10, events: {}, candidates }).candidates;
+  assert.deepEqual(read({ guitar: [note, { onset: 2 }, null], piano: [note] }), { guitar: [note] });
+  assert.deepEqual(read({ bass: [note], guitar: [note] }), { bass: [note], guitar: [note] });
+  assert.equal(read(undefined), undefined);
+  assert.equal(read({ guitar: 'x' }), undefined);
 });

@@ -19,8 +19,8 @@ export interface SongChartInput {
   /** Mono PCM at 22 050 Hz for every stem that has audio. */
   pcm: Partial<Record<StemId, Float32Array>>;
   events: Partial<Record<StemId, SourceEvent[]>>;
-  /** Notes only the second transcriber heard: a pitch witness for bass, never charted alone. */
-  candidates?: { bass?: SourceEvent[] };
+  /** Notes only the second transcriber heard: a witness for bass and guitar, never charted alone. */
+  candidates?: { bass?: SourceEvent[]; guitar?: SourceEvent[] };
   bpm: number;
   /** The beat model's beat times. Empty = the model failed; absent = not supplied. */
   beats?: number[];
@@ -213,8 +213,10 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   if (events.bass) events.bass = cleanBassEvents(events.bass, true);
   const bass = playing.find(([stem]) => stem === 'bass')?.[1];
   if (events.bass && bass) events.bass = foldBassSlides(events.bass, (t) => attackAt(bass, t, PROFILES.bass));
-  const witness = cleanBassEvents(input.candidates?.bass ?? []);
-  const witnessFor = (stem: StemId) => (stem === 'bass' ? witness : []);
+  const bassWitness = cleanBassEvents(input.candidates?.bass ?? []);
+  // Guitar keeps every string the second model heard: that is how it reads a chord.
+  const witnessFor = (stem: StemId) =>
+    stem === 'bass' ? bassWitness : stem === 'guitar' ? (input.candidates?.guitar ?? []) : [];
   const detected = playing
     .filter(([stem]) => stem !== 'drums')
     .map(([stem, f]) => ({
