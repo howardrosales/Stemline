@@ -12,7 +12,7 @@ import { SourceEvent, percentile } from './common';
 import { barOfLine } from './drumBars';
 import { hasSecondOpinion } from './handRules';
 import type { DrumHit, DrumKind } from './drums';
-import { eventKind } from './drums';
+import { eventKind, isRide } from './drums';
 
 /** A hit this much softer than the loud hits of that piece around it is a ghost note. */
 const GHOST_RATIO = 0.45;
@@ -32,6 +32,41 @@ const MIN_COVERAGE = 0.4;
 const MAX_SNAP_SEC = 0.07;
 
 const GHOSTABLE: ReadonlySet<DrumKind> = new Set(['kick', 'snare', 'tom']);
+
+/** A build-up is at least this many snare or tom strokes... */
+const BUILD_MIN_STROKES = 6;
+/** ...no further apart than this many beats (an 8th, with slack)... */
+const BUILD_GAP_BEATS = 0.55;
+/** ...whose softest stroke gets this much louder from its first third to its last. */
+const BUILD_RISE = 1.4;
+
+/**
+ * Strokes of a crescendo roll. Its soft start is the build-up itself, not ghost
+ * notes: a hand-made chart writes it from the first stroke. Ghost notes in a
+ * groove stay level, so they never qualify.
+ */
+function buildUps(events: readonly SourceEvent[], period: number): Set<SourceEvent> {
+  const strokes = events
+    .filter((e) => {
+      const kind = eventKind(e.class ?? -1);
+      return (kind === 'snare' || kind === 'tom') && e.velocity !== undefined && Number.isFinite(e.onset);
+    })
+    .sort((a, b) => a.onset - b.onset);
+  const out = new Set<SourceEvent>();
+  // The softest stroke, not the average: accents move an average, only a real
+  // crescendo lifts the floor.
+  const softest = (list: readonly SourceEvent[]) => Math.min(...list.map((e) => e.velocity!));
+  for (let from = 0, to = 1; to <= strokes.length; to++) {
+    if (to < strokes.length && strokes[to].onset - strokes[to - 1].onset <= period * BUILD_GAP_BEATS) continue;
+    const run = strokes.slice(from, to);
+    const third = Math.floor(run.length / 3);
+    if (run.length >= BUILD_MIN_STROKES && softest(run.slice(-third)) >= softest(run.slice(0, third)) * BUILD_RISE) {
+      for (const e of run) out.add(e);
+    }
+    from = to;
+  }
+  return out;
+}
 
 /** Index of the line nearest to `t` (lines are sorted). */
 function nearestLine(hits: readonly DrumHit[], t: number): number {
@@ -109,6 +144,7 @@ export function applyTranscription(
   const reach = Math.min(MAX_SNAP_SEC, period / 8 + 0.001);
   const loudHit = loudHitNear(events, period * GHOST_WINDOW_BEATS);
   const checked = hasSecondOpinion(events);
+  const building = buildUps(events, period);
   /** Loudest event seen on each line: its onset stands for the stroke. */
   const leading = new Map<number, number>();
 
@@ -127,12 +163,17 @@ export function applyTranscription(
     // attack for. Not toms or snare rolls: the models differ most there.
     else if (checked && e.agree === 1 && (kind === 'kick' || kind === 'crash') && i % 2 === 1 && !h.attack) continue;
     const loud = loudHit(kind, e.onset);
-    const ghost = GHOSTABLE.has(kind) && e.velocity !== undefined && e.velocity < loud * GHOST_RATIO;
+    const ghost =
+      GHOSTABLE.has(kind) && e.velocity !== undefined && e.velocity < loud * GHOST_RATIO && !building.has(e);
     if (ghost) h.ghosts.add(kind);
     else {
       h.said.add(kind);
       // General MIDI numbers toms from the floor up: the smallest is the lowest.
       if (kind === 'tom') h.tom = Math.min(h.tom ?? e.class, e.class);
+      if (kind === 'hat') {
+        if (isRide(e.class)) h.ride = true;
+        else h.hat = true;
+      }
       h.strength = Math.max(h.strength, e.velocity === undefined ? 1 : Math.min(1, e.velocity / (loud || 1)));
       if ((e.velocity ?? 0) >= (leading.get(i) ?? 0)) {
         leading.set(i, e.velocity ?? 0);

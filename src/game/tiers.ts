@@ -25,13 +25,14 @@ import { BASS_LIMITS, cleanBassEvents, dropBassOvertones } from './charter/bass'
 import {
   BASS_HANDS_REVISION,
   DRUM_KIT_REVISION,
+  DRUM_FEEL_REVISION,
   HAND_DRUMS_REVISION,
   PIANO_KEYS_REVISION,
 } from './charter/charterVersion';
 import { readDrumKit } from './charter/drumKit';
 import { highTomTest } from './charter/drumHands';
-import { drumLanes, eventKind } from './charter/drums';
-import { DRUM_LIMITS, drumThumbs } from './charter/drumPlayability';
+import { drumLanes, eventKind, isRide, rideHasOwnPad } from './charter/drums';
+import { DRUM_LIMITS, LEGACY_SAME_THUMB_GAP, drumThumbs } from './charter/drumPlayability';
 import type { SourceEvent } from './charter/common';
 import { STROKE_SEC } from './charter/guitar';
 import { melodyNote } from './charter/piano';
@@ -315,11 +316,22 @@ function lowestString(events: readonly SourceEvent[], onset: number): number | u
 
 /* ---------------------------------- lanes ---------------------------------- */
 
-function drumLane(cls: number, native: LaneCount, isHighTom: (cls: number) => boolean): number | null {
+/** How this song's Standard drum chart laid out its kit. */
+interface DrumLayout {
+  /** High toms sit on the hi-hat's pad. */
+  isHighTom: (cls: number) => boolean;
+  /** The ride has the cymbal-side pad, away from the hi-hat. */
+  rideApart: boolean;
+  /** Closest an added note may come to another for the same thumb (s). */
+  thumbGap: number;
+}
+
+function drumLane(cls: number, native: LaneCount, kit: DrumLayout): number | null {
   const kind = eventKind(cls);
   if (!kind) return null;
-  // A high tom sits on the hi-hat's pad, as in Standard.
-  return drumLanes(native)[kind === 'tom' && isHighTom(cls) ? 'hat' : kind];
+  const pads = drumLanes(native);
+  if (kind === 'tom' && kit.isHighTom(cls)) return pads.hat;
+  return kit.rideApart && isRide(cls) ? pads.tom : pads[kind];
 }
 
 /**
@@ -335,7 +347,7 @@ function pickLane(
   native: LaneCount,
   pitchRank: (pitch: number) => number,
   fillerDrum: boolean,
-  isHighTom: (cls: number) => boolean
+  kit: DrumLayout
 ): number | null {
   const at = firstFrom(onsets, c.t);
   const prev = onsets[at - 1];
@@ -351,7 +363,7 @@ function pickLane(
       // A drum added by a harder tier obeys the same one-thumb spacing as Standard.
       if (
         stem === 'drums' &&
-        gap < DRUM_LIMITS.sameThumbGap - 1e-6 &&
+        gap < kit.thumbGap - 1e-6 &&
         drumThumbs(o.notes.map((n) => n.lane)) & drumThumbs([lane])
       ) {
         return Infinity;
@@ -369,7 +381,7 @@ function pickLane(
   if (stem === 'drums') {
     // A drum keeps its lane: take the piece that was hit, or nothing.
     const order: Array<number> = c.classes.flatMap((cls) => {
-      const lane = drumLane(cls, native, isHighTom);
+      const lane = drumLane(cls, native, kit);
       return lane === null ? [] : [lane];
     });
     if (!order.length && fillerDrum) order.push(drumLanes(native).hat);
@@ -485,7 +497,12 @@ function arrangeStem(
   const candidates = candidatesFor(played, grid, fretted ? 'low' : keys ? 'top' : undefined, voiced);
   // Read the kit the way this song's Standard drum chart was made.
   const handDrums = (song.chartRevision ?? 0) >= HAND_DRUMS_REVISION;
-  const isHighTom = stem === 'drums' && handDrums ? highTomTest(played) : () => false;
+  const asPlayed = (song.chartRevision ?? 0) >= DRUM_FEEL_REVISION;
+  const kit: DrumLayout = {
+    isHighTom: stem === 'drums' && handDrums ? highTomTest(played) : () => false,
+    rideApart: stem === 'drums' && asPlayed && rideHasOwnPad(played),
+    thumbGap: asPlayed ? DRUM_LIMITS.sameThumbGap : LEGACY_SAME_THUMB_GAP,
+  };
   const byLine = new Map(candidates.map((c) => [c.line, c]));
 
   const notes = previous.map((n) => ({ ...n }));
@@ -630,7 +647,7 @@ function arrangeStem(
       if (stem === 'drums') {
         // Only a second drum that was really hit, preferably for the other thumb.
         const others = (c?.classes ?? [])
-          .map((cls) => drumLane(cls, native, isHighTom))
+          .map((cls) => drumLane(cls, native, kit))
           .filter((l): l is number => l !== null && shownLane(stem, l, native) !== shownLane(stem, own, native));
         // Hand-charted drums never put both pads of a hit on one side.
         lane = others.find((l) => drumThumbs([l]) !== drumThumbs([own])) ?? (handDrums ? null : others[0]) ?? null;
@@ -687,7 +704,7 @@ function arrangeStem(
       const hand = c.pitch !== null && (stem === 'bass' || ((fretted || keys) && anchors.has(bar)));
       const lane = hand
         ? bassLane(c, c.pitch!, anchors.get(bar) ?? [], onsets, blocked, native)
-        : pickLane(c, stem, onsets, blocked, native, pitchRank, false, isHighTom);
+        : pickLane(c, stem, onsets, blocked, native, pitchRank, false, kit);
       if (lane === null) continue;
       const added = makeNote(c.t, lane);
       notes.push(added);

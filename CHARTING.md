@@ -88,7 +88,7 @@ Three habits of human charters, for Standard only. All of them only take notes o
 away; none adds, moves or invents a note. Guitar chords, drums, bass and piano keep every
 other rule below.
 
-**1. Calm sections breathe** (drums, bass and piano; not guitar since revision 29). In an intro, verse, bridge or outro, at most 3 notes in a row
+**1. Calm sections breathe** (bass and piano; not guitar since revision 29, not drums since 31). In an intro, verse, bridge or outro, at most 3 notes in a row
 closer than 170 ms (elsewhere 5): a five-note 16th run becomes three 16ths and an 8th.
 - Chorus, instrumental/solo and pre-chorus keep the full allowance.
 - So does the last bar of a calm section that leads into another: the fill stays.
@@ -451,10 +451,16 @@ decides the exact time.
   usable downbeats the song's shared bar phase is used.
 - **Ghost notes** (kick, snare or tom under 45% of the loud hits of that piece *nearby*, two
   bars before or after) are left out. A quiet verse is judged by its own level.
-- **Hi-hat** plays only where no kick, snare, tom or crash does: on 8ths up to 160 BPM,
-  quarters above.
-- **Fills stay as played:** groove unification never adds a kick or snare onto a tom the
-  model heard, or a snare onto a crash.
+- **Hi-hat** plays only where no kick, snare, tom or crash does, at the subdivision the
+  drummer plays (revision 31): 8ths up to 200 BPM (quarters above), and 16ths in a bar with
+  3 or more strokes between the 8ths, up to about 142 BPM.
+- **Ride** (revision 31): in a bar where the ride keeps time it uses the cymbal-side pad
+  (lane 4 of 4, the tom pad), so a move from hi-hat to ride is visible. Only in a song with
+  8 or more hi-hat strokes; a ride-only song stays on the hi-hat pad.
+- **Build-ups** (revision 31): 6 or more snare or tom strokes an 8th apart or closer that
+  get 1.4 times louder are all charted; their soft start is not read as ghost notes.
+- **Fills stay as played:** groove unification adds nothing (hi-hat included) to a beat
+  where the model heard a tom, and no snare onto a crash.
 - **Shuffles:** the grid itself swings (see *Feel*). Where only the hi-hats swing and the
   grid stays straight, the swung hat still takes the straight 8th's place. Strokes well off the 16th grid are timed from their onset.
 - A bar the model missed (no events, or it explains under 40% of the attacks) is read from
@@ -484,18 +490,19 @@ Not changed by these: the analysis-only fallback and the built-in demo songs.
 the right; a two-pad hit takes both. The same split applies to 4 and 5 lanes (the middle
 pad of five counts as right), so a chart still plays when shown at the other lane count.
 
-**Long rolls** (`easeRolls`): more than 5 strikes on one pad, each under 200 ms after the
-last, become steady 8ths.
+**Speed limits** (`DRUM_LIMITS`, revision 31). As for guitar, the song sets how hard
+Standard plays; the limits are only a physical ceiling. Strikes 65 ms apart (85 ms for the
+same thumb: 16ths to about 175 BPM), 13 in any second, 11 per second over 4 s, 11 per
+second for one thumb. No run-length cap, and calm sections are not thinned. Past the ceiling
+the weakest strikes go: the bar line, beats, crashes and backbeat go last. A repeated groove
+loses the same notes every time.
 
-**Speed limits** (`DRUM_LIMITS`, both cases; shorter runs in calm sections, see
-**Hand-charter rules**): strikes 110 ms apart (140 ms for the same
-thumb), 7 in any second, 5.5 per second over 4 s, runs of at most 5 strikes under 170 ms
-apart. One thumb: at most 3 in such a run and 5 in any second. Too-fast passages lose
-their weakest strikes: the bar line, beats, crashes and backbeat go last. A repeated
-groove loses the same notes every time; only in fills does loudness decide.
+**Long rolls** (`easeRolls`): more than 4 strikes on one pad, each under 95 ms after the
+last (16ths above about 157 BPM), become steady 8ths.
 
 **Harder tiers** add a drum accent only where the transcription has a second piece, and
-no added drum note may ask one thumb for two strikes under 140 ms apart. On charts of
+no added drum note may ask one thumb for two strikes under 85 ms apart (140 ms on charts
+older than revision 31, `DRUM_FEEL_REVISION`, which also keep the ride on the hi-hat pad). On charts of
 revision 18 or later (`HAND_DRUMS_REVISION`) the accent must be for the other thumb, and
 high toms use the same lane as in Standard. Older saved charts keep their old
 arrangements until "Update chart" is pressed. The harder tiers likewise use the revision 25

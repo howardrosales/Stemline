@@ -5,7 +5,7 @@ export const CHARTER_VERSION = 2;
  * Smaller improvements to the engines (timing, drum pieces, note detection). Saved tracks are
  * NOT re-charted for these, so their best scores stay; the song card offers it.
  */
-export const CHART_REVISION = 30;
+export const CHART_REVISION = 31;
 /**
  * First revision with the two-thumb drum habits (`drumHands.ts`). Harder tiers
  * follow them only on charts made with them, so older tracks and their tier
@@ -36,3 +36,9 @@ export const PIANO_KEYS_REVISION = 21;
  * with it, for the same reason as above.
  */
 export const DRUM_KIT_REVISION = 25;
+/**
+ * First revision where drums are charted as played: song-led speed limits,
+ * 16th hi-hats, the ride on its own pad and fills left whole. The harder tiers
+ * follow only on charts made with it, for the same reason as above.
+ */
+export const DRUM_FEEL_REVISION = 31;

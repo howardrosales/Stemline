@@ -4,10 +4,9 @@ import assert from 'node:assert/strict';
 import { chartSongFromAudio } from './charter';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
-import { thinDrumStrikes } from './charter/drumPlayability';
 import { applyTranscription } from './charter/drumTranscription';
 import type { DrumHit } from './charter/drums';
-import { CALM_RUN, calmLines, easeChordStreams, hasSecondOpinion, opinionAt } from './charter/handRules';
+import { calmLines, easeChordStreams, hasSecondOpinion, opinionAt } from './charter/handRules';
 import type { ChartNote, SongSection } from './types';
 
 const BEAT = 0.5;
@@ -36,15 +35,6 @@ test('structure without contrast changes nothing', () => {
   assert.equal(calmLines([section('verse', 0, 8)], lines, downbeats, BEAT), undefined);
   assert.equal(calmLines([section('chorus', 0, 8)], lines, downbeats, BEAT), undefined);
   assert.equal(calmLines([section('verse', 0, 4), section('bridge', 4, 8)], lines, downbeats, BEAT), undefined);
-});
-
-test('a calm drum run stays short, a chorus run does not', () => {
-  // Alternating thumbs, 150 ms apart.
-  const run = (calm: boolean) =>
-    thinDrumStrikes(Array.from({ length: 5 }, (_, i) => ({ t: i * 0.15, lanes: [i % 2 ? 2 : 0], weight: 5 - i, calm })));
-  assert.equal(run(false).length, 5);
-  assert.ok(run(true).length < 5);
-  assert.ok(run(true).length >= CALM_RUN);
 });
 
 test('agree only counts when a second model really ran', () => {

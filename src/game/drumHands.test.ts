@@ -117,7 +117,7 @@ test('high toms take the lane left of the low ones, only when the kit has both',
   assert.equal(highTomTest([...hits(MID), { onset: 0, class: FLOOR }])(MID), false);
 });
 
-test('a fill steps down the lanes as steady single notes, with no kick chords under it', () => {
+test('a fill steps down the lanes as single notes, all of them, with no kick chords under it', () => {
   const fill: Bar = [
     ...ROCK.filter(([at]) => at < 8),
     ...([8, 9, 10].map((at) => [at, HIGH]) as Bar),
@@ -127,7 +127,7 @@ test('a fill steps down the lanes as steady single notes, with no kick chords un
   for (const lanes of [4, 5] as LaneCount[]) {
     const bar = chart(100, [ROCK, ROCK, ROCK, fill, ROCK, ROCK, ROCK, fill], lanes)[3];
     assert.deepEqual([8, 9, 10, 11, 12, 13, 14, 15].map((at) => bar[at]?.join()), [
-      '2', undefined, '2', undefined, '2', undefined, '3', undefined,
+      '2', '2', '2', '2', '2', '2', '3', '3',
     ]);
   }
 });

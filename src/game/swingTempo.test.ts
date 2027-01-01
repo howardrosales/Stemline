@@ -108,6 +108,7 @@ test('drum speed limits follow a tempo change, whichever tempo is the usual one'
     // The 90 BPM passage keeps the same density however much of the song it is.
     const part = times.filter((t) => t >= beats[8] && t < beats[slow - 8]);
     const rate = part.length / (beats[slow - 8] - beats[8]);
-    assert.ok(rate > 3.5 && rate <= 5.5, `${rate.toFixed(2)} notes a second`);
+    // 16ths at 90 BPM are 6 a second, all of them charted.
+    assert.ok(rate > 5.5 && rate < 6.5, `${rate.toFixed(2)} notes a second`);
   }
 });

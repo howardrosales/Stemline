@@ -93,11 +93,9 @@ const ROCK: Bar = [0, 2, 4, 6, 8, 10, 12, 14].flatMap(
   (at): Bar => [[at, HAT], ...(at % 4 ? [] : ([[at, at % 8 ? SNARE : KICK]] as Bar))],
 );
 
-test('a quick rock beat keeps its 8th hats up to 160 bpm, quarters above', () => {
+test('a quick rock beat keeps the 8th hats the drummer plays', () => {
   for (const lanes of [4, 5] as LaneCount[]) {
-    assert.equal(chart(140, ROCK, lanes)[3].length, 8);
-    assert.equal(chart(160, ROCK, lanes)[3].length, 8);
-    assert.equal(chart(168, ROCK, lanes)[3].length, 4);
+    for (const bpm of [140, 160, 168]) assert.equal(chart(bpm, ROCK, lanes)[3].length, 8, `${bpm} BPM`);
   }
 });
 

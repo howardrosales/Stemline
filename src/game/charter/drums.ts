@@ -80,18 +80,39 @@ export interface DrumHit {
   confirmed?: boolean;
   /** General MIDI class of the lowest tom heard here. */
   tom?: number;
+  /** The time-keeper heard here is the ride; `hat` = it is a hi-hat. */
+  ride?: boolean;
+  hat?: boolean;
 }
 type Hit = DrumHit;
 
 /** A stroke further than this from its line was played between the 16ths (s). */
 const OFF_GRID_SEC = 0.035;
-/**
- * Fastest tempo at which the hi-hat keeps its 8ths; above it, quarters. At 160
- * a plain rock beat is 5.3 alternating notes a second, just inside the limits.
- */
-const HAT_EIGHTHS_MAX_BPM = 160;
+/** Fastest tempo at which the hi-hat keeps its 8ths; above it, quarters. */
+const HAT_EIGHTHS_MAX_BPM = 200;
+/** Slowest-case 16th a hi-hat is still charted at (s): up to about 142 BPM. */
+const HAT_SIXTEENTH_MIN_SEC = 0.105;
+/** Hi-hat strokes between the 8ths that show the drummer is playing 16ths. */
+const HAT_SIXTEENTHS_PER_BAR = 3;
+/** The ride gets its own pad only in a song with this much hi-hat to set it apart from. */
+const MIN_HAT_STROKES = 8;
 /** Share of a groove's repeats that must lose a note before all of them do. */
 const UNEVEN_SHARE = 0.3;
+
+/** Ride, ride bell and second ride. */
+export function isRide(cls: number): boolean {
+  return cls === 51 || cls === 53 || cls === 59;
+}
+
+/**
+ * Does the ride have somewhere to move away from? Judged over the whole song: a
+ * part that only ever keeps time on the ride stays on the time-keeper's pad.
+ */
+export function rideHasOwnPad(events: readonly SourceEvent[]): boolean {
+  let hats = 0;
+  for (const e of events) if (e.class === 42 || e.class === 44 || e.class === 46) hats++;
+  return hats >= MIN_HAT_STROKES;
+}
 
 /**
  * General MIDI class -> drum piece. A ride keeps time, so it charts like a hat.
@@ -115,8 +136,6 @@ export function chartDrums(
   phase: number,
   laneCount: number,
   downbeats: readonly number[] = [],
-  /** Per grid line: true in a calm section (`calmLines`). */
-  calm?: readonly boolean[],
 ): Strike[] {
   const env = bandEnvelopes(pcm);
   const novelty = f.flux.map((v, i) => 0.6 * v + 0.4 * f.attack[i]);
@@ -201,8 +220,10 @@ export function chartDrums(
   const riding = ridingCrashLines(hits);
   const tempo = localPeriods(grid.beats, grid.period);
   const steady = steadyTimes(grid.beats, grid.lines, grid.period);
+  const rideBars = rideHasOwnPad(kit) ? barsOnRide(hits, starts) : new Set<number>();
+  const busyHats = barsWithSixteenthHats(hits, starts);
   type Drafted = Strike & {
-    weight: number; at: number; sixteenth: boolean; calm?: boolean;
+    weight: number; at: number; sixteenth: boolean;
     /** Lane a chord falls back to inside a fill; set on tom hits without a crash. */
     fillLane?: number;
     /** On a beat line. */
@@ -219,11 +240,14 @@ export function chartDrums(
     if (!h.on) continue;
     const bar = barOfLine(starts, h.i);
     const pos = h.i - starts[bar];
-    // Hats fill the gaps on 8ths (quarters when fast); they never stack on the
-    // backbone. In a shuffle the swung note takes the straight 8th's place.
+    // Hats fill the gaps at the subdivision the drummer plays: 8ths, or 16ths in
+    // a bar that really has them (quarters when very fast). They never stack on
+    // the backbone. In a shuffle the swung note takes the straight 8th's place.
     const offbeat = swung ? swung.has(h.i) : pos % 2 === 0;
-    const fast = tempo[h.i >> 2] < 60 / HAT_EIGHTHS_MAX_BPM - 1e-3;
-    const keepsTime = pos % 4 === 0 || (!fast && offbeat);
+    const beatSec = tempo[h.i >> 2];
+    const fast = beatSec < 60 / HAT_EIGHTHS_MAX_BPM - 1e-3;
+    const sixteenths = !swung && busyHats.has(bar) && beatSec / 4 >= HAT_SIXTEENTH_MIN_SEC - 1e-3;
+    const keepsTime = pos % 4 === 0 || (!fast && offbeat) || sixteenths;
     // A crash that is being ridden keeps time the same way, on its own pad. Only
     // the bar line is still an accent worth both thumbs.
     const ridden = riding.has(h.i) && pos !== 0;
@@ -235,6 +259,11 @@ export function chartDrums(
     const highTom = h.tom !== undefined && isHighTom(h.tom);
     const chosen = padsFor(h.kinds, lanes, highTom);
     if (!chosen.length) continue;
+    // The ride sits away from the hats on a kit, and on the highway: its bars
+    // keep time on the cymbal side, so moving to the ride can be seen.
+    if (rideBars.has(bar) && h.kinds.has('hat') && !h.kinds.has('tom') && !h.kinds.has('crash')) {
+      chosen[chosen.length - 1] = lanes.tom;
+    }
     // A stroke well off its 16th line (swing, triplets) is timed from where it was heard.
     const late = h.onset === undefined || pos % 4 === 0 ? 0 : h.onset - h.t;
     const off = Math.abs(late) > OFF_GRID_SEC ? late : 0;
@@ -251,11 +280,10 @@ export function chartDrums(
       // `chosen` is left pad then right pad.
       chugLane: chosen[h.kinds.has('snare') && !h.kinds.has('crash') ? 0 : chosen.length - 1],
       weight: weigh(h, pos, groove !== undefined, ridden),
-      calm: calm?.[h.i],
       // Between the 8ths: the notes a roll gives up.
       sixteenth: pos % 2 !== 0,
       // The same groove at another tempo has its own limits, so its own cuts.
-      groove: groove === undefined ? undefined : `${groove}:${tempo[h.i >> 2]}:${calm?.[h.i] ? 'c' : ''}${pos}`,
+      groove: groove === undefined ? undefined : `${groove}:${beatSec}:${pos}`,
     });
   }
   const out = chugChordStreams(singleNoteFills(drafted)).map((s): Drafted => ({
@@ -286,6 +314,28 @@ function evenRepeats<T extends { slot?: string }>(all: readonly T[], kept: reado
     const t = s.slot === undefined ? undefined : tally.get(s.slot);
     return !t || t.total < 4 || t.cut < t.total * UNEVEN_SHARE;
   });
+}
+
+/** Bars whose time-keeper is mostly the ride. Decided per bar, so it never flickers. */
+function barsOnRide(hits: readonly Hit[], starts: readonly number[]): Set<number> {
+  const balance = new Map<number, number>();
+  for (const h of hits) {
+    if (!h.on || (!h.ride && !h.hat)) continue;
+    const bar = barOfLine(starts, h.i);
+    balance.set(bar, (balance.get(bar) ?? 0) + (h.ride ? 1 : -1));
+  }
+  return new Set([...balance].flatMap(([bar, n]) => (n > 0 ? [bar] : [])));
+}
+
+/** Bars in which the hi-hat is played between the 8ths often enough to be the pattern. */
+function barsWithSixteenthHats(hits: readonly Hit[], starts: readonly number[]): Set<number> {
+  const count = new Map<number, number>();
+  for (const h of hits) {
+    if (!h.on || !h.kinds.has('hat')) continue;
+    const bar = barOfLine(starts, h.i);
+    if ((h.i - starts[bar]) % 2 !== 0) count.set(bar, (count.get(bar) ?? 0) + 1);
+  }
+  return new Set([...count].flatMap(([bar, n]) => (n >= HAT_SIXTEENTHS_PER_BAR ? [bar] : [])));
 }
 
 /** Which of two equally important 16ths stays: the same one in every bar. */
@@ -360,8 +410,11 @@ function unifyGroove(hits: Hit[], starts: readonly number[]): Map<number, number
           // audio or a near-certain pattern, and never revives a ghost note.
           // A tom the model heard is a fill, not a groove note it missed, and a
           // crash stands in for the backbeat: neither gets a drum added on top.
-          const replaced =
-            (h.said.has('tom') && kind !== 'hat') || (h.said.has('crash') && kind === 'snare');
+          // Nor does any beat the drummer spends on the toms: the groove (hi-hat
+          // included) stops for a fill.
+          const beat = k - (k % 4);
+          const filling = bars[g].slice(beat, beat + 4).some((x) => x.said.has('tom'));
+          const replaced = filling || (h.said.has('crash') && kind === 'snare');
           const restorable =
             !h.trusted || h.said.has(kind) || (!replaced && !h.ghosts.has(kind) && (h.attack || share >= 0.75));
           if (share > 0.5 && h.level > 0.06 && restorable) {
