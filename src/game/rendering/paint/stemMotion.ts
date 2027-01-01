@@ -1,11 +1,16 @@
 /**
- * The stage moves with the music, and each part moves its own way, so the part
- * being played can be told from the corner of the eye:
+ * The stage moves with the music the player is making, and each part moves its
+ * own way, so the part being played can be told from the corner of the eye:
  *
- *   drums   instant sideways shockwaves and a punch on the road's edges
+ *   drums   stage blinders and a shockwave, a punch on the road's edges
  *   bass    slow swells from the floor and wide ripples along the ground
- *   guitar  slanted light streaks sweeping across, sparks while notes ring
+ *   guitar  strings beside the road that are plucked, strummed and held
  *   piano   upright pillars of light, calm rings, drifting motes
+ *
+ * It is earned (see earned.ts): the played part only moves for notes that were
+ * hit, builds with the streak and goes still on a miss. The recording decides
+ * how hard. In Full Band the other parts follow their recordings, as long as the
+ * player is keeping up.
  *
  * Nothing here keeps particles: every shape is worked out from the song time and
  * the hits around it, so pause, drills and restarts need no bookkeeping.
@@ -15,7 +20,7 @@
  *   `drawEdges` only touches the strip just outside the kerbs.
  *
  * Budget: sprite blits and a few strokes. Nothing is allocated per frame beyond
- * path work, and there is no full-screen flashing.
+ * path work and short-lived closures, and there is no full-screen flashing.
  */
 import { SPATIAL_STEM_ORDER, StemId } from '../../types';
 import { MOTION_LEVEL_HZ, StemMotionSet, StemMotionTrack } from '../../../model/stemMotion';
@@ -23,7 +28,11 @@ import { STEM_THEMES, rgba } from '../atmosphere';
 import type { HighwayGeometry } from '../geometry';
 import type { StemRenderIndex } from '../sceneBuilder';
 import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx, halfSpanAtY } from './canvas';
-import { KERB_OUT, addStrip, depthY, edgeX } from './edge';
+import { KERB_OUT, addStrip } from './edge';
+import { FULL_STREAK, PlayedHits, engagementFor, heldLanes, lastAtOrBefore, streakAt } from './earned';
+import { GuitarStrings, PLUCK_LIFE, Plucks } from './guitarStrings';
+
+export { lastAtOrBefore };
 
 const TAU = Math.PI * 2;
 /** How strongly a locked-in full band adds the other three parts. */
@@ -38,18 +47,10 @@ export interface MotionFrame {
   /** 0..1, lowered while the part is muted by a miss: the room goes still too. */
   presence: number;
   lowDetail: boolean;
-}
-
-/** Index of the last entry at or before `t`, or -1. */
-export function lastAtOrBefore(times: ArrayLike<number>, t: number): number {
-  let lo = 0;
-  let hi = times.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (times[mid] <= t) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo - 1;
+  /** Seconds since the last frame, to ease strength in and out. */
+  dt: number;
+  /** Note statuses of the played part (see protocol.ts). */
+  status: Uint8Array;
 }
 
 /** The part's loudness 0..1 at a song time. */
@@ -68,6 +69,10 @@ interface Part {
   /** Hit times and strengths: from the audio, or from the chart until it is read. */
   times: ArrayLike<number>;
   power: Float32Array | null;
+  /** How many entries of `times` are in use. */
+  count: number;
+  /** Lanes of each hit, when they are the player's own. */
+  lanes: Uint8Array | null;
   level: number;
 }
 
@@ -98,6 +103,16 @@ export class StemMotionFx {
   private motion: StemMotionSet | null = null;
   private chart: Record<StemId, StemRenderIndex> | null = null;
   private sprites = new Map<string, AnyCanvas>();
+  private played = new PlayedHits();
+  private strings = new GuitarStrings();
+  private plucks = new Plucks();
+  /** The part `engaged` belongs to. */
+  private stem: StemId | null = null;
+  /** 0..1: how much of the show the player has earned right now. */
+  private engaged = 0;
+  /** 0..1: the streak toward full strength. */
+  private build = 0;
+  private held = 0;
 
   constructor(private createSurface: SurfaceFactory) {}
 
@@ -108,30 +123,54 @@ export class StemMotionFx {
   /** The chart stands in for a part that has not been listened to yet. */
   setChart(chart: Record<StemId, StemRenderIndex> | null): void {
     this.chart = chart;
+    this.played.clear();
+    this.stem = null;
   }
 
   invalidate(): void {
     this.sprites.clear();
+    this.strings.invalidate();
   }
 
   /** Big shapes around the road. Call before the deck is drawn. */
   drawBehind(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: MotionFrame): void {
+    this.listenToPlayer(frame);
     this.each(ctx, g, frame, {
-      drums: this.drumShockwaves,
+      drums: this.drumImpact,
       bass: this.bassFloor,
-      guitar: this.guitarStreaks,
+      guitar: this.guitarStrings,
       piano: this.pianoPillars,
     });
   }
 
-  /** What rides the road's outer edges. Call after the deck and footlights. */
+  /** What rides the road's outer edges. Call after `drawBehind`, deck and footlights. */
   drawEdges(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: MotionFrame): void {
     this.each(ctx, g, frame, {
       drums: this.drumPunch,
       bass: this.bassEdges,
-      guitar: this.guitarSparks,
+      guitar: this.guitarEdges,
       piano: null,
     });
+  }
+
+  /** Reads what has been hit, and eases the show's strength toward it. */
+  private listenToPlayer(frame: MotionFrame): void {
+    const { stem, songTime: t, status, dt } = frame;
+    if (stem !== this.stem) {
+      this.stem = stem;
+      this.engaged = 0;
+      this.played.clear();
+    }
+    const notes = this.chart?.[stem];
+    const known = notes !== undefined && status.length === notes.count;
+    const streak = known ? streakAt(notes, status, t) : 0;
+    const target = engagementFor(streak);
+    this.engaged += (target - this.engaged) * (1 - Math.exp(-dt * (target > this.engaged ? 16 : 9)));
+    if (Math.abs(target - this.engaged) < 0.01) this.engaged = target;
+    this.build = Math.min(1, streak / FULL_STREAK);
+    this.held = known ? heldLanes(notes, status, t) : 0;
+    if (known) this.played.read(notes, status, t, this.motion?.[stem] ?? null);
+    else this.played.clear();
   }
 
   private each(
@@ -140,7 +179,8 @@ export class StemMotionFx {
     frame: MotionFrame,
     draws: Record<StemId, Draw | null>
   ): void {
-    if (frame.presence <= 0.02) return;
+    const strength = frame.presence * this.engaged;
+    if (strength <= 0.02) return;
     const prevAlpha = ctx.globalAlpha;
     const prevBlend = ctx.globalCompositeOperation;
     ctx.globalCompositeOperation = 'lighter';
@@ -149,7 +189,7 @@ export class StemMotionFx {
       const share = stem === frame.stem ? 1 : frame.fullBand && !frame.lowDetail ? BAND_SHARE : 0;
       if (!draw || share === 0) continue;
       const part = this.part(stem, frame.songTime);
-      if (part) draw(ctx, g, part, frame, share * frame.presence);
+      if (part) draw(ctx, g, part, frame, share * strength);
     }
     ctx.globalCompositeOperation = prevBlend;
     ctx.globalAlpha = prevAlpha;
@@ -157,12 +197,24 @@ export class StemMotionFx {
 
   private part(stem: StemId, t: number): Part | null {
     const track = this.motion?.[stem];
-    if (track) return { times: track.times, power: track.power, level: levelAt(track, t) };
+    // The played part: only what was hit.
+    if (stem === this.stem) {
+      const { times, power, lanes, count } = this.played;
+      let level = 0;
+      if (track) level = levelAt(track, t);
+      else if (count > 0) level = 0.7 * Math.exp(-Math.max(0, t - times[count - 1]) / 0.4);
+      if (this.held) level = Math.max(level, 0.5);
+      return { times, power, lanes, count, level };
+    }
+    if (track) {
+      const { times, power } = track;
+      return { times, power, lanes: null, count: times.length, level: levelAt(track, t) };
+    }
     const notes = this.chart?.[stem];
     if (!notes || notes.count === 0) return null;
     const last = lastAtOrBefore(notes.spotTimes, t);
     const level = last < 0 ? 0 : 0.7 * Math.exp(-(t - notes.spotTimes[last]) / 0.4);
-    return { times: notes.spotTimes, power: null, level };
+    return { times: notes.spotTimes, power: null, lanes: null, count: notes.count, level };
   }
 
   /** Calls `fn` for the recent hits that are still showing, newest first. */
@@ -176,7 +228,7 @@ export class StemMotionFx {
   ): void {
     let shown = 0;
     let previous = Number.NaN;
-    for (let i = lastAtOrBefore(part.times, t); i >= 0 && shown < most; i--) {
+    for (let i = lastAtOrBefore(part.times, t, part.count); i >= 0 && shown < most; i--) {
       const time = part.times[i];
       const age = t - time;
       if (age >= life) return;
@@ -259,6 +311,20 @@ export class StemMotionFx {
     });
   }
 
+  /** A stage lamp seen head on: white hot, then the drums' red-orange. */
+  private lamp(): AnyCanvas {
+    return this.sprite('lamp', 128, 128, (c) => {
+      const { glow, spark } = STEM_THEMES.drums;
+      const grad = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.24, rgba(spark, 0.95));
+      grad.addColorStop(0.4, rgba(glow, 0.35));
+      grad.addColorStop(1, rgba(glow, 0));
+      c.fillStyle = grad;
+      c.fillRect(0, 0, 128, 128);
+    });
+  }
+
   /** An upright shaft with soft sides and ends. */
   private pillar(): AnyCanvas {
     return this.sprite('pillar', 32, 256, (c) => {
@@ -311,25 +377,26 @@ export class StemMotionFx {
     ctx.fill();
   }
 
-  // ---- Drums: tight and sideways -------------------------------------------
+  // ---- Drums: impact -------------------------------------------------------
 
-  private drumShockwaves: Draw = (ctx, g, part, f, weight) => {
+  private drumImpact: Draw = (ctx, g, part, f, weight) => {
     const blade = this.blade('drums');
+    const lamp = this.lamp();
     const s = Math.max(0.65, g.unitScale);
-    // Three heights: in the open air, where the road ends, and beside the road.
-    const rows = [g.topY - Math.min(120 * s, g.h * 0.12), g.topY + 2 * s, g.topY + g.depthSpan * 0.42];
-    this.hits(part, f.songTime, 0.3, 0.42, (_i, p, power) => {
+    const horizon = g.topY + 2 * s;
+    // In the open air above the road; only accents reach it.
+    const high = g.topY - Math.min(120 * s, g.h * 0.12);
+    this.hits(part, f.songTime, 0.3, 0.42, (i, p, power) => {
       const out = 1 - (1 - p) ** 3;
       const alpha = weight * power * (1 - p) ** 1.15;
-      for (let row = 0; row < rows.length; row++) {
-        const y = rows[row];
-        // Rows level with the road start at its edge; higher ones at the centre.
-        const inner = row === 2 ? halfSpanAtY(g, y) * KERB_OUT : 0;
-        const room = g.w / 2 - inner;
-        if (room < 12) continue;
+      // A window too shallow for it would only show the tips of the wave.
+      const rows = power >= 0.72 && high > 24 * s ? 2 : 1;
+      for (let row = 0; row < rows; row++) {
+        const y = row ? high : horizon;
+        const room = g.w / 2;
         const length = Math.max(90, room * 0.85);
-        const head = inner + out * (room + length * 0.35);
-        const height = (row === 1 ? 52 : 38) * s * (0.6 + 0.4 * power);
+        const head = out * (room + length * 0.35);
+        const height = (row ? 34 : 50) * s * (0.6 + 0.4 * power);
         for (const side of [-1, 1]) {
           ctx.save();
           ctx.translate(g.centerX + side * head, y);
@@ -340,8 +407,26 @@ export class StemMotionFx {
           ctx.drawImage(blade, -length * 0.6, -height * 0.25, length * 0.6, height * 0.5);
           // The crisp front of the wave.
           ctx.fillStyle = rgba(STEM_THEMES.drums.line, 1);
-          ctx.fillRect(-4 * s, -height * 0.75, 4 * s, height * 1.5);
+          ctx.fillRect(-3 * s, -height * 0.4, 3 * s, height * 0.8);
           ctx.restore();
+        }
+      }
+      // The blinders, on the side the stroke was played.
+      const flash = weight * power * punchStrength(part.times, part.power, i, 0.42) * (1 - p) ** 2;
+      const mask = part.lanes ? part.lanes[i] : 1 << this.laneAt('drums', part.times[i], i);
+      const y = g.isCompact ? g.topY - Math.max(54, g.h * 0.075) : g.topY + g.depthSpan * 0.14;
+      const reach = g.isCompact ? g.w * 0.32 : halfSpanAtY(g, y) * KERB_OUT + 165 * s;
+      // A longer streak lights a wider bank.
+      const columns = this.build >= 0.5 && !f.lowDetail ? 3 : 2;
+      const gap = 36 * s;
+      for (const side of [-1, 1]) {
+        if (!(mask & (side < 0 ? 0b0011 : 0b1100))) continue;
+        const x = g.centerX + side * reach;
+        this.blit(ctx, lamp, x, y, 230 * s, 170 * s, flash * 0.45);
+        for (let n = 0; n < columns * 2; n++) {
+          const dx = ((n % columns) - (columns - 1) / 2) * gap;
+          const dy = (n < columns ? -0.5 : 0.5) * gap;
+          this.blit(ctx, lamp, x + dx, y + dy, 72 * s, 72 * s, flash * 1.25);
         }
       }
     });
@@ -407,70 +492,33 @@ export class StemMotionFx {
     this.edges(ctx, g, 0.02 + 0.04 * level, color, weight * 0.34 * level);
   };
 
-  // ---- Guitar: slanted sweeps and sustain sparks ---------------------------
+  // ---- Guitar: strings -----------------------------------------------------
 
-  private guitarStreaks: Draw = (ctx, g, part, f, weight) => {
-    const blade = this.blade('guitar');
-    // A narrow screen needs longer, thicker, steeper strokes to read at all.
-    const s = Math.max(g.isCompact ? 1 : 0.65, g.unitScale);
-    const life = 0.72;
-    this.hits(part, f.songTime, life, 0.28, (i, p, power) => {
-      const dir = i & 1 ? 1 : -1;
-      const length = Math.max(g.w * 0.72, g.h * 0.45);
-      const travel = g.w + length;
-      const x = (dir > 0 ? 0 : g.w) + dir * p * travel;
-      // A different height each stroke, around where the road ends.
-      // Phones have their open air well above the road; wide screens beside it.
-      const base = g.isCompact
-        ? g.topY - g.h * (0.06 + scatter(i) * 0.16)
-        : g.topY + (scatter(i) - 0.55) * g.h * 0.24;
-      const tilt = g.isCompact ? -0.38 : -0.26;
-      const y = base + (p - 0.5) * travel * Math.tan(tilt);
-      const alpha = weight * (0.6 + 0.4 * power) * Math.sin(Math.PI * Math.min(1, p * 0.9 + 0.08));
-      const height = (34 + 40 * power) * s;
-      ctx.save();
-      ctx.translate(x, Math.max(30, y));
-      ctx.scale(dir, 1);
-      ctx.rotate(tilt);
-      ctx.globalAlpha = Math.min(1, alpha);
-      ctx.drawImage(blade, -length, -height / 2, length, height);
-      ctx.drawImage(blade, -length * 0.55, -height * 0.22, length * 0.55, height * 0.44);
-      // A thinner echo underneath reads as a strum.
-      ctx.globalAlpha = Math.min(1, alpha * 0.55);
-      ctx.drawImage(blade, -length * 0.9, height * 0.55, length * 0.75, height * 0.55);
-      ctx.restore();
+  private guitarStrings: Draw = (ctx, g, part, f, weight) => {
+    this.plucks.reset();
+    this.hits(part, f.songTime, PLUCK_LIFE, 0.22, (i, p, power) => {
+      const mask = part.lanes ? part.lanes[i] : 1 << this.laneAt('guitar', part.times[i], i);
+      this.plucks.add(mask, p * PLUCK_LIFE, 0.4 + 0.6 * power, (i & 1) === 0);
     });
+    this.strings.draw(
+      ctx,
+      g,
+      {
+        plucks: this.plucks,
+        held: f.stem === 'guitar' ? this.held : 0,
+        songTime: f.songTime,
+        weight,
+        lowDetail: f.lowDetail,
+      },
+      this.glow('guitar')
+    );
   };
 
-  private guitarSparks: Draw = (ctx, g, part, f, weight) => {
-    const level = part.level;
-    if (level < 0.1) return;
-    const { spark, glow } = STEM_THEMES.guitar;
-    const t = f.songTime;
-    const shimmer = 0.8 + 0.2 * Math.sin(t * 13);
-    this.edges(ctx, g, 0.035, rgba(glow, 1), weight * 0.75 * level * shimmer);
-
-    const count = f.lowDetail ? 7 : 16;
-    const s = Math.max(0.65, g.unitScale);
-    ctx.strokeStyle = rgba(spark, 1);
-    ctx.lineCap = 'round';
-    for (let n = 0; n < count * 2; n++) {
-      const side = n & 1 ? 1 : -1;
-      const run = (scatter(n) + t * (0.5 + 0.35 * scatter(n + 40))) % 1;
-      const depth = 0.14 + run * (g.bottomDepth - 0.14);
-      const flick = 0.5 + 0.5 * Math.sin(t * 11 + n * 2.4);
-      const reach = KERB_OUT + 0.02 + run * 0.22 * scatter(n + 80);
-      const x = edgeX(g, depth, side * reach);
-      const y = depthY(g, depth);
-      const size = (7 + 18 * depth * level) * s;
-      ctx.globalAlpha = Math.min(1, weight * level * (0.35 + 0.65 * flick));
-      ctx.lineWidth = Math.max(1, 2.4 * s * depth);
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + side * size * 0.8, y - size);
-      ctx.stroke();
-    }
-    ctx.lineCap = 'butt';
+  /** The kerbs hum for as long as a sustain is held. */
+  private guitarEdges: Draw = (ctx, g, _part, f, weight) => {
+    if (f.stem !== 'guitar' || !this.held) return;
+    const shimmer = 0.8 + 0.2 * Math.sin(f.songTime * 13);
+    this.edges(ctx, g, 0.045, rgba(STEM_THEMES.guitar.glow, 1), weight * 0.7 * shimmer);
   };
 
   // ---- Piano: upright and calm ---------------------------------------------
@@ -505,7 +553,7 @@ export class StemMotionFx {
     ctx.strokeStyle = rgba(STEM_THEMES.piano.spark, 1);
     ctx.lineWidth = Math.max(1.2, 2 * s);
     const cy = g.topY - 6 * s;
-    this.hits(part, f.songTime, 1.8, 0.45, (_i, p, power) => {
+    this.hits(part, f.songTime, 1.8, 0.62, (_i, p, power) => {
       const radius = 24 * s + (1 - (1 - p) ** 2) * Math.min(g.w * 0.46, 360);
       const alpha = weight * power * 0.55 * (1 - p) ** 1.5 * Math.min(1, p * 12);
       for (const ratio of [1, 0.68]) {

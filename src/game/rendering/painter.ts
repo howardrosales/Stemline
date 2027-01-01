@@ -79,6 +79,8 @@ export class HighwayPainter {
     fullBand: false,
     presence: 1,
     lowDetail: false,
+    dt: 0,
+    status: NO_STATUSES,
   };
 
   // The song and the run
@@ -426,8 +428,11 @@ export class HighwayPainter {
       frame.stem = stem;
       frame.songTime = songTime;
       frame.fullBand = road.fullBand;
-      frame.presence = 1 - this.duckVisual;
+      // The duck dim lifts on pause; a part cut by a miss stays still there.
+      frame.presence = snap.phase === 'paused' && snap.ducked ? 0 : 1 - this.duckVisual;
       frame.lowDetail = this.stage.lowDetail;
+      frame.dt = dt;
+      frame.status = this.statuses.statusFor(stem);
       this.stemFx.drawBehind(ctx, g, frame);
     }
 

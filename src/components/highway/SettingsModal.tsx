@@ -212,8 +212,8 @@ export function SettingsModal({
               </span>
             </button>
             <p className="mt-1 text-[11px] text-[#F4F2ED]/45">
-              Drums punch sideways, bass swells, guitar sweeps, piano rises. It goes still when you
-              miss.
+              Your hits drive it: drums flash, bass swells, guitar strings ring, piano rises. It
+              builds with your streak and goes still when you miss.
             </p>
           </div>
 
