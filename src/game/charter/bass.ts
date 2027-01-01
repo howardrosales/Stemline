@@ -26,15 +26,33 @@ export const BASS_LIMITS = {
   maxRun: 5,
   /** Longest fast run on one note: it stays on one lane, so one thumb plays it all. */
   maxRepeat: 2,
+  /** One note repeated closer than this counts towards `maxRepeat` (s). */
+  jackGap: 0.17,
+  /** Longest run in a calm section (`handRules.ts`). */
+  calmRun: CALM_RUN,
 } as const;
 
 export type SpeedLimits = { [K in keyof typeof BASS_LIMITS]: number };
 
 /**
- * Standard guitar: the same two thumbs. Only the run on one note is longer, so
- * a gallop (two 16ths and the 8th they land on) stays a gallop.
+ * Standard guitar follows the song: how busy it is sets how hard it plays, and
+ * only what two thumbs cannot physically do is thinned.
+ *   - 16ths up to about 175 BPM, 10 notes a second over four seconds;
+ *   - no cap on the length of a run: a stream the song keeps up is kept up;
+ *   - one thumb repeating one note: up to 4 in a row when closer than 130 ms,
+ *     so gallops, 8th chugs and slower tremolos are whole;
+ *   - calm sections are not thinned: a calm passage is already calm.
  */
-export const GUITAR_LIMITS: SpeedLimits = { ...BASS_LIMITS, maxRepeat: 3 };
+export const GUITAR_LIMITS: SpeedLimits = {
+  minGap: 0.085,
+  burst: 11,
+  sustained: 10,
+  fastGap: 0.17,
+  maxRun: Infinity,
+  maxRepeat: 4,
+  jackGap: 0.13,
+  calmRun: Infinity,
+};
 
 const SAME_ONSET_SEC = 0.045;
 
@@ -150,8 +168,8 @@ interface Timed {
 
 /** Can `add` join the sorted, already playable `kept`? */
 function playable(kept: readonly Timed[], add: Timed, limits: SpeedLimits): boolean {
-  const { minGap, burst, sustained, fastGap, maxRepeat } = limits;
-  const maxRun = add.calm ? Math.min(CALM_RUN, limits.maxRun) : limits.maxRun;
+  const { minGap, burst, sustained, fastGap, maxRepeat, jackGap, calmRun } = limits;
+  const maxRun = add.calm ? Math.min(calmRun, limits.maxRun) : limits.maxRun;
   let at = 0;
   while (at < kept.length && kept[at].t < add.t) at++;
   const prev = kept[at - 1];
@@ -176,7 +194,7 @@ function playable(kept: readonly Timed[], add: Timed, limits: SpeedLimits): bool
   if (hi - lo + 1 > maxRun) return false;
   let same = 1;
   for (let i = lo + 1; i <= hi; i++) {
-    same = all[i].root === all[i - 1].root ? same + 1 : 1;
+    same = all[i].root === all[i - 1].root && all[i].t - all[i - 1].t < jackGap ? same + 1 : 1;
     if (same > maxRepeat) return false;
   }
   return true;
@@ -352,7 +370,7 @@ export function stepAside<T extends { t: number }>(
   const out = [...lanes];
   let run = 1;
   for (let k = 1; k < hits.length; k++) {
-    const same = hits[k].t - hits[k - 1].t < limits.fastGap && out[k] === out[k - 1];
+    const same = hits[k].t - hits[k - 1].t < limits.jackGap && out[k] === out[k - 1];
     run = same ? run + 1 : 1;
     if (run <= limits.maxRepeat) continue;
     const lane = out[k];

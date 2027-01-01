@@ -88,7 +88,7 @@ Three habits of human charters, for Standard only. All of them only take notes o
 away; none adds, moves or invents a note. Guitar chords, drums, bass and piano keep every
 other rule below.
 
-**1. Calm sections breathe.** In an intro, verse, bridge or outro, at most 3 notes in a row
+**1. Calm sections breathe** (drums, bass and piano; not guitar since revision 29). In an intro, verse, bridge or outro, at most 3 notes in a row
 closer than 170 ms (elsewhere 5): a five-note 16th run becomes three 16ths and an 8th.
 - Chorus, instrumental/solo and pre-chorus keep the full allowance.
 - So does the last bar of a calm section that leads into another: the fill stays.
@@ -338,10 +338,26 @@ the other parts are not affected.
   still a note, not ringing.
 - **Hammer-ons and pull-offs:** one note flowing out of one other note, 1-5 semitones
   away, on a beat or 8th, is kept even with no audio peak.
-- **Speed limits** (`GUITAR_LIMITS`): as bass (110 ms apart, 7 in any second, 5.75 per
-  second over 4 s, runs of at most 5), but up to 3 fast notes on one pitch so a gallop
-  survives. The bar line, beats and accents (Harmonica velocity) go last. Straight 8ths
-  are never thinned up to 170 BPM; above about 136 BPM, 16ths are left out.
+- **Written strokes are not lost to a weak attack** (revision 29, `isStruck`). A re-picked
+  string over a ringing, distorted one often shows almost nothing in the audio. A written
+  onset on an audible stem counts when any of these holds: the audio has a weak attack
+  (25% of the usual), both models heard it, the pitch moved (not an overtone), or that
+  pitch had stopped sounding before it. Left out: a joined piece of the same pitch with no
+  attack (one ringing note reported twice), ghost notes, and an off-16th only one of two
+  models heard with no attack at all.
+- **Speed limits** (`GUITAR_LIMITS`, revision 29): the song sets how hard Standard plays.
+  Notes 85 ms apart (16ths to about 175 BPM), 11 in any second, 10 per second over 4 s,
+  no cap on run length, and up to 4 in a row of one pitch closer than 130 ms. Calm sections
+  are not thinned further. The bar line, beats and accents go last.
+- **Runs do not outvote chords** (revision 29): single notes inside a 16th run no longer count
+  when deciding whether a stab on the same root is a chord.
+- **Full chords** (revision 29): a chord with three different notes (not a power chord)
+  takes three on the first stroke of a bar and on accents: two side by side in one bar
+  for one thumb (the closer interval), the third a lane or more apart for the other.
+- **Held under** (revision 29): a note written ringing at least a beat past the next one
+  (1.5 beats and 0.8 s or more, still heard) stays held while the other thumb plays the
+  notes over it. It ends before a note in its lane, a re-strike of its pitch, or notes
+  under 170 ms apart. It may move to a free lane. Two-note chords over it become one bar.
 - **Hand positions:** within a bar the same note is the same lane and a higher note is
   further right; repeated bars get identical lanes.
 - **Two thumbs** (revision 27): as bass, two different notes played less than 170 ms apart
@@ -520,9 +536,12 @@ No charter can fix that; check the separation step in `kaggle/stemline_kaggle.ip
 ## Two-thumb pass (`src/game/twoThumbs.ts`)
 
 Runs on every finished chart, including saved library tracks as they load. It never adds,
-removes, moves or re-lanes a note.
+removes, moves or re-lanes a note, and repeats until nothing changes.
 
-- 1-2 notes on a beat line have no chord bar; 3+ are barred into two touch groups.
+- 1-2 notes on a beat line have no chord bar while both thumbs are free; 3+ are barred into
+  two touch groups, always neighbours in lane order (a bar never skips a middle note).
+- While one thumb holds a sustain, all notes on a later line are barred into one group for
+  the other thumb. The bar is drawn over the sustain's body when it crosses that lane.
 - A sustain that would need a third thumb, or blocks the next note's lane, is shortened to
   release 70 ms earlier (under 0.2 s left, it becomes a tap).
 - Notes that share a lane on screen are hit by one tap.

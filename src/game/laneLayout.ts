@@ -101,6 +101,15 @@ function lineLanes(
     if (from === 5 && b - a === 2) return [a, a + 1];
     if (from === 4 && b - a === 1) return [a, a + 2];
   }
+  // A three-note guitar chord keeps its joined pair side by side and the third apart.
+  if (shapes && line.length === 3) {
+    const [a, b, c] = line.map((n) => n.lane);
+    const low = b - a === 1 && c - b > 1;
+    if (low || (c - b === 1 && b - a > 1)) {
+      if (to === 5) return [a, b, c];
+      return low ? [0, 1, 3] : [0, 2, 3];
+    }
+  }
   const lanes = line.map((n) => map[n.lane]);
   // Keep chord members on separate lanes while there is room for them. Drums stay
   // on their pad: tom + crash share one on 4 lanes, and one tap hits both.

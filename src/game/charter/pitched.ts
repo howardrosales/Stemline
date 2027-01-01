@@ -30,8 +30,8 @@ import { dropBassOvertones } from './bass';
 import { bassSustains } from './bassSustains';
 import { dropBassThumps, fillBassPitches } from './bassWitness';
 import {
-  QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, strokeAt, voicingOf,
-  witnessedStroke,
+  QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, isStruck, fullChords, tripleShape, strokeAt, voicingOf,
+  witnessedStroke, WEAK_ATTACK,
 } from './guitar';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
@@ -145,6 +145,12 @@ export interface Slot {
   hushed?: boolean;
   /** Guitar: pitch classes of the transcribed stroke. */
   classes?: number[];
+  /** Guitar: pitches of the transcribed stroke. */
+  pitches?: number[];
+  /** Guitar: a full chord on the first stroke of a bar or an accent: three notes. */
+  triple?: { lowPair: boolean };
+  /** Guitar: a written stroke sits on this line: it is not ringing. */
+  restruck?: boolean;
   /** Guitar: neither model wrote this note; its pitch is read from the audio. */
   byEar?: boolean;
   /** Both transcription models heard the note here. */
@@ -283,20 +289,13 @@ export function detectSlots(
       slot.legato = legato;
       slot.written = sorted.some((e) => Math.abs(e.onset - t) <= WRITTEN_SEC);
       slot.hushed = hushed;
-      if (on) {
-        const pitches = strokeAt(sorted, t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
-        slot.voicing = voicingOf(pitches);
-        slot.classes = pitches.map((p) => p % 12);
-        // The first transcriber wrote no stroke here (at most a note still
-        // ringing): the second model may have heard what was struck.
-        const other = pitches.length ? undefined : witnessedStroke(second, t);
-        if (other) Object.assign(slot, other, { chord: other.voicing === 'chord' });
-      }
+      if (on) voiceSlot(slot, sorted, second, profile);
     }
     return slot;
   });
 
   if (hasSecondOpinion(sorted)) applySecondOpinion(slots, sorted, novelty, profile);
+  if (profile.fretted) restoreStruck(slots, sorted, second, novelty, grid, profile);
   if (profile.mono) {
     applyBassDynamics(slots, sorted);
     // With no transcription at all there is nothing to check a thump against.
@@ -307,6 +306,57 @@ export function detectSlots(
   if (profile.keys && sorted.length) pianoStrikes(slots, sorted, grid.period, profile.gate);
   else muteRinging(slots, novelty, f, profile);
   return slots;
+}
+
+/** Guitar chord or single note, pitch and pitch classes for a slot switched on. */
+function voiceSlot(s: Slot, sorted: SourceEvent[], second: readonly SourceEvent[], profile: Profile): void {
+  Object.assign(s, harmony(sorted, s.t, profile));
+  const pitches = strokeAt(sorted, s.t).flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
+  s.voicing = voicingOf(pitches);
+  s.pitches = pitches;
+  s.classes = pitches.map((p) => p % 12);
+  // The first transcriber wrote no stroke here (at most a note still ringing):
+  // the second model may have heard what was struck.
+  const other = pitches.length ? undefined : witnessedStroke(second, s.t);
+  if (other) Object.assign(s, other, { chord: other.voicing === 'chord' });
+}
+
+/**
+ * Guitar: a written stroke is not lost because its attack is weak (`isStruck`).
+ * Each stroke goes to its nearest grid line only, and not beside a note already
+ * found for it. Ghost notes stay out.
+ */
+function restoreStruck(
+  slots: Slot[],
+  sorted: SourceEvent[],
+  second: readonly SourceEvent[],
+  novelty: Float32Array,
+  grid: Grid,
+  profile: Profile,
+): void {
+  const marks = bassDynamics(sorted);
+  let line = 0;
+  let done = -1;
+  for (const e of sorted) {
+    while (line + 1 < slots.length && Math.abs(slots[line + 1].t - e.onset) <= Math.abs(slots[line].t - e.onset)) line++;
+    const s = slots[line];
+    if (!s || line === done || marks.get(e) === 'ghost') continue;
+    const reach = Math.min(WRITTEN_SEC, grid.period / 8);
+    if (Math.abs(s.t - e.onset) > reach || s.t < 0 || s.level <= QUIET_GATE) continue;
+    if (s.on) {
+      s.restruck = true;
+      continue;
+    }
+    if ([slots[line - 1], slots[line + 1]].some((n) => n?.on && Math.abs(n.t - e.onset) <= 0.07)) continue;
+    const c = Math.round(s.t * FPS);
+    const evidence = maxIn(novelty, c - 4, c + 4).v >= profile.minAttack * WEAK_ATTACK;
+    // Only one of two models, on an off-16th: the audio has to show something.
+    if (!evidence && s.i % 2 === 1 && hasSecondOpinion(sorted) && opinionAt(sorted, s.t) === 'doubtful') continue;
+    if (!isStruck(sorted, e.onset, reach, evidence)) continue;
+    done = line;
+    s.on = s.restruck = s.heard = s.written = true;
+    voiceSlot(s, sorted, second, profile);
+  }
 }
 
 /**
@@ -364,7 +414,7 @@ function muteRinging(slots: Slot[], novelty: Float32Array, f: Features, profile:
           if (on[k].root >= 0 && moved) pitch = on[k].root;
           // Nor a hushed one: its soft strokes never look hard, and it already
           // has two witnesses (a written note and an audio peak).
-          else if (!on[k].legato && !on[k].hushed) on[k].on = false;
+          else if (!on[k].legato && !on[k].hushed && !on[k].restruck) on[k].on = false;
         }
       }
     }
@@ -541,6 +591,15 @@ function assignLanes(hits: Slot[], laneCount: number, centred = false): number[]
   return out;
 }
 
+/** Full chords take a third note on the first stroke of a bar and on accents. */
+function markTriples(hits: Slot[], phase: number, patterns?: PatternBars): void {
+  const full = fullChords(hits.filter((h) => h.chord));
+  if (!full.size) return;
+  const opens = (i: number) =>
+    patterns ? patterns.starts.includes(i) : (((i - phase * 4) % 16) + 16) % 16 === 0;
+  for (const h of hits) if (h.chord && (opens(h.i) || h.accent)) h.triple = full.get(h.root);
+}
+
 /** Guitar lanes: chords keep their fixed shapes, single notes sit in hand positions. */
 function frettedLanes(
   hits: Slot[],
@@ -558,9 +617,13 @@ function frettedLanes(
   // Fast pairs of different notes straddle the two thumbs, as on bass, and a
   // trill insists: rocking one thumb is the hardest thing to play on a phone.
   const placed = bassLanes(singles, laneCount, phase, home, patterns, limits, true, TRILL_THUMB_COST);
-  const fallback = [0, 2];
+  const fallback: readonly [number, number] = [0, 2];
   let k = 0;
-  const lanes = hits.map((h) => (h.chord ? [...(shapes.get(h.root % 12) ?? fallback)] : placed[k++]));
+  const lanes = hits.map((h) => {
+    if (!h.chord) return placed[k++];
+    const shape = shapes.get(h.root % 12) ?? fallback;
+    return h.triple ? tripleShape(shape, h.triple.lowPair, laneCount) : [...shape];
+  });
   breakLaneRuns(hits, lanes, laneCount, limits);
   return lanes;
 }
@@ -574,7 +637,7 @@ function frettedLanes(
 function breakLaneRuns(hits: Slot[], lanes: number[][], laneCount: number, limits: SpeedLimits): void {
   let run = 1;
   for (let k = 1; k < hits.length; k++) {
-    const same = hits[k].t - hits[k - 1].t < limits.fastGap && lanes[k].join() === lanes[k - 1].join();
+    const same = hits[k].t - hits[k - 1].t < limits.jackGap && lanes[k].join() === lanes[k - 1].join();
     run = same ? run + 1 : 1;
     if (run <= limits.maxRepeat || lanes[k].length > 1) continue;
     const lane = lanes[k][0];
@@ -661,6 +724,7 @@ export function finishPitched(
   if (profile.chords === 'power') {
     decideVoicedChords(hits, lowStabs(hits));
     easeChordStreams(hits);
+    if (profile.fretted) markTriples(hits, phase, patterns);
   }
   if (profile.keys) decidePianoChords(hits, phase, patterns);
   const lanes = profile.mono
@@ -706,6 +770,7 @@ export function finishPitched(
 
   if (profile.fretted) {
     return guitarSustains(hits, lanes, {
+      laneCount,
       lines: grid.lines,
       phase,
       patterns,

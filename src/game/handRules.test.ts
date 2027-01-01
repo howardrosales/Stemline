@@ -123,12 +123,9 @@ function guitar(
 
 const run = [0, 1, 2, 3, 4, 8, 10, 12, 14].map((at, i) => [at, [64 + (i % 3) * 2]] as [number, number[]]);
 
-test('the same riff is charted lighter in the verse than in the chorus, evenly', () => {
+test('a guitar riff is as busy in the verse as the song plays it', () => {
   const out = guitar(8, run, ['verse', 'chorus']).chart();
-  const sizes = out.map((b) => b.length);
-  assert.deepEqual(sizes.slice(4), [9, 9, 9, 9], 'the chorus is untouched');
-  assert.deepEqual(sizes.slice(0, 3), [8, 8, 8], 'every calm repeat loses the same note');
-  assert.equal(sizes[3], 9, 'the bar into the chorus keeps its run');
+  assert.deepEqual(out.map((b) => b.length), Array(8).fill(9));
 });
 
 test('chugged chords take both thumbs on the beat only, on 4 and 5 lanes', () => {

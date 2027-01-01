@@ -43,15 +43,28 @@ test('two notes on a line lose their bar, three or more are barred without dropp
   assert.equal(peakThumbs(out), 2);
 });
 
-test('a sustain is shortened only when it would need a third thumb', () => {
+test('notes over a held one are barred for the free thumb, and the sustain is kept', () => {
   const free = enforceTwoThumbs([note('h', 1, 0, 2), note('t', 2, 2)], 4);
   assert.equal(free.find((n) => n.id === 'h')!.length, 2);
+  assert.ok(free.every((n) => !n.chordId));
 
-  const crowded = enforceTwoThumbs([note('h', 1, 0, 2), note('t', 2, 2), note('u', 2, 3)], 4);
-  assert.ok(Math.abs(crowded.find((n) => n.id === 'h')!.length - (1 - THUMB_RELEASE_SEC)) < 1e-3);
+  // The held lane may sit between the two: the bar crosses it.
+  const across = enforceTwoThumbs([note('h', 1, 1, 2), note('t', 2, 0), note('u', 2, 3)], 4);
+  assert.equal(across.find((n) => n.id === 'h')!.length, 2);
+  const [h, t, u] = ['h', 't', 'u'].map((id) => across.find((n) => n.id === id)!);
+  assert.ok(!h.chordId && t.chordId && t.chordId === u.chordId);
 
-  const tooShort = enforceTwoThumbs([note('h', 1, 0, 2), note('t', 1.2, 2), note('u', 1.2, 3)], 4);
-  assert.equal(tooShort.find((n) => n.id === 'h')!.type, 'tap');
+  const three = enforceTwoThumbs([note('h', 1, 0, 2), note('t', 2, 1), note('u', 2, 2), note('v', 2, 3)], 4);
+  assert.equal(new Set(three.filter((n) => n.spotTime === 2).map((n) => n.chordId)).size, 1);
+});
+
+test('a sustain still makes way for a note in its own lane, or a third thumb', () => {
+  const same = enforceTwoThumbs([note('h', 1, 0, 2), note('t', 2, 0)], 4);
+  assert.ok(Math.abs(same.find((n) => n.id === 'h')!.length - (1 - THUMB_RELEASE_SEC)) < 1e-3);
+
+  const both = enforceTwoThumbs([note('h', 1, 0, 2), note('i', 1, 3, 3), note('t', 2, 1)], 4);
+  assert.ok(both.find((n) => n.id === 'h')!.length < 1);
+  assert.equal(both.find((n) => n.id === 'i')!.length, 3);
 });
 
 test('random charts stay within two thumbs, keep every note, and are stable when re-run', () => {

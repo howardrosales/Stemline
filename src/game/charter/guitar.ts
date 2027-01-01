@@ -9,6 +9,8 @@
  */
 import type { PatternBars, SourceEvent, Strike } from './common';
 import type { Slot } from './pitched';
+import { getEffectiveLane } from '../engine/lanes';
+import type { LaneCount } from '../types';
 
 /**
  * Chord shapes, lowest chord first, one finger on each half of the highway: a
@@ -19,6 +21,55 @@ export const CHORD_SHAPES: Readonly<Record<4 | 5, ReadonlyArray<readonly [number
   4: [[0, 2], [1, 2], [0, 3], [1, 3]],
   5: [[0, 2], [1, 3], [0, 4], [2, 4]],
 };
+/* ------------------------------- full chords ------------------------------- */
+
+/**
+ * A full chord (three different notes, not a power chord) is struck with three
+ * notes where it matters: the first stroke of a bar and accents. Two of them are
+ * joined into a bar for one thumb and the third is the other thumb's, so the
+ * joined two sit side by side and the third stands a lane apart. The closer
+ * interval is the pair: it is one hand shape (`lowPair` = the bottom two).
+ */
+export function tripleShape(shape: readonly [number, number], lowPair: boolean, laneCount: number): number[] {
+  if (laneCount < 5) return lowPair ? [0, 1, 3] : [0, 2, 3];
+  if (shape[0] === 0) return lowPair ? [0, 1, 3] : [0, 2, 3];
+  return lowPair ? [1, 2, 4] : [1, 3, 4];
+}
+
+/** Share of a root's chord strokes that must have three different notes. */
+const FULL_SHARE = 0.5;
+
+/**
+ * Which roots are full chords, and which two of their voices belong together.
+ * Judged over all of a root's strokes, so one dropped string changes nothing.
+ */
+export function fullChords(
+  strokes: ReadonlyArray<{ root: number; pitches?: readonly number[] }>,
+): Map<number, { lowPair: boolean }> {
+  const votes = new Map<number, { all: number; full: number; low: number }>();
+  for (const s of strokes) {
+    if (s.root < 0 || !s.pitches?.length) continue;
+    const v = votes.get(s.root) ?? { all: 0, full: 0, low: 0 };
+    // The lowest sounding of each different note; octaves and twelfths add nothing.
+    const voices: number[] = [];
+    for (const p of [...s.pitches].sort((a, b) => a - b)) {
+      if (!voices.some((q) => q % 12 === p % 12)) voices.push(p);
+    }
+    // A chugged root on its own says nothing about how the chord is voiced.
+    if (voices.length < 2) continue;
+    votes.set(s.root, v);
+    v.all++;
+    if (voices.length < 3) continue;
+    v.full++;
+    if (voices[1] - voices[0] <= voices[2] - voices[1]) v.low++;
+  }
+  return new Map(
+    [...votes]
+      .filter(([, v]) => v.full / v.all >= FULL_SHARE)
+      .map(([root, v]) => [root, { lowPair: v.low * 2 >= v.full }]),
+  );
+}
+
 /** The wide shape, used only when a song needs a fourth one. */
 const WIDE_SHAPE = 2;
 
@@ -120,8 +171,11 @@ const PICKUP_ROOM_SEC = 0.16;
  */
 export function decideVoicedChords(hits: Slot[], fallback: (hit: Slot, k: number) => boolean): void {
   const votes = new Map<number, { chord: number; all: number }>();
-  for (const h of hits) {
+  for (const [k, h] of hits.entries()) {
     if (h.root < 0 || !h.voicing) continue;
+    // A single note inside a 16th run says nothing about how a stab on the same
+    // root is voiced: counting it let a busy solo turn real chords into one note.
+    if (h.voicing === 'single' && (hits[k - 1]?.i === h.i - 1 || hits[k + 1]?.i === h.i + 1)) continue;
     const v = votes.get(h.root) ?? { chord: 0, all: 0 };
     v.all++;
     if (h.voicing === 'chord') v.chord++;
@@ -169,6 +223,44 @@ export function isLegato(sorted: readonly SourceEvent[], t: number, reach: numbe
   if (strokeAt(sorted, prev.onset).length !== 1) return false;
   const end = prev.offset ?? prev.onset;
   return end >= e.onset - 0.05 && end <= e.onset + 0.08 && (e.offset ?? e.onset) - e.onset >= 0.08;
+}
+
+/* ------------------------------ struck again ------------------------------- */
+
+/** A weak attack, as a share of the usual one, is enough beside a written note. */
+export const WEAK_ATTACK = 0.25;
+/** Silence on a string this long means the next note on it was struck anew (s). */
+const LET_GO_SEC = 0.03;
+/** Closer than this to the stroke before, a new pitch is the same strum (s). */
+const STRUM_SEC = 0.08;
+
+/**
+ * Was the stroke at `t` struck, although its attack was too weak to be picked
+ * out of the audio? A re-picked string over a ringing, distorted one often
+ * shows almost nothing, and a riff on one note is made of exactly those. The
+ * transcription is believed when something backs it up:
+ *   - the audio has at least a weak attack there (`evidence`), or both
+ *     transcribers heard it;
+ *   - the pitch moved (and is not an overtone over a ringing string);
+ *   - the same pitch had stopped sounding before it.
+ * What is left out is a joined piece of the same pitch with no attack at all:
+ * that is one note ringing, reported twice. `sorted` is in onset order.
+ */
+export function isStruck(sorted: readonly SourceEvent[], t: number, reach: number, evidence: boolean): boolean {
+  const stroke = strokeAt(sorted, t);
+  if (!stroke.length || Math.abs(stroke[0].onset - t) > reach) return false;
+  if (evidence || stroke.some((e) => (e.agree ?? 0) >= 2)) return true;
+  const first = sorted.indexOf(stroke[0]);
+  if (first <= 0) return true;
+  const before = strokeAt(sorted.slice(0, first), sorted[first - 1].onset);
+  return stroke.some((e) => {
+    const same = before.find((p) => p.pitch === e.pitch);
+    if (same) return e.onset - (same.offset ?? same.onset) >= LET_GO_SEC;
+    if (e.pitch === undefined || e.onset - before[0].onset < STRUM_SEC) return false;
+    return !before.some(
+      (p) => p.pitch !== undefined && OVERTONES.includes(e.pitch! - p.pitch) && (p.offset ?? p.onset) > e.onset + 0.05,
+    );
+  });
 }
 
 /* ------------------------------ second witness ----------------------------- */
@@ -254,7 +346,7 @@ export interface SustainContext {
  *   - no stubs;
  *   - the same bar is held the same way each time it comes round.
  */
-export function guitarSustains(hits: readonly Slot[], lanes: readonly number[][], ctx: SustainContext): Strike[] {
+export function guitarSustains(hits: readonly Slot[], lanes: number[][], ctx: SustainContext & { laneCount: number }): Strike[] {
   const plan = hits.map((s, k) => {
     const period = ctx.period(k);
     const next = hits[k + 1]?.t ?? s.t + 16 * period;
@@ -280,8 +372,84 @@ export function guitarSustains(hits: readonly Slot[], lanes: readonly number[][]
   });
 
   alikeInRepeats(hits, lanes, plan, ctx);
+  const over = holdUnder(hits, lanes, plan, ctx);
 
-  return hits.map((s, k) => ({ t: s.t, lanes: lanes[k], len: plan[k].len, chord: lanes[k].length > 1 }));
+  return hits.map((s, k) => ({
+    t: s.t, lanes: lanes[k], len: plan[k].len, chord: lanes[k].length > 1,
+    ...(over[k] ? { over: over[k] } : {}),
+  }));
+}
+
+/* ------------------------------- held under -------------------------------- */
+
+/** One thumb alone plays the notes over a held one: no closer than this (s). */
+export const ONE_THUMB_SEC = 0.17;
+/** A note held under others is at least this long, in beats and in seconds. */
+const UNDER_BEATS = 1.5;
+const UNDER_SEC = 0.8;
+
+/**
+ * A note written ringing on while others are played (a pedal tone, an open
+ * string under a melody) stays held: one thumb keeps it down and the other
+ * plays what comes over it. Two-note chords there are joined into one bar by
+ * the two-thumb pass. The hold ends before anything one thumb could not do: a
+ * note in its lane, its own pitch struck again, or two notes too close together.
+ * Where the notes above would cover its lane, the held note takes the nearest
+ * lane they leave free. Returns how many strikes each hold runs under.
+ */
+function holdUnder(
+  hits: readonly Slot[],
+  lanes: number[][],
+  plan: Planned[],
+  ctx: SustainContext & { laneCount: number },
+): number[] {
+  const over = hits.map(() => 0);
+  for (let k = 0; k + 1 < hits.length; k++) {
+    const s = hits[k];
+    if (lanes[k].length > 1) continue;
+    const period = ctx.period(k);
+    const written = ctx.written(k);
+    // It has to ring at least a beat past the next note, not just overlap it.
+    if (written < Math.max(UNDER_BEATS * period, hits[k + 1].t - s.t + period)) continue;
+    const full = Math.min(written, MAX_SUSTAIN_BEATS * period);
+    if (ctx.ring(k, full, WRITTEN_RING_FLOOR) < full * 0.75) continue;
+
+    // Lanes clash if they are one lane on either highway (`enforceTwoThumbs`).
+    const view = (l: number) => getEffectiveLane(l, 4, ctx.laneCount >= 5 ? 5 : (4 as LaneCount));
+    /** How long lane `lane` can stay down before one thumb could not cope. */
+    const lasts = (lane: number): number => {
+      for (let j = k + 1; j < hits.length && hits[j].t < s.t + full + BUSY_RELEASE_SEC; j++) {
+        const blocked =
+          lanes[j].some((l) => view(l) === view(lane)) || hits[j].root === s.root ||
+          (j > k + 1 && hits[j].t - hits[j - 1].t < ONE_THUMB_SEC) ||
+          // Too close to its end to be clearly over it or after it.
+          hits[j].t > s.t + full - RELEASE_SEC;
+        if (blocked) return Math.min(full, hits[j].t - s.t - BUSY_RELEASE_SEC);
+      }
+      return full;
+    };
+    const own = lanes[k][0];
+    let lane = own;
+    let len = lasts(own);
+    for (let d = 1; d < ctx.laneCount; d++) {
+      for (const l of [own - d, own + d]) {
+        if (l < 0 || l >= ctx.laneCount || lasts(l) <= len + 0.005) continue;
+        lane = l;
+        len = lasts(l);
+      }
+    }
+    if (len < Math.max(UNDER_BEATS * period, UNDER_SEC)) continue;
+    let n = 0;
+    while (k + 1 + n < hits.length && hits[k + 1 + n].t < s.t + len) n++;
+    if (!n) continue;
+    lanes[k] = [lane];
+    plan[k].len = onLine(ctx.lines, s, len, len);
+    over[k] = n;
+    // The free thumb taps: no second sustain under this one.
+    for (let j = k + 1; j <= k + n; j++) plan[j].len = 0;
+    k += n;
+  }
+  return over;
 }
 
 /** The sustain ends on the 16th line nearest its release, inside `room`. */
@@ -357,7 +525,8 @@ export function alikeInRepeats(
 export function guitarReleases(strikes: readonly Strike[], period: number): Strike[] {
   return strikes.map((s, k) => {
     if (s.len <= 0) return s;
-    const next = strikes[k + 1];
+    // A held-under note is released before the first note after the ones over it.
+    const next = strikes[k + 1 + (s.over ?? 0)];
     const room = next ? next.t - s.t - releaseRoom(s.lanes, next.lanes, period) : s.len;
     const len = Math.min(s.len, room);
     return { ...s, len: len >= MIN_SUSTAIN_SEC - PLACE_SLACK_SEC ? len : 0 };
