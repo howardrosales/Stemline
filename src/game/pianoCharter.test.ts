@@ -5,7 +5,7 @@ import { chartSongFromAudio } from './charter';
 import type { SourceEvent } from './charter/common';
 import { SR } from './charter/dsp';
 import { CHART_REVISION } from './charter/charterVersion';
-import { PIANO_LIMITS, melodyNote, pianoHarmony, pianoHold, pianoStrikes, pianoStrokes } from './charter/piano';
+import { PIANO_LIMITS, melodyNote, pianoHarmony, pianoHold, pianoRolls, pianoStrikes, pianoStrokes } from './charter/piano';
 import type { Slot } from './charter/pitched';
 import { getEffectiveLane } from './engine';
 import { laneView } from './laneLayout';
@@ -438,4 +438,57 @@ test('keys with no release times leave the sustains to the audio', () => {
     for (let k = 0; k < 1.1 * SR; k++) pcm[Math.round(e.onset * SR) + k] += 0.3 * Math.sin((2 * Math.PI * 330 * k) / SR);
   }
   assert.ok(chartStem(events, pcm).some((n) => n.type === 'hold'));
+});
+
+for (const lanes of [4, 5] as const) {
+  test(`a rolled chord is one two-thumb hit at the start of the roll on ${lanes} lanes`, () => {
+    // 35 ms a key, every key held: one chord, not a bass note and a late one.
+    const beat = 0.75;
+    const rolled = () => [0, 2].flatMap((b) => [48, 60, 64, 67].map((p, k) => ({ b: b + (k * 0.035) / beat, len: 1.7, p })));
+    const list = touches(play(80, rolled, lanes).notes);
+    assert.equal(list.length, BARS * 2);
+    for (const x of list) {
+      assert.equal(x.lanes.length, 2, `lanes ${x.lanes}`);
+      const into = ((x.t - START) / beat) % 2;
+      assert.ok(Math.min(into, 2 - into) * beat < 0.035, `at ${x.t}`);
+    }
+  });
+
+  test(`loosely played keys are all charted, on the key, on ${lanes} lanes`, () => {
+    // Up to 65 ms either side of the beat at 70 BPM: rubato, not a grid.
+    const beat = 60 / 70;
+    const push = [0, 0.065, -0.06, 0.02, 0.07, -0.065, 0.01, -0.02];
+    const loose = () => [72, 74, 76, 79, 77, 76, 74, 72].map((p, k) => ({ b: k / 2 + (k ? push[k] / beat : 0), len: 0.35, p }));
+    const { notes, events } = play(70, loose, lanes);
+    const list = touches(notes);
+    assert.equal(list.length, events.length);
+    for (const x of list) {
+      const off = Math.min(...events.map((e) => Math.abs(e.onset - x.t)));
+      assert.ok(off <= 0.035, `${Math.round(off * 1000)} ms from its key`);
+    }
+  });
+}
+
+test('a rolled chord needs keys that stay down: a fast run is not one', () => {
+  const key = (k: number, up: number): SourceEvent => ({ onset: 1 + k * 0.04, offset: 1 + k * 0.04 + up, pitch: 60 + k * 4 });
+  assert.equal(pianoRolls([0, 1, 2].map((k) => key(k, 1))).length, 1);
+  assert.equal(pianoRolls([0, 1, 2].map((k) => key(k, 0.045))).length, 3);
+});
+
+test('a phrase repeated with its top note an octave up is played higher', () => {
+  const part = (i: number) =>
+    [72, 76, 79, 76].map((p, k) => ({ b: k, len: 0.5, p: k === 0 && i % 4 === 3 ? 84 : p }));
+  const { notes, beat } = play(100, part, 5);
+  const firstLane = (bar: number) => touches(notes).find((x) => x.t >= START + bar * 4 * beat - 0.06)!.lanes[0];
+  assert.ok(firstLane(3) > firstLane(2), `${firstLane(3)} vs ${firstLane(2)}`);
+});
+
+test('a copied sustain is never held past its own key', () => {
+  // Three bars in four hold a long note; the fourth lets go after one beat.
+  const part = (i: number) => [{ b: 0, len: i % 4 === 3 ? 1 : 3.5, p: 64 }];
+  const { notes, events, beat } = play(90, part, 5);
+  for (const n of notes) {
+    const key = events.reduce((a, e) => (Math.abs(e.onset - n.spotTime) < Math.abs(a.onset - n.spotTime) ? e : a));
+    assert.ok(n.spotTime + n.length <= key.offset! + beat / 4 + 0.02, `held past the key at ${n.spotTime}`);
+  }
 });

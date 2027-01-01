@@ -118,6 +118,8 @@ export interface Slot {
   dyad?: boolean;
   /** Piano: how many different notes this bar struck here. */
   keys?: number;
+  /** Piano: when its first key was struck (s). */
+  struck?: number;
   /** Piano: how long the melody key stays down (s). */
   keySec?: number;
   /** Piano: how long the chord stays down, melody and bottom key together (s). */
@@ -457,7 +459,10 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
           // Bass: a pitch both models heard in this very bar is no slip. It is
           // the octave pop or turnaround the player is listening for.
           const sure = profile.mono && own && m.confirmed;
-          if (top && top[1] * 2 >= onCount && !sure && (!own || isSlip(m, top[0]))) m.root = top[0];
+          // Piano: a struck key is what it is. An octave up in a repeat is played
+          // higher, not a slip.
+          const struckKey = profile.keys && own;
+          if (top && top[1] * 2 >= onCount && !sure && !struckKey && (!own || isSlip(m, top[0]))) m.root = top[0];
         }
       }
     }

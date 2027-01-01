@@ -139,7 +139,7 @@ Built-in demo songs keep their hand-written charts.
 ## Note timing (`charter/timing.ts`)
 The 16th-note grid decides which notes exist. The audio decides when: each strike moves
 onto the attack next to its grid line (at most 45 ms), falling back to the transcribed
-onset, then to the grid. Beat lines follow the notes on them.
+onset, then to the grid. Piano is searched around its key time instead (see **Piano rules**). Beat lines follow the notes on them.
 
 ## Bass and piano: the transcription as second witness
 Guitar finds its notes in the audio; how the transcription shapes them is under
@@ -161,14 +161,22 @@ Transkun's notes (`events.piano`: onset, key release, pitch, velocity). The pip
 checkpoint does not extend offsets by the sustain pedal.
 
 - **The struck keys are the notes** (`pianoStrikes`). Each transcribed onset belongs to its
-  nearest 16th line (within 70 ms or half a 16th, after removing a constant grid offset of up
-  to 50 ms). A line with a key is a note when the stem is audible there, however soft or
+  nearest 16th line, however loosely it was played (after removing a constant grid offset of
+  up to 50 ms). A line with a key is a note when the stem is audible there, however soft or
   pedalled the attack. A peak with no key (drum bleed, pedal noise) is not a note. A ghost
   stroke also needs an audio peak and never lands on an off-16th. The ringing filter used by
   other parts is not applied. With no transcription, piano charts from the audio alone.
-- **Chords are struck together** (keys on one grid line within 50 ms of the loudest, so a
-  rolled chord counts): a triad, or two notes a fifth or more apart. Keys that are only still
-  ringing never make one.
+  When keys share a line, the loudest speaks for it; among nearly equal ones (85%), the
+  nearest. A key more than 70 ms off its line and under 110 ms from its neighbour is left out.
+- **A note is timed to its key** (revision 28), not to the grid. The audio attack within
+  30 ms of the transcribed onset wins, else the onset itself. It stays within 70 ms of its
+  grid line (the slack bar lines and harder tiers read with), and loose notes are not
+  squeezed closer than 110 ms.
+- **Chords are struck together** (keys within 50 ms of the loudest, or rolled): a triad, or
+  two notes a fifth or more apart. Keys that are only still ringing never make one.
+- **Rolled chords** (`pianoRolls`, revision 28): keys that follow each other within 45 ms,
+  at most 120 ms from first to last, and are still all down 50 ms after the last one, are
+  one chord at the time of the first. A run lets its keys go and stays separate notes.
 - **Chords are an event.** Where the hands merely coincide (two different notes), it is a
   two-thumb hit only on the bar line, the half bar, or an accented beat; otherwise the
   top note alone. No chord sits inside or opens a 16th run, and an off-beat chord within
@@ -197,7 +205,7 @@ checkpoint does not extend offsets by the sustain pedal.
     is tapped as one note. Never more than two thumbs, never two sustains from this rule.
 - **Repeats are sustained alike.** Bars with the same positions and lanes hold the same
   notes, at the usual length, when at least half the copies hold them. A key under
-  0.9 beat stays a tap.
+  0.9 beat stays a tap, and no copy is held more than a 16th past its own key (revision 28).
 - **Both models agree:** a stroke with an `agree: 2` key outlasts an unsure one when a fast
   line is thinned, soft attacks included.
 - **Dynamics:** as bass (quiet notes leave the off-16ths, accents outlast neighbours),
@@ -212,18 +220,20 @@ checkpoint does not extend offsets by the sustain pedal.
   other so a chord change still moves.
 - **What a bar struck survives repeats:** its notes are never voted away, one key is never
   turned into a chord, and a struck chord stays one. The vote only repairs a chord that lost
-  a key in one repeat (two different notes left).
+  a key in one repeat (two different notes left). A struck key also keeps its own pitch
+  (revision 28): an octave up in a repeat is played further right, not corrected as a slip.
 - **Harder tiers** keep hand positions: an added note takes the lane its pitch already
   has in that bar, or is left out.
 - **Kaggle data used:** `events.piano` (onset, offset, pitch, velocity, `agree`), `beats`,
   `downbeats`, `bpm` and `sections`. Not used: `candidates`, `stemEnergy`, `beatCheck`,
   `presence`.
-- **Saved charts** get these rules only through "Update chart" (`CHART_REVISION` 22), so
+- **Saved charts** get these rules only through "Update chart" (`CHART_REVISION` 28), so
   their scores stay until then. Charts older than `PIANO_KEYS_REVISION` also keep the
   older top-key reading in their harder tiers.
 - **Not measured yet:** checked on synthesized piano, not on real Transkun output.
-- **Not covered:** straight triplets (12/8) do not fit the 16th grid, and a pedalled note
-  whose key was released early is still a tap.
+- **Not covered:** triplets are timed to their keys but still counted on the 16th grid, so
+  speed limits judge them by the nearest line. A pedalled note whose key was released early
+  is still a tap.
 
 ## Backing audio (never charted)
 `vocals.*` and `other.*` (synths, strings and whatever else the separator could not name)

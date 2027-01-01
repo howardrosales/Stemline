@@ -2,7 +2,9 @@
  * What a hand charter does for piano, using what the transcription (Transkun)
  * knows: which keys were struck, which together, how hard, and which is on top.
  *   - the notes are the keys that were struck: the audio only says the stem is
- *     really playing there, so a soft or pedalled attack is not lost;
+ *     really playing there, so a soft or pedalled attack is not lost, and a
+ *     note is timed to its key, however loosely it sits on the grid;
+ *   - a rolled chord is one chord;
  *   - a chord is made of keys struck together, never of keys still ringing;
  *   - the two hands merely coinciding is a two-thumb hit only on the strong
  *     beats (or when it is hit hard), so chords stay an event;
@@ -19,6 +21,7 @@ import type { SpeedLimits } from './bass';
 import type { PatternBars, SourceEvent, Strike } from './common';
 import { STROKE_SEC, strokeAt } from './guitar';
 import type { Slot } from './pitched';
+import { MAX_STRUCK_SHIFT_SEC } from './timing';
 
 /** Standard piano: the same ceilings a thumb gets on bass. */
 export const PIANO_LIMITS: SpeedLimits = { ...BASS_LIMITS };
@@ -91,8 +94,25 @@ export function pianoHold(held: number, ring: number, gap: number, period: numbe
 
 /** Keys this close to the loudest one of a grid line are struck with it (s). */
 const ROLL_SEC = 0.05;
-/** Furthest a key may sit from the grid line it is charted on (s). */
-const REACH_SEC = 0.07;
+/** Keys this near their grid line set the constant offset (s). */
+const LAG_REACH_SEC = 0.07;
+/**
+ * Every key belongs to its nearest 16th line. Half the widest gap between two
+ * lines (a swung beat) is under this share of a beat, so none falls between.
+ */
+const REACH_BEATS = 0.2;
+/** A key this share of the loudest one's velocity counts as just as loud. */
+const NEARLY_AS_LOUD = 0.85;
+/** Keys this close together are struck at once (s). */
+const AT_ONCE_SEC = 0.015;
+/** Rolled chord: each key follows the one before within this (s)... */
+const ROLL_STEP_SEC = 0.045;
+/** ...the whole roll takes no longer than this (s)... */
+const ROLL_SPAN_SEC = 0.12;
+/** ...and every earlier key is still down this long after the last one (s). */
+const ROLL_HELD_SEC = 0.05;
+/** A key this long after its grid line may not be heard on it yet (s). */
+const LATE_SEC = 0.03;
 /** Largest constant offset between the keys and the grid that is taken out (s). */
 const MAX_LAG_SEC = 0.05;
 
@@ -140,6 +160,34 @@ export function pianoStrokes(sorted: readonly SourceEvent[]): SourceEvent[] {
 }
 
 /**
+ * Splits keys (in onset order) into hand movements. A chord rolled from one end
+ * to the other is one: its keys follow each other closely and stay down
+ * together. A fast run lets each key go, so it stays separate notes.
+ */
+export function pianoRolls(sorted: readonly SourceEvent[]): SourceEvent[][] {
+  const out: SourceEvent[][] = [];
+  /** Earliest release in the current group. */
+  let up = Infinity;
+  for (const e of sorted) {
+    const group = out[out.length - 1];
+    // Keys landing at once are one movement however short; later ones must overlap.
+    const rolled =
+      group &&
+      (e.onset - group[0].onset <= AT_ONCE_SEC ||
+        (e.onset - group[group.length - 1].onset <= ROLL_STEP_SEC &&
+          e.onset - group[0].onset <= ROLL_SPAN_SEC &&
+          up - e.onset >= ROLL_HELD_SEC));
+    if (rolled) group.push(e);
+    else {
+      out.push([e]);
+      up = Infinity;
+    }
+    up = Math.min(up, e.offset ?? e.onset);
+  }
+  return out;
+}
+
+/**
  * Puts the transcribed keys on the grid. Each key belongs to its nearest 16th
  * line only, so one stroke can never make two notes. A line with a key on it is
  * a note when the stem is audible there; a line without one is not (a peak no
@@ -152,8 +200,8 @@ export function pianoStrikes(
   period: number,
   gate: number,
 ): void {
-  const reach = Math.min(REACH_SEC, period / 8);
-  const lines: SourceEvent[][] = slots.map(() => []);
+  const reach = period * REACH_BEATS;
+  const lines: SourceEvent[][][] = slots.map(() => []);
   /** How far after its nearest grid line each key was struck (negative: before). */
   const late: number[] = [];
   let i = 0;
@@ -163,33 +211,49 @@ export function pianoStrikes(
   }
   // The grid is lined up on audio peaks, which trail a soft attack: match the
   // keys with that constant offset taken out, or a whole part can miss its lines.
-  const near = late.filter((d) => Math.abs(d) <= reach * 1.5).sort((a, b) => a - b);
+  const close = Math.min(LAG_REACH_SEC, period / 8) * 1.5;
+  const near = late.filter((d) => Math.abs(d) <= close).sort((a, b) => a - b);
   const lag = Math.max(-MAX_LAG_SEC, Math.min(MAX_LAG_SEC, near[near.length >> 1] ?? 0));
   i = 0;
-  for (const e of sorted) {
-    const t = e.onset - lag;
+  // A roll goes to the line its first key belongs to, so it never splits in two.
+  for (const roll of pianoRolls(sorted)) {
+    const t = roll[0].onset - lag;
     while (i + 1 < slots.length && Math.abs(slots[i + 1].t - t) <= Math.abs(slots[i].t - t)) i++;
-    if (slots.length && Math.abs(slots[i].t - t) <= reach) lines[i].push(e);
+    if (slots.length && Math.abs(slots[i].t - t) <= reach) lines[i].push(roll);
   }
 
   const marks = [...bassDynamics(pianoStrokes(sorted))];
   slots.forEach((s, k) => {
-    const keys = lines[k];
+    const keys = lines[k].flat();
+    // The key that speaks for the line: the loudest, and among equally loud ones
+    // the nearest, so a quicker neighbour does not pull the note off its beat.
+    let top = 0;
+    for (const e of keys) top = Math.max(top, e.velocity ?? 0);
+    const off = (e: SourceEvent) => Math.abs(e.onset - lag - s.t);
     let loudest = keys[0];
-    for (const e of keys) if ((e.velocity ?? 0) > (loudest.velocity ?? 0)) loudest = e;
-    const pitches = keys.flatMap((e) =>
-      e.pitch !== undefined && Math.abs(e.onset - loudest.onset) <= ROLL_SEC ? [e.pitch] : [],
-    );
+    let best = Infinity;
+    for (const e of keys) {
+      if ((e.velocity ?? 0) < top * NEARLY_AS_LOUD || off(e) >= best) continue;
+      loudest = e;
+      best = off(e);
+    }
+    // Struck together: the loudest key's roll, and anything landing with it.
+    const roll = lines[k].find((r) => r.includes(loudest)) ?? [];
+    const together = keys.filter((e) => roll.includes(e) || Math.abs(e.onset - loudest.onset) <= ROLL_SEC);
+    const pitches = together.flatMap((e) => (e.pitch === undefined ? [] : [e.pitch]));
     // The stroke's mark: a stroke starts at most STROKE_SEC before any of its keys.
     const mark =
       loudest && marks.find(([m]) => loudest.onset - m.onset >= 0 && loudest.onset - m.onset <= STROKE_SEC)?.[1];
-    const audible = s.t >= 0 && s.level > gate * 0.5;
+    // A key struck well after its line is heard on the next one.
+    const after = together.length && together[0].onset > s.t + LATE_SEC ? (slots[k + 1]?.level ?? 0) : 0;
+    const audible = s.t >= 0 && Math.max(s.level, after) > gate * 0.5;
     const ghost = mark === 'ghost' && (!s.on || k % 2 === 1);
     s.on = pitches.length > 0 && audible && !ghost;
     // Off too when it is not a note, so a repeated bar cannot vote one in.
     s.heard = s.backed = s.on;
     s.accent = s.on && mark === 'accent';
     s.root = s.on ? melodyNote(pitches) : -1;
+    s.struck = s.on ? Math.min(...together.map((e) => e.onset)) : undefined;
     s.keys = s.on ? noteCount(pitches) : 0;
     // Both models heard a key of this stroke: it outlasts an unsure one when thinning.
     s.confirmed = s.on && keys.some((e) => (e.agree ?? 0) >= 2);
@@ -203,6 +267,27 @@ export function pianoStrikes(
     s.chord = shape.chord;
     s.dyad = shape.dyad;
   });
+  dropStrays(slots);
+}
+
+/**
+ * Two keys too close to tap, one of them far from any line: no thumb could play
+ * both and the grid cannot show the stray one where it sounds, so it is left out.
+ */
+function dropStrays(slots: Slot[]): void {
+  const off = (s: Slot) => Math.abs(s.struck! - s.t);
+  let prev: Slot | undefined;
+  for (const s of slots) {
+    if (!s.on) continue;
+    if (prev && s.struck! - prev.struck! < PIANO_LIMITS.minGap) {
+      const stray = off(s) > off(prev) ? s : prev;
+      if (off(stray) > MAX_STRUCK_SHIFT_SEC) {
+        stray.on = stray.heard = stray.backed = false;
+        if (stray === s) continue;
+      }
+    }
+    prev = s;
+  }
 }
 
 /** Where slot `i` sits in its bar, and how long that bar is (16ths). */
@@ -318,7 +403,8 @@ function plainHolds(hits: readonly Slot[], lanes: readonly number[][], ctx: Sust
 /**
  * A hand charter writes a repeated bar once and copies it. Transcribed key
  * releases wobble from bar to bar, so where most copies of a bar hold a note the
- * others hold it too, at the usual length. A clearly short key stays a tap.
+ * others hold it too, at the usual length. A clearly short key stays a tap, and
+ * no copy is held more than a 16th past its own key's release.
  */
 function alignRepeats(
   hits: readonly Slot[],
@@ -351,7 +437,9 @@ function alignRepeats(
         const period = ctx.period(hits[k]);
         const down = (lanes[k].length > 1 ? hits[k].chordSec : hits[k].keySec) ?? 0;
         const near = lens[k] ? Math.abs(lens[k] - usual) <= period / 2 : down >= period * HOLD_MIN_BEATS;
-        if (near) lens[k] = onSixteenth(Math.min(usual, rooms[k]), rooms[k], period) || lens[k];
+        // A copy may even out the release, never hold on past this bar's own key.
+        const room = Math.min(rooms[k], down + period / 4);
+        if (near) lens[k] = onSixteenth(Math.min(usual, room), room, period) || lens[k];
       }
     }
   }
@@ -429,7 +517,13 @@ function holdUnder(hits: readonly Slot[], k: number, ctx: SustainContext): Under
 export function pianoSustains(hits: readonly Slot[], lanes: readonly number[][], ctx: SustainContext): Strike[] {
   const { lens, rooms } = plainHolds(hits, lanes, ctx);
   alignRepeats(hits, lanes, lens, rooms, ctx);
-  const out: Strike[] = hits.map((h, k) => ({ t: h.t, lanes: lanes[k], len: lens[k], chord: lanes[k].length > 1 }));
+  const out: Strike[] = hits.map((h, k) => ({
+    t: h.t,
+    at: h.struck,
+    lanes: lanes[k],
+    len: lens[k],
+    chord: lanes[k].length > 1,
+  }));
 
   for (let k = 0; k < hits.length; k++) {
     const under = holdUnder(hits, k, ctx);
@@ -456,6 +550,7 @@ export function pianoSustains(hits: readonly Slot[], lanes: readonly number[][],
     const tap = other >= 0 ? next(other) : undefined;
     out[k] = {
       t: h.t,
+      at: h.struck,
       lanes: tap === undefined ? [held] : [held, tap].sort((a, b) => a - b),
       len,
       chord: false,
@@ -464,7 +559,7 @@ export function pianoSustains(hits: readonly Slot[], lanes: readonly number[][],
     };
     moving.forEach((p, n) => {
       const j = k + 1 + n;
-      out[j] = { t: hits[j].t, lanes: [next(p)], len: 0, chord: false };
+      out[j] = { t: hits[j].t, at: hits[j].struck, lanes: [next(p)], len: 0, chord: false };
     });
     k = last;
   }

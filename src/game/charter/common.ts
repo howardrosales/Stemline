@@ -14,6 +14,8 @@ export interface SourceEvent {
 export interface Strike {
   /** seconds */
   t: number;
+  /** Piano: when the key was struck (s). The note is timed to it, not to `t`. */
+  at?: number;
   /** one entry = single note, several = chord / two-thumb hit */
   lanes: number[];
   /** hold length in seconds, 0 = tap */

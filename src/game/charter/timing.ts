@@ -15,6 +15,9 @@
  * Soft-attack parts (pads, strings) swell instead of striking, so for them the
  * transcription is asked first.
  *
+ * A strike with `at` (piano) already knows when its key went down. The audio is
+ * searched around that time instead of around the grid line.
+ *
  * Nothing is added, removed or re-laned, and a strike never moves further than
  * MAX_SHIFT_SEC or past its neighbour.
  */
@@ -26,6 +29,15 @@ const STEP = 32;
 const RATE = SR / STEP;
 /** Furthest a strike may move from its grid line. */
 export const MAX_SHIFT_SEC = 0.045;
+/**
+ * A strike that carries its own key time (piano) may sit this far from its grid
+ * line: loose playing is followed. Bar lines are read with the same slack.
+ */
+export const MAX_STRUCK_SHIFT_SEC = 0.07;
+/** How far the audio attack may be from that key time (s). */
+const STRUCK_REACH_SEC = 0.03;
+/** Loose strikes are not squeezed closer together than this (s). */
+const MIN_STRUCK_GAP_SEC = 0.11;
 /** Furthest a drawn beat line may move to stay under its notes. */
 const MAX_BEAT_SHIFT_SEC = 0.025;
 
@@ -128,13 +140,27 @@ export function placeOnAttacks(
   const reach = Math.min(MAX_SHIFT_SEC, sixteenth * 0.45);
 
   const times = strikes.map((s) => {
+    if (s.at !== undefined) {
+      const heard = findAttack(env, s.at, STRUCK_REACH_SEC, s.at) ?? s.at;
+      const near = Math.max(s.at - STRUCK_REACH_SEC, Math.min(s.at + STRUCK_REACH_SEC, heard));
+      return Math.max(0, Math.max(s.t - MAX_STRUCK_SHIFT_SEC, Math.min(s.t + MAX_STRUCK_SHIFT_SEC, near)));
+    }
     const hint = nearest(onsets, s.t, reach + 0.01);
     const found = findAttack(env, s.t, reach, hint) ?? hint ?? s.t;
     return Math.max(0, Math.max(s.t - reach, Math.min(s.t + reach, found)));
   });
   // Two strikes squeezed together would be harder than the music: keep the grid.
-  for (let i = 1; i < times.length; i++) {
-    if (times[i] - times[i - 1] < sixteenth * 0.6) {
+  // Going back to the grid can crowd the neighbour, so loose strikes are
+  // checked until nothing moves.
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (let i = 1; i < times.length; i++) {
+      const loose = strikes[i].at !== undefined;
+      const floor = loose
+        ? Math.min(strikes[i].t - strikes[i - 1].t, Math.max(sixteenth * 0.6, MIN_STRUCK_GAP_SEC))
+        : sixteenth * 0.6;
+      if (times[i] - times[i - 1] >= floor - 1e-9) continue;
+      if (loose && (times[i] !== strikes[i].t || times[i - 1] !== strikes[i - 1].t)) moved = true;
       times[i] = strikes[i].t;
       times[i - 1] = strikes[i - 1].t;
     }
@@ -145,9 +171,13 @@ export function placeOnAttacks(
     if (len > 0) {
       // A sustain keeps its release point, and still clears the next note.
       len = s.t + s.len - times[i];
+      // Struck ahead of its line: the key was released that much sooner too.
+      if (s.at !== undefined) len = Math.min(len, s.len);
       // Notes tapped by the other thumb do not end a sustain; the one after them does.
       const after = i + 1 + (s.over ?? 0);
-      if (after < strikes.length) len = Math.min(len, times[after] - times[i] - grid.period * 0.25);
+      // A piano chord takes both thumbs, so it keeps its longer rest.
+      const rest = s.at !== undefined && s.chord ? 0.5 : 0.25;
+      if (after < strikes.length) len = Math.min(len, times[after] - times[i] - grid.period * rest);
       len = Math.max(0, len);
     }
     return { ...s, t: times[i], len };
