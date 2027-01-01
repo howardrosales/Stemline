@@ -11,7 +11,8 @@
 import { SPATIAL_STEM_ORDER, StemId } from '../types';
 import { Rgb, STEM_THEMES, rgba } from './atmosphere';
 import type { HighwayGeometry } from './geometry';
-import { Mood, StageLayout, roadHalfAt } from './stageModel';
+import { Mood, StageLayout, roadHalfAt, vanishingY } from './stageModel';
+import { paintVenue, softEllipse } from './venueArt';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -29,21 +30,6 @@ interface Brush {
   tint: Rgb;
   /** Trim colour: gold once this part has been mastered on this song. */
   trim: Rgb;
-}
-
-/** A soft ellipse of light that reaches nothing at its own edge. */
-function softEllipse(ctx: Ctx, x: number, y: number, rx: number, ry: number, color: Rgb, alpha: number): void {
-  if (rx <= 0 || ry <= 0) return;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(rx, ry);
-  const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-  grad.addColorStop(0, rgba(color, alpha));
-  grad.addColorStop(0.5, rgba(color, alpha * 0.45));
-  grad.addColorStop(1, rgba(color, 0));
-  ctx.fillStyle = grad;
-  ctx.fillRect(-1, -1, 2, 2);
-  ctx.restore();
 }
 
 function box(ctx: Ctx, x: number, y: number, w: number, h: number, r: number): void {
@@ -87,6 +73,43 @@ function speaker(b: Brush, x: number, y: number, r: number): void {
   ctx.fill();
 }
 
+/** How far back a cabinet goes, as a share of the way to the vanishing point. */
+const CAB_DEPTH = 0.07;
+
+/**
+ * The side and top of a box whose front is at (x, y, w, h), seen from the
+ * player's eye, so the gear stands on the stage instead of lying flat on it.
+ * Draw it before the front.
+ */
+function solid(b: Brush, x: number, y: number, w: number, h: number, side: string, top: string): void {
+  const { ctx, g, lit, trim } = b;
+  const vx = g.centerX;
+  const vy = vanishingY(g);
+  const bx = (px: number) => px + (vx - px) * CAB_DEPTH;
+  const by = (py: number) => py + (vy - py) * CAB_DEPTH;
+  const face = (points: readonly number[], fill: string) => {
+    ctx.beginPath();
+    ctx.moveTo(points[0], points[1]);
+    for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgba(trim, lit ? 0.4 : 0.09);
+    ctx.stroke();
+  };
+  // Only the side turned toward the middle of the room can be seen.
+  const edge = x + w < vx ? x + w : x > vx ? x : null;
+  if (edge !== null) face([edge, y, bx(edge), by(y), bx(edge), by(y + h), edge, y + h], side);
+  if (y > vy) face([x, y, x + w, y, bx(x + w), by(y), bx(x), by(y)], top);
+}
+
+/** The light a cabinet's top edge catches. */
+function catchLight(b: Brush, x: number, y: number, w: number): void {
+  b.ctx.fillStyle = rgba(b.lit ? STEM_THEMES.guitar.line : b.tint, b.lit ? 0.5 : 0.1);
+  b.ctx.fillRect(x + w * 0.08, y + 1, w * 0.84, 1);
+}
+
 // ---- Amp Wall (guitar) -----------------------------------------------------
 
 function paintAmpWall(b: Brush): void {
@@ -103,22 +126,27 @@ function paintAmpWall(b: Brush): void {
     const mid = g.centerX + side * (s.column + inner * 0.4);
     if (lit) softEllipse(ctx, mid, s.stageY - room * 0.34, inner * 0.64, room * 0.7, tint, 0.5);
 
-    for (let col = 0; col * (cab + gap) < inner; col++) {
+    // Outermost first: a neighbour's front hides the side it would hide in life.
+    const columns = Math.ceil(inner / (cab + gap));
+    for (let col = columns - 1; col >= 0; col--) {
       const x = side < 0 ? inner - (col + 1) * (cab + gap) + gap : g.w - inner + col * (cab + gap);
       const stack = heights[col % heights.length];
       for (let i = 0; i < stack; i++) {
         const y = floor - (i + 1) * cab - i * gap;
+        solid(b, x, y, cab, cab, lit ? '#2A1508' : '#08070A', lit ? '#6B3A17' : '#15131A');
         ctx.fillStyle = lit ? '#48260F' : '#0D0C10';
         box(ctx, x, y, cab, cab, 4 * u);
         ctx.fill();
         ctx.lineWidth = Math.max(1, 1.6 * u);
         ctx.strokeStyle = rgba(trim, lit ? 0.7 : 0.12);
         ctx.stroke();
+        catchLight(b, x, y, cab);
         speaker(b, x + cab / 2, y + cab / 2, cab * 0.34);
       }
       // The head on top, with its lamps.
       const headH = cab * 0.3;
       const top = floor - stack * cab - (stack - 1) * gap - headH - gap;
+      solid(b, x + cab * 0.04, top, cab * 0.92, headH, lit ? '#341C0A' : '#09080B', lit ? '#7E461B' : '#18161D');
       ctx.fillStyle = lit ? '#5C3314' : '#0F0E12';
       box(ctx, x + cab * 0.04, top, cab * 0.92, headH, 3 * u);
       ctx.fill();
@@ -341,10 +369,10 @@ function paintFloor(b: Brush): void {
   const { w, h, centerX } = g;
   const top = s.stageY;
 
-  // Boards running toward the riser.
+  // Boards running toward the riser, on the same lines as the floor beneath.
   ctx.strokeStyle = rgba(tint, lit ? 0.24 : 0.06);
   ctx.lineWidth = Math.max(1, 1.5 * u);
-  const vanishY = s.horizon;
+  const vanishY = vanishingY(g);
   for (let i = -9; i <= 9; i++) {
     const x = centerX + (i / 9) * w * 1.25;
     const t = (top - vanishY) / Math.max(1, h - vanishY);
@@ -373,16 +401,27 @@ function paintFloor(b: Brush): void {
         ctx.stroke();
       }
     }
-    for (let i = 0; ; i++) {
+    // Outermost first, as with the amps.
+    let count = 0;
+    while (count < 3) {
+      const x = centerX + side * (inner + count * (size + 5 * u));
+      if (side < 0 ? x <= size * 0.35 : x >= w - size * 0.35) break;
+      count++;
+    }
+    for (let i = count - 1; i >= 0; i--) {
       const x = centerX + side * (inner + i * (size + 5 * u));
       const left = side < 0 ? x - size : x;
-      if (i > 2 || (side < 0 ? x <= size * 0.35 : x >= w - size * 0.35)) break;
+      // The cabinet's shadow, and its colour lying in the varnish below it.
+      if (!lit) softEllipse(ctx, left + size / 2, base, size * 0.7, size * 0.16, [0, 0, 0], 0.75);
+      else softEllipse(ctx, left + size / 2, base + size * 0.3, size * 0.4, size * 0.6, tint, 0.4);
+      solid(b, left, base - size, size, size, lit ? '#17123B' : '#08070C', lit ? '#3D329A' : '#15131F');
       ctx.fillStyle = lit ? '#29206A' : '#0C0B12';
       box(ctx, left, base - size, size, size, 5 * u);
       ctx.fill();
       ctx.strokeStyle = rgba(trim, lit ? 0.75 : 0.12);
       ctx.lineWidth = Math.max(1, 1.6 * u);
       ctx.stroke();
+      catchLight(b, left, base - size, size);
       speaker(b, left + size / 2, base - size / 2, size * 0.37);
     }
   }
@@ -407,7 +446,7 @@ export function paintStage(
   gold: GoldZones,
   lit: boolean
 ): void {
-  const { w, h, centerX } = g;
+  const { w, h } = g;
   if (!lit) {
     const at = Math.max(0.05, Math.min(0.9, s.stageY / h));
     const sky = ctx.createLinearGradient(0, 0, 0, h);
@@ -416,14 +455,7 @@ export function paintStage(
     sky.addColorStop(1, mood.sky[2]);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
-    // One house light, behind the riser.
-    softEllipse(ctx, centerX, s.horizon, w * 0.55, h * 0.36, mood.house, 0.2);
-    // Curtain folds on the back wall, so the room reads as a room.
-    const fold = Math.max(28, 54 * s.unit);
-    ctx.fillStyle = 'rgba(0,0,0,0.2)';
-    for (let x = (centerX % fold) - fold; x < w; x += fold) ctx.fillRect(x, 0, fold * 0.45, s.stageY);
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.fillRect(0, s.stageY, w, h - s.stageY);
+    paintVenue(ctx, g, s, mood);
   }
 
   for (const stem of SPATIAL_STEM_ORDER) {

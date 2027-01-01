@@ -76,6 +76,29 @@ export function roadHalfAt(g: HighwayGeometry, y: number): number {
   return g.topHalfW + Math.max(0, (y - g.topY) / g.depthSpan) * g.halfWDiff;
 }
 
+/** The screen row where the road's edges would meet: the room's eye level. */
+export function vanishingY(g: HighwayGeometry): number {
+  return g.topY - (g.topHalfW * g.depthSpan) / Math.max(1, g.halfWDiff);
+}
+
+export interface Arch {
+  /** Half-width and height of a half ellipse standing on the floor line, at centerX. */
+  rx: number;
+  ry: number;
+}
+
+/** The lighting arches behind the stage, farthest (smallest) first. */
+export function venueArches(g: HighwayGeometry, s: StageLayout): Arch[] {
+  const tall = Math.max(40, s.stageY - s.trussY * 0.5);
+  return (
+    [
+      [1.18, 0.23, 0.6],
+      [1.65, 0.37, 0.8],
+      [2.25, 0.52, 1],
+    ] as const
+  ).map(([col, wide, high]) => ({ rx: Math.max(s.column * col, g.w * wide), ry: tall * high }));
+}
+
 export function stageLayout(g: HighwayGeometry): StageLayout {
   const { w, h, centerX } = g;
   const unit = clamp(Math.min(w, h) / 720, 0.55, 1.4);
@@ -172,4 +195,13 @@ export function songMood(song: Pick<HighwaySong, 'bpm' | 'duration' | 'stems'>):
   const busy = clamp((perPart / Math.max(1, song.duration) - 0.5) / 2.5, 0, 1);
   const energy = pace * 0.7 + busy * 0.3;
   return MOODS[energy < 0.28 ? 0 : energy < 0.46 ? 1 : energy < 0.68 ? 2 : 3];
+}
+
+/**
+ * How hard a mood's house colour may be pushed: pale colours (Arena, Club
+ * Night) would turn to milk at the strength a deep blue needs.
+ */
+export function moodGain(mood: Mood): number {
+  const [r, g, b] = mood.house;
+  return clamp(130 / (0.2126 * r + 0.7152 * g + 0.0722 * b), 0.62, 1);
 }

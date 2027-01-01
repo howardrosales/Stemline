@@ -25,7 +25,7 @@ import { Track } from './paint/track';
 import { VisualClock } from './paint/visualClock';
 import { warmCanvas } from './paint/warmup';
 import type { RenderFrameSnapshot } from './protocol';
-import { IDLE_ROAD, RoadImpact } from './roadProgress';
+import { IDLE_ROAD, MAX_ROAD_LEVEL, RoadImpact } from './roadProgress';
 import type { RoadSong } from './roadStyle';
 import type { SongRenderIndex } from './sceneBuilder';
 import { MOODS, zoneTargets } from './stageModel';
@@ -382,7 +382,13 @@ export class HighwayPainter {
 
     // The menu preview always shows an idle stage, not the last run's.
     const road = isTitle ? IDLE_ROAD : (snap.road ?? IDLE_ROAD);
-    this.stage.update(dt, stem, zoneTargets(stem, road.locked, road.fullBand, this.zoneGoals), motion);
+    this.stage.update(
+      dt,
+      stem,
+      zoneTargets(stem, road.locked, road.fullBand, this.zoneGoals),
+      motion,
+      road.level / MAX_ROAD_LEVEL
+    );
     this.road.setSignals(road);
     this.road.update(dt, motion);
 

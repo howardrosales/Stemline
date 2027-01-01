@@ -3,7 +3,7 @@
  * spotlights point, and the wash of the part being played.
  *
  * Budget: one full-screen copy, the lit zones copied on top, and a few sprite
- * blits. Nothing is allocated per frame, no shadowBlur or filters, no strobing.
+ * blits (the room's air is in venueAir.ts). Nothing is allocated per frame, no shadowBlur or filters, no strobing.
  */
 import { SPATIAL_STEM_ORDER, StemId } from '../types';
 import { STEM_THEMES, rgba } from './atmosphere';
@@ -11,12 +11,15 @@ import type { HighwayGeometry } from './geometry';
 import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx } from './paint/canvas';
 import { GoldZones, paintStage } from './stageArt';
 import { Mood, StageLayout, stageLayout } from './stageModel';
+import { VenueAir } from './venueAir';
 
 const TAU = Math.PI * 2;
 /** How fast a zone brightens or dims, per second. */
 const ZONE_EASE = 7;
 /** How fast the spotlights travel to a new zone, per second. */
 const AIM_EASE = 6;
+/** How fast the room follows the run's build, per second. */
+const ENERGY_EASE = 1.6;
 
 export interface ShowFrame {
   stem: StemId;
@@ -42,15 +45,22 @@ export class StageShow {
   private primed = false;
   private flash = 0;
   private sprites = new Map<string, AnyCanvas>();
+  private air: VenueAir;
+  private mood: Mood | null = null;
+  private energy = 0;
+  private energyGoal = 0;
   /** Set when the device cannot hold frame rate: drops the extra beams. */
   lowDetail = false;
 
-  constructor(private createSurface: SurfaceFactory) {}
+  constructor(private createSurface: SurfaceFactory) {
+    this.air = new VenueAir(createSurface);
+  }
 
   /** Marks the painted layers stale, so they are repainted when next needed. */
   invalidate(): void {
     this.key = '';
     this.sprites.clear();
+    this.air.invalidate();
   }
 
   dispose(): void {
@@ -66,7 +76,7 @@ export class StageShow {
 
   /** A zone or a spotlight is still on its way. */
   get busy(): boolean {
-    if (this.flash > 0) return true;
+    if (this.flash > 0 || this.energy !== this.energyGoal) return true;
     for (let i = 0; i < this.level.length; i++) {
       if (this.level[i] !== this.target[i]) return true;
     }
@@ -103,6 +113,7 @@ export class StageShow {
     if (!this.key || this.layout?.stageY !== layout.stageY) this.primed = false;
     this.key = key;
     this.layout = layout;
+    this.mood = mood;
     dark.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
     paintStage(dark, g, layout, mood, gold, false);
     lit.setTransform(1, 0, 0, 1, 0, 0);
@@ -112,7 +123,10 @@ export class StageShow {
   }
 
   /** Moves the lights toward `targets` (see zoneTargets). */
-  update(dt: number, stem: StemId, targets: readonly number[], motion: boolean): void {
+  update(dt: number, stem: StemId, targets: readonly number[], motion: boolean, energy = 0): void {
+    this.energyGoal = energy;
+    this.energy += (energy - this.energy) * (motion ? 1 - Math.exp(-dt * ENERGY_EASE) : 1);
+    if (Math.abs(energy - this.energy) < 0.006) this.energy = energy;
     const goal = this.layout?.aim[stem] ?? null;
     this.aimGoal = goal;
     this.target.set(targets);
@@ -231,7 +245,18 @@ export class StageShow {
       }
     }
 
-    // 2. The wash and the two spotlights on the part being played.
+    // 2. The air of the room, over the gear and under the spotlights.
+    if (this.mood) {
+      this.air.draw(ctx, g, layout, this.mood, {
+        clock,
+        pulse,
+        energy: this.energy,
+        presence,
+        lowDetail: this.lowDetail,
+      });
+    }
+
+    // 3. The wash and the two spotlights on the part being played.
     const [ax, ay, bx, by] = this.aim;
     const u = layout.unit;
     const pool = this.pool(stem);
@@ -251,7 +276,7 @@ export class StageShow {
       this.shine(ctx, this.beam(stem), from, lampY, x + sway * dir, y, spot * 0.9, (0.8 + 0.2 * pulse) * presence);
     }
 
-    // 3. Full band: every zone gets its own beam.
+    // 4. Full band: every zone gets its own beam.
     if (fullBand && !this.lowDetail) {
       const swing = motion ? Math.sin(clock * 1.1) : 0;
       for (let i = 0; i < SPATIAL_STEM_ORDER.length; i++) {
