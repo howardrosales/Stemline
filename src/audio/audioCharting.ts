@@ -34,13 +34,17 @@ async function decodeMono(source: AudioSourceData): Promise<Float32Array> {
   const mono = new Float32Array(audio.length);
   const pause = createSlicer();
   const channels = audio.numberOfChannels;
-  for (let c = 0; c < channels; c++) {
-    const data = audio.getChannelData(c);
-    for (let start = 0; start < mono.length; start += MIX_CHUNK) {
-      const end = Math.min(mono.length, start + MIX_CHUNK);
-      for (let i = start; i < end; i++) mono[i] += data[i] / channels;
-      await pause();
+  const data = Array.from({ length: channels }, (_, c) => audio.getChannelData(c));
+  // Stereo (the usual case) is mixed in one pass: the same result in half the work.
+  const [left, right] = data;
+  for (let start = 0; start < mono.length; start += MIX_CHUNK) {
+    const end = Math.min(mono.length, start + MIX_CHUNK);
+    if (channels === 2) {
+      for (let i = start; i < end; i++) mono[i] = (left[i] + right[i]) * 0.5;
+    } else {
+      for (const channel of data) for (let i = start; i < end; i++) mono[i] += channel[i] / channels;
     }
+    await pause();
   }
   return mono;
 }

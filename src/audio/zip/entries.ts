@@ -47,26 +47,35 @@ export async function extractEntryBytes(
     return rawBuf;
   }
 
-  if (entry.method === 8) {
-    if (typeof DecompressionStream === 'undefined') {
-      throw new Error('Deflated ZIP entries are not supported in this runtime.');
-    }
-    const stream = new Blob([rawBuf]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Response(stream).arrayBuffer();
-  }
+  if (entry.method === 8) return inflate(new Blob([rawBuf])).arrayBuffer();
 
-  throw new Error(`Unsupported ZIP compression method (${entry.method}) for "${entry.name}".`);
+  throw unsupported(entry);
+}
+
+function unsupported(entry: ZipEntry): Error {
+  return new Error(`Unsupported ZIP compression method (${entry.method}) for "${entry.name}".`);
+}
+
+function inflate(compressed: Blob): Response {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('Deflated ZIP entries are not supported in this runtime.');
+  }
+  return new Response(compressed.stream().pipeThrough(new DecompressionStream('deflate-raw')));
 }
 
 export async function extractEntryAudioSource(
   source: AudioSourceData,
   entry: ZipEntry
 ): Promise<AudioSourceData> {
-  if (source instanceof Blob && entry.method === 0) {
-    // Zero-copy Blob slice: keeps huge multi-song batch ZIPs off the JS heap!
-    const { dataStart, dataEnd } = await resolveDataRange(source, entry);
-    return source.slice(dataStart, dataEnd);
-  }
-  // For ArrayBuffer sources or deflated entries, return an independent ArrayBuffer
-  return extractEntryBytes(source, entry);
+  // For ArrayBuffer sources, return an independent ArrayBuffer.
+  if (!(source instanceof Blob)) return extractEntryBytes(source, entry);
+
+  const { dataStart, dataEnd } = await resolveDataRange(source, entry);
+  const slice = source.slice(dataStart, dataEnd);
+  // Zero-copy Blob slice: keeps huge multi-song batch ZIPs off the JS heap!
+  if (entry.method === 0) return slice;
+  // Re-zipped with compression: inflate as a stream into a Blob, which the
+  // browser can keep out of the JS heap, instead of holding every song in memory.
+  if (entry.method === 8) return inflate(slice).blob();
+  throw unsupported(entry);
 }

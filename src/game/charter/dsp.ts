@@ -4,36 +4,80 @@ export const SR = 22050;
 export const HOP = 256;
 export const FPS = SR / HOP;
 
-export function fft(re: Float32Array, im: Float32Array): void {
-  const n = re.length;
+/** Swap pairs and twiddle factors for one FFT size, worked out once. */
+interface FftPlan {
+  /** Index pairs to swap for the bit-reversed order. */
+  swaps: Uint32Array;
+  /** Twiddles of every stage, back to back: a stage of `len` starts at `len / 2 - 1`. */
+  wr: Float64Array;
+  wi: Float64Array;
+}
+
+const plans = new Map<number, FftPlan>();
+
+function plan(n: number): FftPlan {
+  let made = plans.get(n);
+  if (made) return made;
+  const swaps: number[] = [];
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
     for (; j & bit; bit >>= 1) j ^= bit;
     j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-      [im[i], im[j]] = [im[j], im[i]];
-    }
+    if (i < j) swaps.push(i, j);
   }
+  const wr = new Float64Array(Math.max(0, n - 1));
+  const wi = new Float64Array(Math.max(0, n - 1));
   for (let len = 2; len <= n; len <<= 1) {
     const ang = (-2 * Math.PI) / len;
-    const wr = Math.cos(ang);
-    const wi = Math.sin(ang);
+    const stepR = Math.cos(ang);
+    const stepI = Math.sin(ang);
+    let cr = 1;
+    let ci = 0;
+    // Built by repeated multiplication, not cos/sin per step: saved charts were
+    // made with these exact values.
+    for (let k = 0, at = len / 2 - 1; k < len / 2; k++, at++) {
+      wr[at] = cr;
+      wi[at] = ci;
+      const next = cr * stepR - ci * stepI;
+      ci = cr * stepI + ci * stepR;
+      cr = next;
+    }
+  }
+  made = { swaps: Uint32Array.from(swaps), wr, wi };
+  plans.set(n, made);
+  return made;
+}
+
+/** In-place radix-2 FFT. The length must be a power of two. */
+export function fft(re: Float32Array, im: Float32Array): void {
+  const n = re.length;
+  const { swaps, wr, wi } = plan(n);
+  for (let s = 0; s < swaps.length; s += 2) {
+    const i = swaps[s];
+    const j = swaps[s + 1];
+    const r = re[i];
+    re[i] = re[j];
+    re[j] = r;
+    const m = im[i];
+    im[i] = im[j];
+    im[j] = m;
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
     for (let i = 0; i < n; i += len) {
-      let cr = 1;
-      let ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const a = i + k;
-        const b = a + len / 2;
-        const tr = re[b] * cr - im[b] * ci;
-        const ti = re[b] * ci + im[b] * cr;
-        re[b] = re[a] - tr;
-        im[b] = im[a] - ti;
-        re[a] += tr;
-        im[a] += ti;
-        const next = cr * wr - ci * wi;
-        ci = cr * wi + ci * wr;
-        cr = next;
+      for (let a = i, b = i + half, w = half - 1; a < i + half; a++, b++, w++) {
+        const cr = wr[w];
+        const ci = wi[w];
+        const br = re[b];
+        const bi = im[b];
+        const tr = br * cr - bi * ci;
+        const ti = br * ci + bi * cr;
+        const ar = re[a];
+        const ai = im[a];
+        re[b] = ar - tr;
+        im[b] = ai - ti;
+        re[a] = ar + tr;
+        im[a] = ai + ti;
       }
     }
   }
@@ -115,30 +159,43 @@ export function analyse(pcm: Float32Array, band: Band = FULL_BAND, sparse = true
   const lo = Math.max(1, Math.round((band.lo * N) / SR));
   const hi = Math.min(N / 2 - 1, Math.round((band.hi * N) / SR));
   const pick = Math.round((band.pick * N) / SR);
+  // Three spectra, reused: the two before this frame and the one being made.
   const hist = [new Float32Array(N / 2), new Float32Array(N / 2)];
+  let mag = new Float32Array(N / 2);
   const re = new Float32Array(N);
   const im = new Float32Array(N);
 
   for (let f = 0; f < frames; f++) {
     // Frame centred on f * HOP so onset times need no window offset.
     const start = f * HOP - N / 2;
+    // The part of the window inside the file; the rest is silence.
+    const from = Math.max(0, -start);
+    const to = Math.min(N, pcm.length - start);
+    re.fill(0);
+    im.fill(0);
     let e = 0;
-    for (let i = 0; i < N; i++) {
-      const s = pcm[start + i] ?? 0;
+    for (let i = from; i < to; i++) {
+      const s = pcm[start + i];
       re[i] = s * win[i];
-      im[i] = 0;
       e += s * s;
     }
     rms[f] = Math.sqrt(e / N);
-    fft(re, im);
-    const mag = new Float32Array(N / 2);
-    for (let k = lo; k < hi; k++) mag[k] = Math.log1p(10 * Math.hypot(re[k], im[k]));
+    if (e === 0) {
+      // Digital silence, common in separated stems: its spectrum is all zero.
+      mag.fill(0);
+    } else {
+      fft(re, im);
+      // Same value as Math.hypot for these sizes, several times faster.
+      for (let k = lo; k < hi; k++) mag[k] = Math.log1p(10 * Math.sqrt(re[k] * re[k] + im[k] * im[k]));
+    }
     const prev = hist[f % 2];
     let d = 0;
     let h = 0;
     for (let k = lo; k < hi; k++) {
       // Max-filter across neighbour bins suppresses vibrato / bends.
-      const ref = Math.max(prev[k - 1], prev[k], prev[k + 1]);
+      let ref = prev[k - 1];
+      if (prev[k] > ref) ref = prev[k];
+      if (prev[k + 1] > ref) ref = prev[k + 1];
       if (mag[k] > ref) {
         d += mag[k] - ref;
         if (k >= pick) h += mag[k] - ref;
@@ -147,6 +204,7 @@ export function analyse(pcm: Float32Array, band: Band = FULL_BAND, sparse = true
     flux[f] = f > 1 ? d : 0;
     attack[f] = f > 1 ? h : 0;
     hist[f % 2] = mag;
+    mag = prev;
   }
 
   const loud = (sparse ? loudReference(rms) : Float32Array.from(rms).sort()[Math.floor(frames * 0.95)]) || 1e-6;

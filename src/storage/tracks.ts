@@ -119,11 +119,17 @@ export async function loadStoredTracks(): Promise<RealStemSongBundle[]> {
  * Materializes each uploaded bundle's audio sources into self-contained Blobs first,
  * then writes all records atomically into IndexedDB so tracks remain playable across reloads.
  */
-export async function saveStoredTracks(bundles: RealStemSongBundle[]): Promise<void> {
+export async function saveStoredTracks(
+  bundles: RealStemSongBundle[],
+  /**
+   * List position of the first bundle (higher sorts first). A batch saved one
+   * song at a time passes a falling number so it keeps its order after a reload.
+   */
+  firstCreatedAt = Date.now() * 1000
+): Promise<void> {
   if (bundles.length === 0) return;
 
   // Materialize Blobs BEFORE opening the IDB transaction to avoid auto-commit while awaiting.
-  const baseTime = Date.now() * 1000;
   // One file at a time, with the page given a turn: an import may finish mid-run.
   const pause = createSlicer();
   const records: StoredTrackRecord[] = [];
@@ -145,7 +151,7 @@ export async function saveStoredTracks(bundles: RealStemSongBundle[]): Promise<v
 
     records.push({
       id: bundle.song.id,
-      createdAt: baseTime - idx,
+      createdAt: firstCreatedAt - idx,
       song: bundle.song,
       audioBuffers,
       backingTracks: Object.keys(backingTracks).length ? backingTracks : undefined,

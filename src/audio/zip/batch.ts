@@ -1,7 +1,7 @@
 /** Reads a single-song or batch ZIP. */
 import { readAnalysisEntry } from './analysis';
 import { parseZipDirectory, parseZipDirectoryFromBlob } from './centralDirectory';
-import { extractEntryAudioSource, extractEntryBytes } from './entries';
+import { extractEntryAudioSource } from './entries';
 import { readBatchManifest } from './manifest';
 import { getBaseName, getDirName, humanizeSlug, isIgnorableEntry } from './paths';
 import { readStemAudio } from './stemFiles';
@@ -83,7 +83,8 @@ function nestedZipSong(
     title: humanizeSlug(zipBase) || 'Imported Track',
     fallbackError: 'Could not read nested ZIP.',
     load: async () => {
-      const inner = await extractEntryBytes(source, zipEntry);
+      // Stored inner ZIPs stay on disk, like any other stored entry.
+      const inner = await extractEntryAudioSource(source, zipEntry);
       const { songs, failed } = await extractStemlineBatchZip(inner, { fallbackTitle: zipBase });
       result.songs.push(...songs);
       result.failed.push(...failed);

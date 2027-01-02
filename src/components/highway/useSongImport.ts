@@ -3,6 +3,8 @@ import { importStemlineBatch } from '../../audio/bundleImport';
 import { saveStoredTracks } from '../../storage/tracks';
 import { addActivity, removeActivity, updateActivity } from '../../background/activity';
 import { beforeHeavyStep, createLock } from '../../background/pacing';
+import { keepScreenAwake } from '../../background/screenAwake';
+import type { RealStemSongBundle } from '../../model/bundle';
 import type { ImportOutcome } from '../../model/importOutcome';
 import type { BundleDecode } from './useBundleDecode';
 import type { EngineRefs } from './useEngineRefs';
@@ -79,6 +81,29 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
         if (cancelled) return { ok: false, message: 'Cancelled.' };
         updateActivity(task, { state: 'running', detail: 'Reading…', action: undefined });
 
+        // Each song is saved and listed as soon as it is charted: a batch cut
+        // short keeps those, and picking the same ZIP again adds only the rest.
+        const batchPosition = Date.now() * 1000;
+        const batchIds = new Set<string>();
+        let unsaved = 0;
+        const keepSong = async (bundle: RealStemSongBundle) => {
+          updateActivity(task, { detail: 'Saving…' });
+          await beforeHeavyStep();
+          try {
+            await saveStoredTracks([bundle], batchPosition - batchIds.size);
+          } catch {
+            unsaved += 1;
+          }
+          // New tracks go on top, in the batch's own order.
+          const list = importedRef.current;
+          const at = list.reduce((end, b, i) => (batchIds.has(b.song.id) ? i + 1 : end), 0);
+          batchIds.add(bundle.song.id);
+          const next = [...list.slice(0, at), bundle, ...list.slice(at)];
+          importedRef.current = next;
+          setImportedBundles(next);
+        };
+
+        const releaseScreen = keepScreenAwake();
         try {
           const {
             bundles: added,
@@ -95,7 +120,7 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
                 progress: total > 1 && step === 'charting' ? (current - 1) / total : null,
               });
             },
-            { existingTitles: importedRef.current.map((b) => b.song.title) }
+            { existingTitles: importedRef.current.map((b) => b.song.title), onSong: keepSong }
           );
 
           const skipped = duplicates.length > 0 ? countDuplicates(duplicates.length) : '';
@@ -113,20 +138,9 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
             return { ok: false, message };
           }
 
-          updateActivity(task, { detail: 'Saving…', progress: null });
-          await beforeHeavyStep();
-          let storageFull = false;
-          try {
-            await saveStoredTracks(added);
-          } catch {
-            storageFull = true;
-          }
-
-          const nextImported = [...added, ...importedRef.current];
-          importedRef.current = nextImported;
-          setImportedBundles(nextImported);
-
-          const parts = [`Saved ${added.length} ${added.length === 1 ? 'track' : 'tracks'}`];
+          const saved = added.length - unsaved;
+          const parts = [`Saved ${saved} ${saved === 1 ? 'track' : 'tracks'}`];
+          if (unsaved > 0) parts.push(`${unsaved} for this session only (storage full or blocked)`);
           if (skipped) parts.push(`${skipped} skipped`);
           if (failed.length > 0) parts.push(`${failed.length} failed`);
           const message = parts.join(' · ');
@@ -140,13 +154,14 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
             !statsOpenRef.current &&
             !playerOpenRef.current &&
             !document.hidden;
-          const first = added[0];
+          // One added early in the batch may have been deleted since.
+          const first = added.find((a) => importedRef.current.some((b) => b.song.id === a.song.id));
           updateActivity(task, {
-            title: added.length === 1 ? first.song.title : `${added.length} tracks`,
-            detail: storageFull ? 'Ready for this session, but browser storage is full or blocked.' : message,
-            state: storageFull ? 'error' : 'done',
+            title: added.length === 1 ? added[0].song.title : `${added.length} tracks`,
+            detail: saved === 0 ? 'Ready for this session, but browser storage is full or blocked.' : message,
+            state: unsaved > 0 ? 'error' : 'done',
             progress: null,
-            action: idle
+            action: idle || !first
               ? undefined
               : {
                   label: 'Preview',
@@ -160,12 +175,14 @@ export function useSongImport({ refs, screen, library, bundles, selection }: Son
                   },
                 },
           });
-          if (idle) await selectAndPreviewBundle(first, true);
+          if (idle && first) await selectAndPreviewBundle(first, true);
           return { ok: true, message };
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Could not read bundle.';
           updateActivity(task, { state: 'error', detail: msg, progress: null });
           return { ok: false, message: msg };
+        } finally {
+          releaseScreen();
         }
       });
     },

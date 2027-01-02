@@ -24,6 +24,11 @@ export interface BatchImportResult {
 export interface BatchImportOptions {
   /** Titles of already-uploaded tracks to ignore when duplicated in a new upload. */
   existingTitles?: Iterable<string>;
+  /**
+   * Called with each song as soon as it is charted, and awaited, so it can be
+   * saved before the next one starts. An interrupted batch then keeps what it finished.
+   */
+  onSong?: (bundle: RealStemSongBundle) => Promise<void>;
 }
 
 /**
@@ -148,6 +153,8 @@ export async function importStemlineBatch(
         failed.push(...extracted.failed);
 
         const totalSongs = extracted.songs.length;
+        // Several single-song ZIPs picked together count as one batch.
+        const perZip = totalSongs === 1 && zipFiles.length > 1;
         for (let sIdx = 0; sIdx < totalSongs; sIdx++) {
           const entry = extracted.songs[sIdx];
           const titleKey = normalizeTrackTitle(entry.title);
@@ -158,12 +165,13 @@ export async function importStemlineBatch(
 
           onProgress?.({
             phase: 'charting',
-            current: sIdx + 1,
-            total: totalSongs,
+            current: perZip ? zIdx + 1 : sIdx + 1,
+            total: perZip ? zipFiles.length : totalSongs,
             currentTitle: entry.title,
           });
           await yieldToMain();
 
+          let bundle: RealStemSongBundle;
           try {
             const { chart: carried, ...analysis } = entry.analysis;
             const song = await chartImportedSong(
@@ -173,19 +181,22 @@ export async function importStemlineBatch(
               entry.stemAudio,
               entry.backingTracks
             );
-            if (titleKey) seenTitles.add(titleKey);
-            bundles.push({
+            bundle = {
               song,
               audioBuffers: entry.stemAudio,
               backingTracks: entry.backingTracks,
               analysis,
-            });
+            };
           } catch (err) {
             failed.push({
               title: entry.title,
               error: err instanceof Error ? err.message : 'Failed to build chart.',
             });
+            continue;
           }
+          if (titleKey) seenTitles.add(titleKey);
+          bundles.push(bundle);
+          await options.onSong?.(bundle);
         }
       } catch (err) {
         failed.push({
@@ -258,9 +269,11 @@ export async function importStemlineBatch(
     stemAudio,
     backingTracks
   );
+  const bundle = { song, audioBuffers: stemAudio, backingTracks, analysis: plain };
+  await options.onSong?.(bundle);
   onProgress?.({ phase: 'done', current: 1, total: 1, currentTitle: title });
   return {
-    bundles: [{ song, audioBuffers: stemAudio, backingTracks, analysis: plain }],
+    bundles: [bundle],
     failed: [],
     duplicates: [],
   };
