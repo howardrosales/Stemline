@@ -416,13 +416,14 @@ export class HighwayRenderer {
     }
   }
 
-  flare(): void {
+  /** A swell of light on one stem's zone, or on the whole stage. */
+  flare(stem?: StemId): void {
     if (!this.motion) return;
     this.needsWakeDraw = true;
     if (this.worker) {
-      this.worker.postMessage({ type: 'flare' } satisfies WorkerInMessage);
+      this.worker.postMessage({ type: 'flare', stem } satisfies WorkerInMessage);
     } else {
-      this.painter?.flare();
+      this.painter?.flare(stem);
     }
   }
 

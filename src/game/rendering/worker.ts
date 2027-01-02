@@ -158,7 +158,7 @@ scope.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
       break;
     case 'flare': {
       if (!painter) return;
-      painter.flare();
+      painter.flare(msg.stem);
       ensureLoop();
       break;
     }

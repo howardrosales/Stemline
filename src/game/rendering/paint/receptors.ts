@@ -5,6 +5,7 @@ import { LANE_PALETTE, darkRgba, laneRgba, whiteRgba } from '../palette';
 import { AnyCanvasCtx, strokeSegment } from './canvas';
 import { KERB_IN } from './edge';
 import type { LaneEffects } from './effects';
+import { drawPadCore, drawPadHalo } from './padLight';
 import {
   drawDrumBody,
   drawReceptorFace,
@@ -13,6 +14,7 @@ import {
   receptorPath,
   setReceptorShape,
 } from './receptorFace';
+import { DRUM_CHROME } from './drumShape';
 
 /** The unlit pad: gunmetal, matte, dark wood, black lacquer. */
 const RECEPTOR_BASE: Record<StemId, string> = {
@@ -114,6 +116,12 @@ export function drawJudgmentLine(
     ctx.stroke();
 
     drawReceptorFace(ctx, part, shape, midHalf, pressed, u, laneRgba(i, receptorStrokeBase * 0.85));
+
+    // A press or a fresh hit lights the pad in its own outline.
+    if (pressed || glow > 0.08) {
+      drawPadHalo(ctx, part, shape, i, pressed ? Math.max(0.7, glow) : glow, u);
+      if (pressed) drawPadCore(ctx, part, shape, i, 0.22);
+    }
   }
 }
 
@@ -137,9 +145,18 @@ export function drawReceptorRims(
     if ((laneMask & (1 << i)) === 0) continue;
     const pressed = (pressedMask & (1 << i)) !== 0;
     receptorPath(ctx, part, setReceptorShape(rimShape, g, layout, i, pressed, 0));
-    ctx.strokeStyle = darkRgba(0.85);
-    ctx.lineWidth = Math.max(3, 5 * u);
-    ctx.stroke();
+    // A drum keeps its chrome hoop; a dark band here would paint it out.
+    if (part !== 'drums') {
+      ctx.strokeStyle = darkRgba(0.85);
+      ctx.lineWidth = Math.max(3, 5 * u);
+      ctx.stroke();
+    } else {
+      receptorPath(ctx, part, setReceptorShape(rimShape, g, layout, i, pressed, 0, 1));
+      ctx.strokeStyle = DRUM_CHROME;
+      ctx.lineWidth = Math.max(1.6, 2.6 * u);
+      ctx.stroke();
+      receptorPath(ctx, part, setReceptorShape(rimShape, g, layout, i, pressed, 0));
+    }
     ctx.strokeStyle = pressed ? LANE_PALETTE[i].tailCap : laneRgba(i, 1);
     ctx.lineWidth = Math.max(1.2, 2 * u);
     ctx.stroke();

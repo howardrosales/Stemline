@@ -44,6 +44,8 @@ export class StageShow {
   private aimGoal: readonly number[] | null = null;
   private primed = false;
   private flash = 0;
+  /** Bit i set = SPATIAL_STEM_ORDER[i] takes part in the swell. */
+  private flashZones = 0;
   private sprites = new Map<string, AnyCanvas>();
   private air: VenueAir;
   private mood: Mood | null = null;
@@ -69,8 +71,16 @@ export class StageShow {
     this.key = '';
   }
 
-  /** A swell of light across the whole stage (stem locked / full band). */
-  flare(): void {
+  /**
+   * A swell of light: on one stem's zone when it locks, across the whole stage
+   * (full band, end of a run) when no stem is named.
+   */
+  flare(stem?: StemId): void {
+    // A swell already on its way keeps the zones it has.
+    if (this.flash <= 0) this.flashZones = 0;
+    this.flashZones |= stem
+      ? 1 << SPATIAL_STEM_ORDER.indexOf(stem)
+      : (1 << SPATIAL_STEM_ORDER.length) - 1;
     this.flash = 1;
   }
 
@@ -231,7 +241,8 @@ export class StageShow {
       const level = this.level[i];
       const breathe = level > 0.5 ? 0.9 + 0.1 * pulse : 1;
       const muted = SPATIAL_STEM_ORDER[i] === stem ? presence : 1;
-      const alpha = Math.min(1, level * breathe * muted + this.flash * 0.45);
+      const swell = (this.flashZones >> i) & 1 ? this.flash * 0.45 : 0;
+      const alpha = Math.min(1, level * breathe * muted + swell);
       if (alpha <= 0.004) continue;
       ctx.globalAlpha = alpha;
       for (const r of layout.zones[SPATIAL_STEM_ORDER[i]]) {

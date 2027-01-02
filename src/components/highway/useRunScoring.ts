@@ -74,7 +74,9 @@ export function useRunScoring({ session, rendererRef }: EngineRefs) {
       } else {
         hudRef.current?.callout(`${STEM_LABELS[callout.stem]} lock lost`, '#FF8A7C');
       }
-      if (callout.kind !== 'break') rendererRef.current?.flare();
+      // A lock lights only its own zone; the full band lights the room.
+      if (callout.kind === 'lock') rendererRef.current?.flare(callout.stem);
+      else if (callout.kind === 'fullband') rendererRef.current?.flare();
     },
     [rendererRef]
   );

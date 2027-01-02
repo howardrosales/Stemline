@@ -8,7 +8,8 @@ import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { laneRgba, whiteRgba } from '../palette';
 import { AnyCanvasCtx } from './canvas';
 import { drumHeadPath } from './drumShape';
-import { emptyReceptorShape, receptorPath } from './receptorFace';
+import { drawPadCore, drawPadHalo } from './padLight';
+import { emptyReceptorShape, receptorPath, setReceptorShape } from './receptorFace';
 
 interface Particle {
   active: boolean;
@@ -169,11 +170,12 @@ export class LaneEffects {
     }
   }
 
-  /** A thin spray off each end of a sustain's blade. */
+  /** A thin spray off each side of a held pad. */
   spray(g: HighwayGeometry, layout: LaneLayoutCache, lane: number): void {
     for (let side = -1; side <= 1; side += 2) {
       const p = this.claimParticle();
-      p.x = layout.judgeCenters[lane] + side * layout.judgeLaneW * (0.3 + Math.random() * 0.16);
+      const padHalf = (layout.receptorBackHalfW + layout.receptorFrontHalfW) / 2;
+      p.x = layout.judgeCenters[lane] + side * padHalf * (0.88 + Math.random() * 0.2);
       p.y = g.judgeY;
       p.vx = side * (60 + Math.random() * 150) * Math.max(0.6, g.unitScale);
       p.vy = -(60 + Math.random() * 190) * Math.max(0.6, g.unitScale);
@@ -265,26 +267,10 @@ export class LaneEffects {
       ctx.lineWidth = Math.max(1.0, 3.0 * inv * u);
       ctx.stroke();
 
-      // Impact: the judgement line itself flares in the struck lane.
-      const half = layout.judgeLaneW * (0.3 + 0.18 * eased);
-      const cx = layout.judgeCenters[r.lane] ?? g.centerX;
-      const thick = (2 + 7 * inv) * u;
-      ctx.globalCompositeOperation = 'lighter';
-      if (part === 'drums') {
-        // A struck head: a round flash that closes in as it fades.
-        drumHeadPath(ctx, cx, g.judgeY, half, thick * 1.8);
-        ctx.fillStyle = laneRgba(r.lane, inv * 0.6);
-        ctx.fill();
-        drumHeadPath(ctx, cx, g.judgeY, half * 0.5, thick * 0.8);
-        ctx.fillStyle = whiteRgba(inv * inv * 0.8);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = laneRgba(r.lane, inv * 0.7);
-        ctx.fillRect(cx - half, g.judgeY - thick, half * 2, thick * 2);
-        ctx.fillStyle = whiteRgba(inv * inv);
-        ctx.fillRect(cx - half, g.judgeY - thick * 0.25, half * 2, thick * 0.5);
-      }
-      ctx.globalCompositeOperation = 'source-over';
+      // Impact: the struck pad flashes, in its own outline.
+      setReceptorShape(shape, g, layout, r.lane, false, this.receptorPop[r.lane]);
+      drawPadCore(ctx, part, shape, r.lane, inv);
+      drawPadHalo(ctx, part, shape, r.lane, inv * inv, u);
     }
   }
 

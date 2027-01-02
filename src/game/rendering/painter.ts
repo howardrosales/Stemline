@@ -1,6 +1,6 @@
 import { getLookaheadSec } from '../engine';
 import { FlowKeys, flowAt } from '../flow';
-import { GamePhase, SPATIAL_STEM_ORDER } from '../types';
+import { GamePhase, SPATIAL_STEM_ORDER, StemId } from '../types';
 import { Footlights } from './footlights';
 import { HighwayGeometry, LaneLayoutCache, computeGeometry, computeLaneLayout } from './geometry';
 import { HoldFx } from './holdFx';
@@ -273,9 +273,9 @@ export class HighwayPainter {
     if (this.effects.showTiming(deltaSec, isMiss)) this.dirty = true;
   }
 
-  flare(): void {
+  flare(stem?: StemId): void {
     this.dirty = true;
-    this.stage.flare();
+    this.stage.flare(stem);
   }
 
   // ---- Scheduling ----------------------------------------------------------

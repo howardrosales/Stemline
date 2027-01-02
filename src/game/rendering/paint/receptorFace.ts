@@ -11,7 +11,7 @@
 import type { StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { bassPadPath } from './bassShape';
-import { pickPath } from './guitarShape';
+import { PICK_ASPECT, pickPath } from './guitarShape';
 import { pianoKeyPath } from './pianoShape';
 import type { AnyCanvasCtx } from './canvas';
 import {
@@ -130,6 +130,14 @@ export function guitarPadPick(s: ReceptorShape) {
     // A touch wider than the pick that lands in it (0.305 of a lane).
     halfW: Math.max(1, (s.backHalfW + s.frontHalfW) * 0.44),
   };
+}
+
+/** The highest point of a pad's outline: a pick and a drum reach past `backY`. */
+export function padTop(part: StemId, s: ReceptorShape): number {
+  const cy = (s.backY + s.frontY) / 2;
+  if (part === 'drums') return cy - drumPadEllipse(s).ry;
+  if (part === 'guitar') return cy - (guitarPadPick(s).halfW * PICK_ASPECT) / 2;
+  return s.backY;
 }
 
 /** The pad's outline. Drums are round, bass a soft pad, guitar a pick, piano a key. */

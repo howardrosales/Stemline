@@ -75,7 +75,7 @@ export type WorkerInMessage =
   | { type: 'frame'; snapshot: RenderFrameSnapshot }
   | { type: 'burst'; lane: number }
   | { type: 'timing'; deltaSec: number; isMiss: boolean }
-  | { type: 'flare' }
+  | { type: 'flare'; stem?: StemId }
   | { type: 'stemMotion'; motion: StemMotionSet | null }
   | { type: 'roadSong'; song: RoadSong | null }
   | { type: 'impact'; impact: RoadImpact }

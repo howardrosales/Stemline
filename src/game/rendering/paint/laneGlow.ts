@@ -56,7 +56,8 @@ export class LaneGlowOverlays {
         column.addColorStop(0, 'rgba(0,0,0,0)');
         column.addColorStop(judgeStop * 0.55, laneRgba(i, 0.35));
         column.addColorStop(judgeStop, laneRgba(i, 1.0));
-        column.addColorStop(1, laneRgba(i, 1.0));
+        // Eases off past the pad, so the pad's own shape stays the brightest thing.
+        column.addColorStop(1, laneRgba(i, 0.3));
         ctx.fillStyle = column;
         ctx.fill();
       }
