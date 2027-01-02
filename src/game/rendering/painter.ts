@@ -127,7 +127,7 @@ export class HighwayPainter {
   ) {
     this.ctx = ctx;
     this.layers = new StageLayers(createSurface);
-    this.laneGlow = new LaneGlowOverlays(createSurface);
+    this.laneGlow = new LaneGlowOverlays();
     this.stage = new StageShow(createSurface);
     this.road = new Footlights(createSurface);
     this.holdFx = new HoldFx(createSurface);
@@ -412,7 +412,7 @@ export class HighwayPainter {
 
     this.stage.ensure(g, dressing?.mood ?? MOODS[0], dressing?.gold ?? NO_GOLD);
     this.layers.ensureDeck(g, layout, stem, motion);
-    this.laneGlow.ensure(g, layout);
+    this.laneGlow.ensure(ctx, g, layout);
     this.track.ensureTint(stem);
 
     // The menu preview always shows an idle stage, not the last run's.

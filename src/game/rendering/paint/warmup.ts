@@ -1,5 +1,6 @@
-/** One-off, off-screen draws so the first hit or miss never stalls mid-song. */
+/** One-off, invisible draws so the first hit or miss never stalls mid-song. */
 import { laneRgba, stageDimRgba } from '../palette';
+import { CUE_STYLE, cueFont } from './effects';
 import type { AnyCanvasCtx } from './canvas';
 
 /** Pre-warms font shaping (timing cue and key labels) and GPU draw paths. */
@@ -7,12 +8,17 @@ export function warmCanvas(ctx: AnyCanvasCtx, duckedRail: CanvasGradient | null)
   const prevAlpha = ctx.globalAlpha;
   try {
     ctx.globalAlpha = 0.01;
-    // Warm IBM Plex Mono font rasterization & glyph atlas in worker
-    ctx.font = '600 10px "IBM Plex Mono", ui-monospace, monospace';
-    ctx.fillStyle = '#E87A6A';
-    ctx.fillText('LATE', -64, -64);
-    ctx.fillStyle = '#7BA7FF';
-    ctx.fillText('EARLY', -64, -64);
+    // The judgement call-outs exactly as effects.ts draws them, outline included.
+    // Drawn on the canvas: off it, the browser may skip the work. The next frame
+    // paints over them.
+    ctx.lineWidth = 3;
+    for (const style of Object.values(CUE_STYLE)) {
+      ctx.font = cueFont(style.size);
+      ctx.strokeStyle = 'rgba(7, 9, 12, 0.85)';
+      ctx.strokeText(style.label, 8, 24);
+      ctx.fillStyle = style.color;
+      ctx.fillText(style.label, 8, 24);
+    }
     ctx.font = '600 12px "IBM Plex Mono", ui-monospace, monospace';
     ctx.fillText('DFJKS', -64, -64);
 

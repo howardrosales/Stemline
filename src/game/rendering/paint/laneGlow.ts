@@ -1,79 +1,75 @@
-/** Pre-baked soft columns that light a lane when it is pressed or hit. */
+/**
+ * The soft columns that light a lane when it is pressed, hit or held.
+ *
+ * Each one is filled straight onto the road: the lane's own outline with a
+ * gradient built once per size, so only the lane's pixels are touched. (Keeping
+ * each column as a bitmap meant blending its whole bounding box, mostly empty
+ * and for the outer lanes nearly twice the lane's width, on every frame a lane
+ * was lit. With a sustain held that is every frame.)
+ */
 import { LANE_COUNT } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { laneRgba } from '../palette';
-import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx, trapezoidQuadPath } from './canvas';
-
-interface LaneGlowLayer {
-  canvas: AnyCanvas;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 
 export class LaneGlowOverlays {
-  private layers: LaneGlowLayer[] = [];
-  private stale = true;
+  private columns: CanvasGradient[] = [];
+  private geom: HighwayGeometry | null = null;
+  private layout: LaneLayoutCache | null = null;
 
-  constructor(private createSurface: SurfaceFactory) {}
-
+  /** Call after a resize, or when the canvas has lost its contents. */
   markStale(): void {
-    this.stale = true;
+    this.columns = [];
   }
 
   dispose(): void {
-    this.layers = [];
+    this.columns = [];
+    this.geom = null;
+    this.layout = null;
   }
 
-  ensure(g: HighwayGeometry, layout: LaneLayoutCache): void {
-    if (!this.stale && this.layers.length === LANE_COUNT) return;
-    this.stale = false;
-    this.layers = [];
+  ensure(ctx: AnyCanvasCtx, g: HighwayGeometry, layout: LaneLayoutCache): void {
+    if (this.columns.length === LANE_COUNT && this.geom === g && this.layout === layout) return;
+    this.geom = g;
+    this.layout = layout;
+    this.columns = [];
 
-    const glowTopY = g.topY;
-    const glowBotY = g.bottomY;
-    const boxH = Math.max(1, Math.ceil(glowBotY - glowTopY));
-    const judgeStop = Math.min(0.95, Math.max(0.4, (g.judgeY + 30 - glowTopY) / boxH));
+    const boxH = Math.max(1, Math.ceil(g.bottomY - g.topY));
+    const judgeStop = Math.min(0.95, Math.max(0.4, (g.judgeY + 30 - g.topY) / boxH));
 
     for (let i = 0; i < LANE_COUNT; i++) {
-      const topL = layout.topEdges[i];
-      const topR = layout.topEdges[i + 1];
-      const botL = layout.botEdges[i];
-      const botR = layout.botEdges[i + 1];
-
-      const minX = Math.floor(Math.min(topL, botL));
-      const maxX = Math.ceil(Math.max(topR, botR));
-      const boxW = Math.max(1, maxX - minX);
-
-      // Smooth vertical gradients look identical at 1x logical pixels and cut mobile GPU fill 4x on DPR>=2.
-      const surface = this.createSurface(boxW, boxH);
-      const ctx = get2dCtx(surface, true);
-      if (ctx) {
-        ctx.setTransform(1, 0, 0, 1, -minX, -glowTopY);
-        trapezoidQuadPath(ctx, topL, topR, g.topY, botL, botR, g.bottomY);
-        const column = ctx.createLinearGradient(0, glowTopY, 0, glowBotY);
-        column.addColorStop(0, 'rgba(0,0,0,0)');
-        column.addColorStop(judgeStop * 0.55, laneRgba(i, 0.35));
-        column.addColorStop(judgeStop, laneRgba(i, 1.0));
-        // Eases off past the pad, so the pad's own shape stays the brightest thing.
-        column.addColorStop(1, laneRgba(i, 0.3));
-        ctx.fillStyle = column;
-        ctx.fill();
-      }
-      this.layers.push({ canvas: surface, x: minX, y: glowTopY, w: boxW, h: boxH });
+      const column = ctx.createLinearGradient(0, g.topY, 0, g.bottomY);
+      column.addColorStop(0, 'rgba(0,0,0,0)');
+      column.addColorStop(judgeStop * 0.55, laneRgba(i, 0.35));
+      column.addColorStop(judgeStop, laneRgba(i, 1.0));
+      // Eases off past the pad, so the pad's own shape stays the brightest thing.
+      column.addColorStop(1, laneRgba(i, 0.3));
+      this.columns.push(column);
     }
   }
 
   draw(ctx: AnyCanvasCtx, pressedMask: number, laneGlow: Float32Array): void {
+    const g = this.geom;
+    const layout = this.layout;
+    if (!g || !layout) return;
     for (let i = 0; i < LANE_COUNT; i++) {
       const pressed = (pressedMask & (1 << i)) !== 0;
       const glow = laneGlow[i];
       if (!pressed && !(glow > 0.015)) continue;
-      const layer = this.layers[i];
-      if (!layer) continue;
+      const column = this.columns[i];
+      if (!column) continue;
       ctx.globalAlpha = pressed ? Math.max(0.19, glow * 0.27) : glow * 0.24;
-      ctx.drawImage(layer.canvas, layer.x, layer.y, layer.w, layer.h);
+      trapezoidQuadPath(
+        ctx,
+        layout.topEdges[i],
+        layout.topEdges[i + 1],
+        g.topY,
+        layout.botEdges[i],
+        layout.botEdges[i + 1],
+        g.bottomY
+      );
+      ctx.fillStyle = column;
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
   }

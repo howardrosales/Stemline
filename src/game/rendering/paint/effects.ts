@@ -33,7 +33,7 @@ interface HitRipple {
   maxLife: number;
 }
 
-const CUE_STYLE = {
+export const CUE_STYLE = {
   pocket: { label: 'POCKET', color: '#FFD86B', size: 15 },
   tight: { label: 'TIGHT', color: '#63D9C9', size: 13 },
   early: { label: 'EARLY', color: '#7BA7FF', size: 12 },
@@ -48,6 +48,8 @@ interface TimingCue {
   life: number;
   maxLife: number;
 }
+
+export const cueFont = (size: number) => `700 ${size}px "IBM Plex Mono", ui-monospace, monospace`;
 
 const MAX_PARTICLES = 96;
 const MAX_RIPPLES = 16;
@@ -340,7 +342,7 @@ export class LaneEffects {
       ctx.fillStyle = style.color;
       ctx.fillRect(g.centerX + cue.normOffset * trackHalfW - 2, baseY + 4, 4, 9);
     }
-    ctx.font = `700 ${style.size}px "IBM Plex Mono", ui-monospace, monospace`;
+    ctx.font = cueFont(style.size);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.lineWidth = 3;

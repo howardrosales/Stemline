@@ -27,6 +27,8 @@ import { MOTION_LEVEL_HZ, StemMotionSet, StemMotionTrack } from '../../../model/
 import { STEM_THEMES, rgba } from '../atmosphere';
 import type { HighwayGeometry } from '../geometry';
 import type { StemRenderIndex } from '../sceneBuilder';
+import type { Rect } from '../stageModel';
+import { drawBesideRoad, stagePieces } from '../stagePieces';
 import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx, halfSpanAtY } from './canvas';
 import { KERB_OUT, addStrip } from './edge';
 import { FULL_STREAK, PlayedHits, engagementFor, heldLanes, lastAtOrBefore, streakAt } from './earned';
@@ -113,6 +115,9 @@ export class StemMotionFx {
   /** 0..1: the streak toward full strength. */
   private build = 0;
   private held = 0;
+  /** What the road leaves visible, for `piecesFor`. */
+  private pieces: Rect[] = [];
+  private piecesFor: HighwayGeometry | null = null;
 
   constructor(private createSurface: SurfaceFactory) {}
 
@@ -359,6 +364,26 @@ export class StemMotionFx {
     ctx.drawImage(sprite, cx - w / 2, cy - h / 2, w, h);
   }
 
+  /** `blit` for a big glow that lies mostly under the road (drawn before the deck). */
+  private blitBesideRoad(
+    ctx: AnyCanvasCtx,
+    g: HighwayGeometry,
+    sprite: AnyCanvas,
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    alpha: number
+  ): void {
+    if (alpha <= 0.008 || w < 1 || h < 1) return;
+    if (this.piecesFor !== g) {
+      this.piecesFor = g;
+      this.pieces = stagePieces(g, Math.floor(g.w * g.dpr), Math.floor(g.h * g.dpr));
+    }
+    ctx.globalAlpha = Math.min(1, alpha);
+    drawBesideRoad(ctx, sprite, this.pieces, g.dpr, cx - w / 2, cy - h / 2, w, h);
+  }
+
   /** Both strips just outside the kerbs, `width` in half widths. */
   private edges(
     ctx: AnyCanvasCtx,
@@ -447,8 +472,9 @@ export class StemMotionFx {
     const glow = this.glow('bass');
     const floorY = g.topY + g.depthSpan * 0.34;
     // The room breathes: a wide, low body of light that grows with the note.
-    this.blit(
+    this.blitBesideRoad(
       ctx,
+      g,
       glow,
       g.centerX,
       floorY,
@@ -459,7 +485,7 @@ export class StemMotionFx {
     // On phones the road covers the lower corners, so there is nothing to light.
     for (const x of g.isCompact || f.lowDetail ? [] : [0, g.w]) {
       const size = Math.min(g.w, g.h) * (0.5 + 0.7 * level);
-      this.blit(ctx, glow, x, g.judgeY, size, size * 1.3, weight * 0.34 * level);
+      this.blitBesideRoad(ctx, g, glow, x, g.judgeY, size, size * 1.3, weight * 0.34 * level);
     }
     // Ripples spreading over the floor from under the road.
     const cy = g.topY + g.depthSpan * 0.3;

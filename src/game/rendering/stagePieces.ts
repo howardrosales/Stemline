@@ -7,7 +7,7 @@
  * one: no resampling and no seams.
  */
 import type { HighwayGeometry } from './geometry';
-import { halfSpanAtY } from './paint/canvas';
+import { AnyCanvas, AnyCanvasCtx, halfSpanAtY } from './paint/canvas';
 import type { Rect } from './stageModel';
 
 /** Share of the way from horizon to bottom where the deck turns solid (paintDeck). */
@@ -59,4 +59,46 @@ export function clipToPieces(rects: readonly Rect[], pieces: readonly Rect[], dp
     }
   }
   return out;
+}
+
+/**
+ * Draws a soft sprite over (x, y, w, h), in CSS pixels, leaving out whatever the
+ * solid road is about to cover. Cuts fall on whole device pixels, so the visible
+ * part comes out as one draw of the whole sprite would.
+ */
+export function drawBesideRoad(
+  ctx: AnyCanvasCtx,
+  sprite: AnyCanvas,
+  pieces: readonly Rect[],
+  dpr: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  const left = x * dpr;
+  const top = y * dpr;
+  const right = (x + w) * dpr;
+  const bottom = (y + h) * dpr;
+  // Sprite pixels per device pixel.
+  const kx = sprite.width / (w * dpr);
+  const ky = sprite.height / (h * dpr);
+  for (const p of pieces) {
+    const x0 = Math.max(left, p.x);
+    const y0 = Math.max(top, p.y);
+    const x1 = Math.min(right, p.x + p.w);
+    const y1 = Math.min(bottom, p.y + p.h);
+    if (x1 <= x0 || y1 <= y0) continue;
+    ctx.drawImage(
+      sprite,
+      (x0 - left) * kx,
+      (y0 - top) * ky,
+      (x1 - x0) * kx,
+      (y1 - y0) * ky,
+      x0 / dpr,
+      y0 / dpr,
+      (x1 - x0) / dpr,
+      (y1 - y0) / dpr
+    );
+  }
 }
