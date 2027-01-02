@@ -1,6 +1,6 @@
 import { getLookaheadSec } from '../engine';
 import { FlowKeys, flowAt } from '../flow';
-import { GamePhase } from '../types';
+import { GamePhase, SPATIAL_STEM_ORDER } from '../types';
 import { Footlights } from './footlights';
 import { HighwayGeometry, LaneLayoutCache, computeGeometry, computeLaneLayout } from './geometry';
 import { HoldFx } from './holdFx';
@@ -13,6 +13,7 @@ import {
 } from './paint/canvas';
 import { LaneEffects } from './paint/effects';
 import { LaneGlowOverlays } from './paint/laneGlow';
+import { GuitarBoard } from './paint/guitarBoard';
 import { Kerbs } from './paint/kerbs';
 import { NO_STATUSES, NoteStatusStore } from './paint/noteStatus';
 import { NoteLayer } from './paint/notes';
@@ -67,6 +68,7 @@ export class HighwayPainter {
   /** 1 on the beat, decaying; 0 while the room is still. */
   private beat = 0;
   private kerbs = new Kerbs();
+  private board: GuitarBoard;
   private notes = new NoteLayer();
   private effects = new LaneEffects();
   private holdFx: HoldFx;
@@ -129,6 +131,7 @@ export class HighwayPainter {
     this.holdFx = new HoldFx(createSurface);
     this.sustains = new SustainLights(this.holdFx, this.effects);
     this.stemFx = new StemMotionFx(createSurface);
+    this.board = new GuitarBoard(createSurface);
     this.geom = computeGeometry(width, height, dpr);
     this.layout = computeLaneLayout(this.geom);
     this.applyCanvasSize();
@@ -145,6 +148,7 @@ export class HighwayPainter {
 
     this.notes.buildGradients(this.ctx, g);
     this.kerbs.buildGradients(this.ctx, g);
+    this.board.buildGradients(this.ctx, g);
     this.layers.markStale();
     this.strikePulse.markStale();
     this.laneGlow.markStale();
@@ -160,6 +164,7 @@ export class HighwayPainter {
     this.road.invalidate();
     this.holdFx.invalidate();
     this.stemFx.invalidate();
+    this.board.invalidate();
     this.layers.cancelFade();
     this.applyCanvasSize();
   }
@@ -438,6 +443,18 @@ export class HighwayPainter {
 
     // 3. The deck, then the lamps and crowd attached to its edges.
     this.layers.drawDeck(ctx, g, dt);
+    // The guitar's neck moves, so it is laid over the cached deck each frame.
+    this.board.draw(ctx, g, {
+      songTime,
+      grainTime: motion ? songTime : 0,
+      lookahead,
+      song: isTitle ? null : song,
+      weight: this.layers.weights[SPATIAL_STEM_ORDER.indexOf('guitar')],
+      pressedMask: snap.pressedMask,
+      laneGlow: this.effects.laneGlow,
+      clock: this.roadClock,
+      lowDetail: this.stage.lowDetail,
+    });
     this.road.draw(ctx, g, stem, {
       songTime,
       lookahead,
@@ -487,7 +504,11 @@ export class HighwayPainter {
     const layout = this.layout;
     const isTitle = snap.phase === 'title';
 
-    this.track.drawGrid(ctx, g, song, songTime, lookahead);
+    // On guitar the frets are the beat lines (guitarBoard.ts). The menu preview
+    // has no frets, so it keeps the plain grid.
+    if (activeStem !== 'guitar' || isTitle) {
+      this.track.drawGrid(ctx, g, song, songTime, lookahead);
+    }
     if (!isTitle && !this.stage.lowDetail) {
       this.strikePulse.draw(ctx, g, activeStem, this.beat * (1 - this.duckVisual));
     }

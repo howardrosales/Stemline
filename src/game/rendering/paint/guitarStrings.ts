@@ -77,9 +77,10 @@ export class GuitarStrings {
     const bottomGap = g.isCompact ? 30 : 56 * s;
     const swing = (g.isCompact ? 10 : 15) * s;
     const line = this.fadeFor(ctx, y0, y1);
-    const { spark, glow: color } = STEM_THEMES.guitar;
+    // Warm steel with a faint amber halo: lit strings, not gold bars.
+    const { glow: color, line: steel } = STEM_THEMES.guitar;
     const wide = rgba(color, 1);
-    const core = rgba(spark, 1);
+    const core = rgba(steel, 1);
     const t = f.songTime;
 
     ctx.lineCap = 'round';
@@ -127,18 +128,18 @@ export class GuitarStrings {
         }
         ctx.strokeStyle = wide;
         ctx.lineWidth = 11 * s;
-        ctx.globalAlpha = Math.min(1, f.weight * ring * 0.3);
+        ctx.globalAlpha = Math.min(1, f.weight * ring * 0.18);
         trace(reach * wave, reach * over);
         ctx.strokeStyle = core;
-        ctx.lineWidth = Math.max(1.4, 2.6 * s);
-        ctx.globalAlpha = Math.min(1, f.weight * (0.15 + 0.85 * ring));
+        ctx.lineWidth = Math.max(1.2, 1.9 * s);
+        ctx.globalAlpha = Math.min(1, f.weight * (0.1 + 0.55 * ring));
         trace(reach * wave, reach * over);
 
         // The pick, or light running up a held string.
         const pick = held ? 0 : ring * Math.exp(-f.plucks.age[k] / 0.08);
         const u = held ? 0.75 - ((t * 0.9 + lane * 0.23) % 0.75) : g.isCompact ? 0.24 : 0.5;
         const size = (held ? 30 : 64) * s;
-        const light = held ? 0.85 : pick;
+        const light = held ? 0.5 : pick * 0.7;
         if (light > 0.02) {
           ctx.globalAlpha = Math.min(1, f.weight * light);
           ctx.drawImage(glow, x0 + (x1 - x0) * u - size / 2, y0 + (y1 - y0) * u - size / 2, size, size);
@@ -154,10 +155,10 @@ export class GuitarStrings {
     const key = `${y0}|${y1}`;
     if (!this.fade || this.fadeKey !== key) {
       const grad = ctx.createLinearGradient(0, y0, 0, y1);
-      const { spark } = STEM_THEMES.guitar;
-      grad.addColorStop(0, rgba(spark, 0));
-      grad.addColorStop(0.28, rgba(spark, 1));
-      grad.addColorStop(1, rgba(spark, 0.8));
+      const { line } = STEM_THEMES.guitar;
+      grad.addColorStop(0, rgba(line, 0));
+      grad.addColorStop(0.28, rgba(line, 0.9));
+      grad.addColorStop(1, rgba(line, 0.7));
       this.fade = grad;
       this.fadeKey = key;
     }

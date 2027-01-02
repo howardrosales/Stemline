@@ -17,7 +17,7 @@ import {
 const RECEPTOR_BASE: Record<StemId, string> = {
   drums: '#1C1A1D',
   bass: '#16152B',
-  guitar: '#2D1C10',
+  guitar: '#140E0B',
   piano: '#10151F',
 };
 
@@ -32,20 +32,37 @@ export function drawJudgmentLine(
 ): void {
   const u = g.unitScale;
   // Bone-white horizontal judgment line across all lanes. On the drum highway
-  // it is a fine line that the four drums sit on.
+  // it is a fine line that the four drums sit on. On the guitar it is the
+  // saddle the strings cross: a bone bar with its own shadow.
   const isDrums = part === 'drums';
+  const isGuitar = part === 'guitar';
+  if (isGuitar) {
+    strokeSegment(
+      ctx,
+      g.centerX - g.judgeHalfW,
+      g.judgeY + 4 * u,
+      g.centerX + g.judgeHalfW,
+      g.judgeY + 4 * u,
+      'rgba(0,0,0,0.55)',
+      Math.max(2, 5 * u)
+    );
+  }
   strokeSegment(
     ctx,
     g.centerX - g.judgeHalfW,
     g.judgeY,
     g.centerX + g.judgeHalfW,
     g.judgeY,
-    whiteRgba(isDrums ? 0.55 - duckVisual * 0.3 : 0.88 - duckVisual * 0.45),
-    Math.max(1.5, (isDrums ? 2 : 2.5) * u)
+    isGuitar
+      ? `rgba(222,212,188,${(0.85 - duckVisual * 0.45).toFixed(3)})`
+      : whiteRgba(isDrums ? 0.55 - duckVisual * 0.3 : 0.88 - duckVisual * 0.45),
+    Math.max(1.5, (isDrums ? 2 : isGuitar ? 4 : 2.5) * u)
   );
 
   const midHalf = layout.receptorMidHalf;
-  const receptorStrokeBase = (part === 'drums' ? 0.95 : 0.78) * (1 - duckVisual * 0.5);
+  // Drum and guitar pads stand free on the road, so their rims carry more light.
+  const receptorStrokeBase =
+    (part === 'drums' || part === 'guitar' ? 0.95 : 0.78) * (1 - duckVisual * 0.5);
   const shape = emptyReceptorShape();
 
   for (let i = 0; i < LANE_COUNT; i++) {
@@ -54,7 +71,7 @@ export function drawJudgmentLine(
     const pop = effects.receptorPop[i];
 
     // Outer recessed rim
-    setReceptorShape(shape, g, layout, i, pressed, pop, 1);
+    setReceptorShape(shape, g, layout, i, pressed, pop, isGuitar ? 2 : 1);
     if (isDrums) {
       drawDrumBody(ctx, shape, pressed ? 2.2 * u : 0, u);
     } else {
@@ -78,7 +95,7 @@ export function drawJudgmentLine(
     // The drum's wider chrome hoop needs a bolder band of lane colour beside it.
     ctx.lineWidth = isDrums
       ? Math.max(2.4, (pressed ? 4 : 4.6) * u)
-      : Math.max(1.1, (pressed ? 2.2 : 1.7) * u);
+      : Math.max(isGuitar ? 1.6 : 1.1, (pressed ? 2.2 : isGuitar ? 2.6 : 1.7) * u);
     ctx.stroke();
 
     drawReceptorFace(ctx, part, shape, midHalf, pressed, u, laneRgba(i, receptorStrokeBase * 0.85));
@@ -128,7 +145,9 @@ export function drawKeyLabels(
   const below =
     part === 'drums'
       ? drumPadDrop(setReceptorShape(rimShape, g, layout, 0, false, 0, 1)) + 15
-      : 34;
+      : part === 'guitar'
+        ? 48 * Math.max(0.8, g.unitScale)
+        : 34;
   const cy = g.judgeY + Math.max(34, below);
 
   for (let i = 0; i < LANE_COUNT; i++) {

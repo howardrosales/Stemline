@@ -518,7 +518,7 @@ export class StemMotionFx {
   private guitarEdges: Draw = (ctx, g, _part, f, weight) => {
     if (f.stem !== 'guitar' || !this.held) return;
     const shimmer = 0.8 + 0.2 * Math.sin(f.songTime * 13);
-    this.edges(ctx, g, 0.045, rgba(STEM_THEMES.guitar.glow, 1), weight * 0.7 * shimmer);
+    this.edges(ctx, g, 0.03, rgba(STEM_THEMES.guitar.line, 1), weight * 0.35 * shimmer);
   };
 
   // ---- Piano: upright and calm ---------------------------------------------

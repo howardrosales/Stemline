@@ -147,7 +147,8 @@ export class HoldFx {
     ctx.drawImage(sprites.blade, cx - bladeW / 2, g.judgeY + drop - bladeH / 2, bladeW, bladeH);
     ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = whiteRgba(0.96);
-    ctx.fillRect(cx - laneW * 0.3, g.judgeY + drop - 1.4 * u, laneW * 0.6, Math.max(1.6, 2.8 * u));
+    // The guitar's saddle is already there; a second bar would cross out the pick.
+    if (hold.part !== 'guitar') ctx.fillRect(cx - laneW * 0.3, g.judgeY + drop - 1.4 * u, laneW * 0.6, Math.max(1.6, 2.8 * u));
 
     // 5. Rim: a dark track that fills with the carried share, up both sides
     setReceptorShape(shape, g, layout, lane, true, hold.pop, 1);

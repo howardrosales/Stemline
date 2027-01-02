@@ -24,7 +24,7 @@ import type { NoteFrame } from './noteFrame';
 import type { ActiveHolds } from './sustains';
 
 /** Width of a sustain's bright core, as a share of the ribbon. */
-const CORE_WIDTH: Record<StemId, number> = { drums: 0.4, bass: 0.64, guitar: 0.18, piano: 0.4 };
+const CORE_WIDTH: Record<StemId, number> = { drums: 0.4, bass: 0.64, guitar: 0.3, piano: 0.4 };
 
 /** The quad from a sustain's tail to its head, widened by `pad` on each side. */
 function ribbonPath(
@@ -135,6 +135,35 @@ export class HoldRibbons {
     }
   }
 
+  /** The held string shaking: a wave that dies out at both ends of what is left. */
+  private drawVibration(
+    ctx: AnyCanvasCtx,
+    g: HighwayGeometry,
+    frame: NoteFrame,
+    lane: number,
+    headDepth: number,
+    tailDepth: number
+  ): void {
+    const steps = 32;
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const depth = tailDepth + (headDepth - tailDepth) * t;
+      const half = halfWidthAtDepth(g, depth);
+      const swing =
+        ((half * 2) / LANE_COUNT) *
+        0.085 *
+        Math.sin(Math.PI * t) *
+        Math.sin(t * 38 - frame.songTime * 46);
+      const x = laneCenterX(g, half, lane) + swing;
+      if (i === 0) ctx.moveTo(x, depthToY(g, depth));
+      else ctx.lineTo(x, depthToY(g, depth));
+    }
+    ctx.strokeStyle = whiteRgba(0.9 * frame.stageAlpha);
+    ctx.lineWidth = Math.max(1, 2.2 * g.unitScale);
+    ctx.stroke();
+  }
+
   private drawRibbon(
     ctx: AnyCanvasCtx,
     g: HighwayGeometry,
@@ -165,8 +194,10 @@ export class HoldRibbons {
     const headY = depthToY(g, clampedHead);
     const tailY = depthToY(g, clampedTail);
 
-    const headHalfW = ((headHalfSpanW * 2) / LANE_COUNT) * 0.15;
-    const tailHalfW = ((tailHalfSpanW * 2) / LANE_COUNT) * 0.14;
+    // A guitar sustain is its string lit up, so it is slimmer than the others.
+    const isString = frame.part === 'guitar';
+    const headHalfW = ((headHalfSpanW * 2) / LANE_COUNT) * (isString ? 0.095 : 0.15);
+    const tailHalfW = ((tailHalfSpanW * 2) / LANE_COUNT) * (isString ? 0.09 : 0.14);
 
     const isHolding = status === NOTE_HOLDING;
     const isMissed = status === NOTE_MISSED;
@@ -191,7 +222,7 @@ export class HoldRibbons {
       alpha
     );
 
-    // Inner bright core ribbon: a fat one for bass, a single string for guitar.
+    // Inner bright core ribbon: a fat one for bass, a fine string for guitar.
     const core = CORE_WIDTH[frame.part];
     ribbonPath(ctx, tailX, tailHalfW * core, tailY, headX, headHalfW * core, headY);
     const coreAlpha = isHolding
@@ -206,6 +237,8 @@ export class HoldRibbons {
       ctx.fill();
     }
 
+    if (isString && isHolding) this.drawVibration(ctx, g, frame, lane, clampedHead, clampedTail);
+
     // Crisp 3D tail cap
     if (tailDepth >= 0.01 && tailDepth <= g.exitCullDepth) {
       const tailScale = tailHalfSpanW * g.invJudgeHalfW;
@@ -216,6 +249,9 @@ export class HoldRibbons {
       } else if (frame.part === 'bass') {
         const half = tailHalfW * 1.2;
         bassPadPath(ctx, tailX, half, tailY - capH, tailX, half, tailY + capH * 0.6);
+      } else if (isString) {
+        ctx.beginPath();
+        ctx.ellipse(tailX, tailY, tailHalfW * 1.25, tailHalfW * 0.8, 0, 0, Math.PI * 2);
       } else {
         trapezoidQuadPath(
           ctx,

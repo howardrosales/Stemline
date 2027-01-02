@@ -5,7 +5,7 @@
  *
  *   drums   a chrome hoop (bed) with one tension lug per beat
  *   bass    a thick rolling wave rail, one cycle every two beats
- *   guitar  brass fret wires and pearl inlays
+ *   guitar  ivory neck binding, drawn with its moving board (guitarBoard.ts)
  *   piano   a keyboard: ivory keys (bed) with grouped black keys
  *
  * Everything that crosses the road stays inside the kerbs, so the only lines
@@ -48,8 +48,8 @@ const RAILS: Record<StemId, readonly [Rail, Rail]> = {
     { at: KERB_IN, rgb: '139,124,255', alpha: 0.5, width: 3 },
   ],
   guitar: [
-    { at: KERB_OUT, rgb: '222,172,88', alpha: 0.85, width: 2.4 },
-    { at: KERB_IN, rgb: '255,176,58', alpha: 0.8, width: 2.6 },
+    { at: KERB_OUT, rgb: '134,96,66', alpha: 0.75, width: 1.6 },
+    { at: KERB_IN, rgb: '14,8,5', alpha: 0.9, width: 1.4 },
   ],
   piano: [
     { at: KERB_OUT, rgb: '232,242,255', alpha: 0.9, width: 1.4 },
@@ -111,8 +111,7 @@ export class Kerbs {
       const alpha = weight * (1 - 0.3 * frame.duck);
       if (stem === 'drums') this.drawLugs(ctx, g, frame, alpha);
       else if (stem === 'bass') this.drawWave(ctx, g, frame, alpha);
-      else if (stem === 'guitar') this.drawFrets(ctx, g, frame, alpha);
-      else this.drawKeys(ctx, g, frame, alpha);
+      else if (stem === 'piano') this.drawKeys(ctx, g, frame, alpha);
       this.drawRails(ctx, g, stem, frame, weight);
     }
     ctx.globalAlpha = prevAlpha;
@@ -272,23 +271,6 @@ export class Kerbs {
     }
     ctx.fillStyle = style;
     ctx.fill();
-  }
-
-  private drawFrets(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: KerbFrame, alpha: number): void {
-    const period = frame.beatSec / 2;
-    this.eachPeriod(frame, period, (start, k) => {
-      this.band(ctx, g, frame, start, start + period * 0.11, KERB_IN, KERB_OUT, '#F3CE82', alpha);
-      this.band(ctx, g, frame, start - period * 0.1, start, KERB_IN, KERB_OUT, '#120903', alpha * 0.9);
-      // One inlay in the middle of every other fret, a pair on each fourth beat.
-      if (frame.lowDetail || mod(k, 2) !== 0) return;
-      const middle = start + period * 0.55;
-      if (mod(k, 8) === 0) {
-        this.disc(ctx, g, frame, middle, KERB_MID - 0.03, 0.022, '#FFF0D2', alpha);
-        this.disc(ctx, g, frame, middle, KERB_MID + 0.03, 0.022, '#FFF0D2', alpha);
-      } else {
-        this.disc(ctx, g, frame, middle, KERB_MID, 0.032, '#FFF0D2', alpha);
-      }
-    });
   }
 
   private drawKeys(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: KerbFrame, alpha: number): void {

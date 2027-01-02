@@ -61,13 +61,12 @@ interface Mount {
   face: readonly [string, string];
   /** The far edge, which catches the light. */
   lip: string;
-  hardware: 'slots' | 'pins' | 'felt';
+  hardware: 'slots' | 'felt';
 }
 
-/** The drum pads are free-standing, so the drum highway has no mount. */
-const MOUNTS: Record<Exclude<StemId, 'drums'>, Mount> = {
+/** Drum pads and guitar picks are free-standing, so those highways have no mount. */
+const MOUNTS: Record<Exclude<StemId, 'drums' | 'guitar'>, Mount> = {
   bass: { face: ['#1D1940', '#0B0A18'], lip: 'rgba(139,124,255,0.65)', hardware: 'slots' },
-  guitar: { face: ['#46291A', '#1A0F0A'], lip: 'rgba(232,186,104,0.7)', hardware: 'pins' },
   piano: { face: ['#1A2433', '#05080D'], lip: 'rgba(232,242,255,0.65)', hardware: 'felt' },
 };
 
@@ -79,7 +78,7 @@ export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: Stem
     [0.56, rgba(glow, 0.17)],
     [1, rgba(glow, 0)],
   ]);
-  if (stem === 'drums') return;
+  if (stem === 'drums' || stem === 'guitar') return;
   const mount = MOUNTS[stem];
   fillBand(ctx, g, BED_FAR, BED_NEAR, [
     [0, mount.face[0]],
@@ -108,9 +107,6 @@ export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: Stem
     if (mount.hardware === 'slots') {
       ctx.rect(x - r * 0.45, y - r * 2.6, r * 0.9, r * 5.2);
       ctx.fillStyle = rgba(glow, 0.9);
-    } else if (mount.hardware === 'pins') {
-      ctx.arc(x, y, r * 1.15, 0, Math.PI * 2);
-      ctx.fillStyle = '#E8BA68';
     } else {
       ctx.rect(x - r * 0.25, y - r * 2.6, r * 0.5, r * 5.2);
       ctx.fillStyle = 'rgba(232,242,255,0.7)';
@@ -144,7 +140,8 @@ export class StrikePulse {
     ctx.beginPath();
     addStrip(ctx, g, -KERB_IN, KERB_IN, far, near);
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = Math.min(1, pulse);
+    // The guitar's neck stays wood on the beat, not gold.
+    ctx.globalAlpha = Math.min(1, pulse) * (stem === 'guitar' ? 0.35 : 1);
     ctx.fillStyle = this.grad;
     ctx.fill();
     ctx.globalAlpha = 1;

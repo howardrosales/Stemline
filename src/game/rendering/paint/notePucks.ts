@@ -1,4 +1,4 @@
-/** Note pass 3: the solid 3D note gems (round drums on the drum highway, rounded pads on bass), drawn back to front from pooled slots. */
+/** Note pass 3: the solid 3D note gems (round drums, rounded bass pads, guitar picks, piano blocks), drawn back to front from pooled slots. */
 import { projectTimeToDepth } from '../../engine';
 import { LANE_COUNT } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
@@ -10,6 +10,7 @@ import type { NoteFrame } from './noteFrame';
 import { drawBassNote } from './bassShape';
 import { drawNoteFace } from './noteFace';
 import { DRUM_WALL, drawDrumNote } from './drumShape';
+import { drawGuitarNote } from './guitarShape';
 
 interface VisibleNoteSlot {
   noteIdx: number;
@@ -119,6 +120,24 @@ export class NotePucks {
       return;
     }
 
+    // Guitar notes are picks: like the drums, centred on their timing position.
+    if (frame.part === 'guitar') {
+      const noteY = depthToY(g, centerDepth);
+      const span = halfSpanAtY(g, noteY);
+      ctx.globalAlpha = alpha;
+      drawGuitarNote(
+        ctx,
+        {
+          cx: laneCenterX(g, span, lane),
+          cy: noteY,
+          laneW: (span * 2) / LANE_COUNT,
+          scale: halfWidthAtDepth(g, centerDepth) * g.invJudgeHalfW * u,
+        },
+        pal
+      );
+      return;
+    }
+
     const frontScale = halfWidthAtDepth(g, frontDepth) * g.invJudgeHalfW;
     const backScale = halfWidthAtDepth(g, backDepth) * g.invJudgeHalfW;
     const frontElev = 10.5 * frontScale * u;
@@ -217,7 +236,7 @@ export class NotePucks {
     ctx.stroke();
 
     // 4) The instrument's finish on the cap. Colour, size and outline never change.
-    drawNoteFace(ctx, frame.part, {
+    drawNoteFace(ctx, {
       backCx,
       frontCx,
       backHalfW,

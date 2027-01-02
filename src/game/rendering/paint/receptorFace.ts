@@ -1,16 +1,17 @@
 /**
- * The receptor pads, one build per instrument. All four fill the same footprint,
+ * The receptor pads, one build per instrument. All four sit on the same spot,
  * so the touch zone and the strike position are identical. The drum pad is the
  * ellipse that sits in that footprint.
  *
  *   drums   a round drum: head, chrome hoop and lugged shell
  *   bass    a thick rounded pad
- *   guitar  brass binding, fret wire and pearl dot
+ *   guitar  an empty pick-shaped socket for the pick that lands in it
  *   piano   a lacquer key with an ivory lip
  */
 import type { StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { bassPadPath } from './bassShape';
+import { pickPath } from './guitarShape';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 import {
   DRUM_CHROME,
@@ -120,11 +121,26 @@ export function drawDrumBody(ctx: AnyCanvasCtx, s: ReceptorShape, sink: number, 
   ctx.stroke();
 }
 
-/** The pad's outline. Drums are round, bass is rounded, the others keep square corners. */
+/** The guitar's pick within a pad footprint. */
+export function guitarPadPick(s: ReceptorShape) {
+  return {
+    cx: (s.backCx + s.frontCx) / 2,
+    cy: (s.backY + s.frontY) / 2,
+    // A touch wider than the pick that lands in it (0.305 of a lane).
+    halfW: Math.max(1, (s.backHalfW + s.frontHalfW) * 0.44),
+  };
+}
+
+/** The pad's outline. Drums are round, bass is rounded, guitar a pick, piano square. */
 export function receptorPath(ctx: AnyCanvasCtx, part: StemId, s: ReceptorShape): void {
   if (part === 'drums') {
     const { cx, cy, rx, ry } = drumPadEllipse(s);
     drumHeadPath(ctx, cx, cy, rx, ry);
+    return;
+  }
+  if (part === 'guitar') {
+    const { cx, cy, halfW } = guitarPadPick(s);
+    pickPath(ctx, cx, cy, halfW);
     return;
   }
   if (part !== 'bass') {
@@ -156,6 +172,8 @@ export function drawReceptorFace(
   const cy = (s.backY + s.frontY) / 2;
   const depth = s.frontY - s.backY;
   const ink = pressed ? 'rgba(11,13,16,0.6)' : null;
+  // A guitar's socket is left plain.
+  if (part === 'guitar') return;
 
   if (part === 'drums') {
     // One quiet ring on the head, in the lane's own colour.
@@ -175,27 +193,6 @@ export function drawReceptorFace(
     ctx.lineWidth = Math.max(2.5, depth * 0.2);
     ctx.stroke();
     ctx.lineCap = prevCap;
-  } else if (part === 'guitar') {
-    trapezoidQuadPath(
-      ctx,
-      s.backCx - s.backHalfW * 0.84,
-      s.backCx + s.backHalfW * 0.84,
-      s.backY + depth * 0.17,
-      s.frontCx - s.frontHalfW * 0.86,
-      s.frontCx + s.frontHalfW * 0.86,
-      s.frontY - depth * 0.17
-    );
-    ctx.strokeStyle = ink ?? 'rgba(232,186,104,0.75)';
-    ctx.lineWidth = Math.max(0.8, 1.3 * u);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - s.frontHalfW * 0.74, cy);
-    ctx.lineTo(cx + s.frontHalfW * 0.74, cy);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, depth * 0.17, depth * 0.13, 0, 0, Math.PI * 2);
-    ctx.fillStyle = ink ?? '#F6E8C8';
-    ctx.fill();
   } else {
     // Ivory lip along the front of the key.
     trapezoidQuadPath(

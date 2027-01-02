@@ -3,23 +3,18 @@
  * grain of the instrument's material, its lane dividers and the kerb beds.
  * Painted once per part and size, so detail here costs nothing per frame.
  *
- * Floor detail only ever runs along the road. Lines across the lanes would not
- * scroll and could be read as beat lines.
+ * Floor detail cached here only ever runs along the road. Lines across the lanes
+ * would not scroll and could be read as beat lines. The guitar's neck scrolls,
+ * so it is drawn live instead (guitarBoard.ts).
  */
 import { LANE_COUNT, StemId } from '../../types';
 import type { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
-import { KERB_IN, KERB_OUT, addStrip, depthY, edgeX, horizonFade } from './edge';
+import { KERB_IN, KERB_OUT, addStrip, horizonFade } from './edge';
 import { paintRoadLight, paintStrikeBed } from './strike';
 
 const SIDES = [-1, 1] as const;
-
-/** A repeatable 0..1 value, so the wood looks the same on every repaint. */
-function noise(i: number): number {
-  const v = Math.sin(i * 12.9898) * 43758.5453;
-  return v - Math.floor(v);
-}
 
 /** Fills one lengthwise strip, `f0` to `f1` in half widths from the centre. */
 function strip(
@@ -92,38 +87,6 @@ function paintBassStrings(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
   }
 }
 
-/** Brushed rosewood with strings for lane dividers and a warm tube glow at the sides. */
-function paintWood(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
-  const tones = [
-    horizonFade(ctx, g, '214,140,82', 0.13),
-    horizonFade(ctx, g, '0,0,0', 0.36),
-  ];
-  const STEPS = 14;
-  for (let n = 0; n < 46; n++) {
-    const base = (noise(n) * 2 - 1) * (KERB_IN - 0.03);
-    ctx.beginPath();
-    for (let s = 0; s <= STEPS; s++) {
-      const depth = (s / STEPS) * g.bottomDepth;
-      const wave = Math.sin(s * (0.35 + noise(n + 90) * 0.5) + noise(n + 7) * 6) * 0.012;
-      const x = edgeX(g, depth, base + wave);
-      if (s === 0) ctx.moveTo(x, depthY(g, depth));
-      else ctx.lineTo(x, depthY(g, depth));
-    }
-    ctx.strokeStyle = tones[n % 2];
-    ctx.lineWidth = Math.max(0.7, (0.8 + noise(n + 31) * 2.4) * g.unitScale);
-    ctx.stroke();
-  }
-  for (let i = 1; i < LANE_COUNT; i++) {
-    const at = dividerAt(i);
-    strip(ctx, g, at + 0.002, at + 0.016, '0,0,0', 0.55);
-    strip(ctx, g, at - 0.004, at + 0.004, '232,190,118', 0.42);
-  }
-  for (const side of SIDES) {
-    strip(ctx, g, side * (KERB_IN - 0.1), side * KERB_IN, '255,140,40', 0.07);
-    strip(ctx, g, side * (KERB_IN - 0.04), side * KERB_IN, '255,165,60', 0.16);
-  }
-}
-
 /** Polished black lacquer: long reflections and thin glass-bright dividers. */
 function paintLacquer(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
   const reflections: ReadonlyArray<readonly [number, number, number]> = [
@@ -141,10 +104,11 @@ function paintLacquer(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
   }
 }
 
-const SURFACES: Record<StemId, (ctx: AnyCanvasCtx, g: HighwayGeometry) => void> = {
+/** The guitar's neck moves, so none of it is cached here (see guitarBoard.ts). */
+const SURFACES: Record<StemId, ((ctx: AnyCanvasCtx, g: HighwayGeometry) => void) | null> = {
   drums: paintRiser,
   bass: paintBassStrings,
-  guitar: paintWood,
+  guitar: null,
   piano: paintLacquer,
 };
 
@@ -152,7 +116,7 @@ const SURFACES: Record<StemId, (ctx: AnyCanvasCtx, g: HighwayGeometry) => void> 
 const KERB_BEDS: Record<StemId, string> = {
   drums: '58,26,21',
   bass: '6,5,13',
-  guitar: '74,44,22',
+  guitar: '30,18,12',
   piano: '168,165,154',
 };
 
@@ -200,11 +164,14 @@ export function paintDeck(
   }
 
   // 3. The material: floor grain and lane dividers
-  SURFACES[stem](ctx, g);
+  SURFACES[stem]?.(ctx, g);
 
   // The instrument's own light on the road, and the mount its pads sit in.
-  paintRoadLight(ctx, g, theme.glow);
-  paintStrikeBed(ctx, g, stem, theme.glow);
+  // The guitar keeps its wood its own colour and has no mount.
+  if (stem !== 'guitar') {
+    paintRoadLight(ctx, g, theme.glow);
+    paintStrikeBed(ctx, g, stem, theme.glow);
+  }
 
   // 4. Kerb beds, just outside the notes
   for (const side of SIDES) {

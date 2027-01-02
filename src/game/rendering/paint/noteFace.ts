@@ -1,13 +1,11 @@
 /**
- * The finish on top of a guitar or piano note. Drum and bass notes have shapes
- * of their own and are drawn whole (drumShape.ts, bassShape.ts). The finish is
- * drawn inside the cap,
+ * The finish on top of a piano note. Drum, bass and guitar notes have shapes of
+ * their own and are drawn whole (drumShape.ts, bassShape.ts, guitarShape.ts).
+ * The finish is drawn inside the cap,
  * so a note's colour, size, outline and timing position are the same everywhere.
  *
- *   guitar  a fret wire with a pearl inlay
  *   piano   an ivory key face under a glass glint
  */
-import type { StemId } from '../../types';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 
 export interface NoteCap {
@@ -45,7 +43,7 @@ function capBand(
   ctx.fill();
 }
 
-export function drawNoteFace(ctx: AnyCanvasCtx, part: Exclude<StemId, 'drums' | 'bass'>, cap: NoteCap): void {
+export function drawNoteFace(ctx: AnyCanvasCtx, cap: NoteCap): void {
   const h = cap.height;
   if (h <= 1.2) return;
   // Far-off notes are a few pixels tall: a plain highlight reads better there.
@@ -54,30 +52,17 @@ export function drawNoteFace(ctx: AnyCanvasCtx, part: Exclude<StemId, 'drums' | 
     return;
   }
   const cx = (cap.backCx + cap.frontCx) / 2;
-  const cy = cap.topY + h / 2;
   const half = (cap.backHalfW + cap.frontHalfW) / 2;
 
-  if (part === 'guitar') {
-    capBand(ctx, cap, 0.38, 0.5, 0.92, 'rgba(255,244,214,0.9)');
-    capBand(ctx, cap, 0.5, 0.62, 0.92, 'rgba(20,10,2,0.55)');
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, h * 0.3, h * 0.24, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFF6E2';
-    ctx.fill();
-    ctx.strokeStyle = '#07090C';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  } else {
-    capBand(ctx, cap, 0.1, 0.46, 0.88, 'rgba(255,255,255,0.3)');
-    capBand(ctx, cap, 0.68, 0.94, 0.9, 'rgba(246,242,228,0.92)');
-    // A slanted glint, as on polished lacquer.
-    ctx.beginPath();
-    ctx.moveTo(cx - half * 0.5, cap.topY + h * 0.08);
-    ctx.lineTo(cx - half * 0.26, cap.topY + h * 0.08);
-    ctx.lineTo(cx - half * 0.52, cap.topY + h * 0.64);
-    ctx.lineTo(cx - half * 0.76, cap.topY + h * 0.64);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.fill();
-  }
+  capBand(ctx, cap, 0.1, 0.46, 0.88, 'rgba(255,255,255,0.3)');
+  capBand(ctx, cap, 0.68, 0.94, 0.9, 'rgba(246,242,228,0.92)');
+  // A slanted glint, as on polished lacquer.
+  ctx.beginPath();
+  ctx.moveTo(cx - half * 0.5, cap.topY + h * 0.08);
+  ctx.lineTo(cx - half * 0.26, cap.topY + h * 0.08);
+  ctx.lineTo(cx - half * 0.52, cap.topY + h * 0.64);
+  ctx.lineTo(cx - half * 0.76, cap.topY + h * 0.64);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.fill();
 }
