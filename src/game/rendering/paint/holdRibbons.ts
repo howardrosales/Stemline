@@ -20,12 +20,14 @@ import { lowerBound } from '../sceneBuilder';
 import { bassPadPath } from './bassShape';
 import { AnyCanvasCtx, laneCenterX, trapezoidQuadPath } from './canvas';
 import { DRUM_TILT, drumHeadPath } from './drumShape';
+import { NICKEL, PEARL, gemPath } from './guitarShape';
 import type { NoteFrame } from './noteFrame';
 import { pianoKeyPath } from './pianoShape';
 import type { ActiveHolds } from './sustains';
 
 /** Width of a sustain's bright core, as a share of the ribbon. */
-const CORE_WIDTH: Record<StemId, number> = { drums: 0.4, bass: 0.64, guitar: 0.3, piano: 0.4 };
+const CORE_WIDTH: Record<StemId, number> = { drums: 0.4, bass: 0.64, guitar: 0.34, piano: 0.4 };
+const TAU = Math.PI * 2;
 
 /** The quad from a sustain's tail to its head, widened by `pad` on each side. */
 function ribbonPath(
@@ -136,7 +138,10 @@ export class HoldRibbons {
     }
   }
 
-  /** The held string shaking: a wave that dies out at both ends of what is left. */
+  /**
+   * The held string ringing: two mirrored standing waves that meet at both ends
+   * of what is left, the way a plucked string blurs into a spindle.
+   */
   private drawVibration(
     ctx: AnyCanvasCtx,
     g: HighwayGeometry,
@@ -145,24 +150,33 @@ export class HoldRibbons {
     headDepth: number,
     tailDepth: number
   ): void {
-    const steps = 32;
+    const steps = 40;
+    const beat = Math.sin(frame.songTime * 38);
     ctx.beginPath();
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const depth = tailDepth + (headDepth - tailDepth) * t;
-      const half = halfWidthAtDepth(g, depth);
-      const swing =
-        ((half * 2) / LANE_COUNT) *
-        0.085 *
-        Math.sin(Math.PI * t) *
-        Math.sin(t * 38 - frame.songTime * 46);
-      const x = laneCenterX(g, half, lane) + swing;
-      if (i === 0) ctx.moveTo(x, depthToY(g, depth));
-      else ctx.lineTo(x, depthToY(g, depth));
+    for (const side of [-1, 1]) {
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const depth = tailDepth + (headDepth - tailDepth) * t;
+        const half = halfWidthAtDepth(g, depth);
+        const swing =
+          ((half * 2) / LANE_COUNT) *
+          0.1 *
+          side *
+          Math.sin(Math.PI * t) *
+          (0.72 * Math.sin(t * TAU * 2 - frame.songTime * 17) + 0.28 * beat);
+        const x = laneCenterX(g, half, lane) + swing;
+        if (i === 0) ctx.moveTo(x, depthToY(g, depth));
+        else ctx.lineTo(x, depthToY(g, depth));
+      }
     }
-    ctx.strokeStyle = whiteRgba(0.9 * frame.stageAlpha);
-    ctx.lineWidth = Math.max(1, 2.2 * g.unitScale);
+    ctx.strokeStyle = LANE_PALETTE[lane].tailCap;
+    ctx.globalAlpha = 0.9 * frame.stageAlpha;
+    ctx.lineWidth = Math.max(1.2, 3 * g.unitScale);
     ctx.stroke();
+    ctx.strokeStyle = PEARL;
+    ctx.lineWidth = Math.max(0.6, 1.1 * g.unitScale);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 
   private drawRibbon(
@@ -197,8 +211,8 @@ export class HoldRibbons {
 
     // A guitar sustain is its string lit up, so it is slimmer than the others.
     const isString = frame.part === 'guitar';
-    const headHalfW = ((headHalfSpanW * 2) / LANE_COUNT) * (isString ? 0.095 : 0.15);
-    const tailHalfW = ((tailHalfSpanW * 2) / LANE_COUNT) * (isString ? 0.09 : 0.14);
+    const headHalfW = ((headHalfSpanW * 2) / LANE_COUNT) * (isString ? 0.07 : 0.15);
+    const tailHalfW = ((tailHalfSpanW * 2) / LANE_COUNT) * (isString ? 0.065 : 0.14);
 
     const isHolding = status === NOTE_HOLDING;
     const isMissed = status === NOTE_MISSED;
@@ -251,8 +265,7 @@ export class HoldRibbons {
         const half = tailHalfW * 1.2;
         bassPadPath(ctx, tailX, half, tailY - capH, tailX, half, tailY + capH * 0.6);
       } else if (isString) {
-        ctx.beginPath();
-        ctx.ellipse(tailX, tailY, tailHalfW * 1.25, tailHalfW * 0.8, 0, 0, Math.PI * 2);
+        gemPath(ctx, tailX, tailY, tailHalfW * 1.9);
       } else {
         const half = tailHalfW * 1.15;
         pianoKeyPath(ctx, tailX, half, tailY - capH, tailX, half, tailY + capH * 0.4);
@@ -260,6 +273,12 @@ export class HoldRibbons {
       ctx.globalAlpha = stageAlpha * capFade;
       ctx.fillStyle = isMissed ? MISSED_PALETTE.tailCap : LANE_PALETTE[lane].tailCap;
       ctx.fill();
+      if (isString) {
+        // The same nickel collar as the note's, closing the string off.
+        ctx.strokeStyle = NICKEL;
+        ctx.lineWidth = Math.max(1, 2.6 * tailScale * u);
+        ctx.stroke();
+      }
       ctx.globalAlpha = 1;
     }
   }

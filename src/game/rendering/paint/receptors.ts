@@ -11,16 +11,17 @@ import {
   drawReceptorFace,
   drumPadDrop,
   emptyReceptorShape,
+  guitarFerrule,
   receptorPath,
   setReceptorShape,
 } from './receptorFace';
 import { DRUM_CHROME } from './drumShape';
+import { drawBridge, drawFerrule, drawFerruleRing } from './guitarBridge';
 
-/** The unlit pad: gunmetal, matte, dark wood, black lacquer. */
-const RECEPTOR_BASE: Record<StemId, string> = {
+/** The unlit pad: gunmetal, matte, black lacquer. The guitar draws its own. */
+const RECEPTOR_BASE: Record<Exclude<StemId, 'guitar'>, string> = {
   drums: '#1C1A1D',
   bass: '#16152B',
-  guitar: '#140E0B',
   piano: '#10151F',
 };
 
@@ -34,11 +35,13 @@ export function drawJudgmentLine(
   effects: LaneEffects
 ): void {
   const u = g.unitScale;
+  if (part === 'guitar') {
+    drawGuitarStrikeZone(ctx, g, layout, pressedMask, duckVisual, effects);
+    return;
+  }
   // Bone-white horizontal judgment line across all lanes. On the drum highway
-  // it is a fine line that the four drums sit on. On the guitar it is the
-  // saddle the strings cross: a bone bar with its own shadow.
+  // it is a fine line that the four drums sit on.
   const isDrums = part === 'drums';
-  const isGuitar = part === 'guitar';
   const isPiano = part === 'piano';
   // The piano's line stops at the keyboard, so the keys run past it unbroken.
   const lineHalfW = g.judgeHalfW * (isPiano ? KERB_IN : 1);
@@ -53,33 +56,19 @@ export function drawJudgmentLine(
       Math.max(1.5, 3 * u)
     );
   }
-  if (isGuitar) {
-    strokeSegment(
-      ctx,
-      g.centerX - g.judgeHalfW,
-      g.judgeY + 4 * u,
-      g.centerX + g.judgeHalfW,
-      g.judgeY + 4 * u,
-      'rgba(0,0,0,0.55)',
-      Math.max(2, 5 * u)
-    );
-  }
   strokeSegment(
     ctx,
     g.centerX - lineHalfW,
     g.judgeY,
     g.centerX + lineHalfW,
     g.judgeY,
-    isGuitar
-      ? `rgba(222,212,188,${(0.85 - duckVisual * 0.45).toFixed(3)})`
-      : whiteRgba(isDrums ? 0.55 - duckVisual * 0.3 : 0.88 - duckVisual * 0.45),
-    Math.max(1.5, (isDrums ? 2 : isGuitar ? 4 : 2.5) * u)
+    whiteRgba(isDrums ? 0.55 - duckVisual * 0.3 : 0.88 - duckVisual * 0.45),
+    Math.max(1.5, (isDrums ? 2 : 2.5) * u)
   );
 
   const midHalf = layout.receptorMidHalf;
-  // Drum and guitar pads stand free on the road, so their rims carry more light.
-  const receptorStrokeBase =
-    (part === 'drums' || part === 'guitar' ? 0.95 : 0.78) * (1 - duckVisual * 0.5);
+  // Drum pads stand free on the road, so their rims carry more light.
+  const receptorStrokeBase = (isDrums ? 0.95 : 0.78) * (1 - duckVisual * 0.5);
   const shape = emptyReceptorShape();
 
   for (let i = 0; i < LANE_COUNT; i++) {
@@ -88,7 +77,7 @@ export function drawJudgmentLine(
     const pop = effects.receptorPop[i];
 
     // Outer recessed rim
-    setReceptorShape(shape, g, layout, i, pressed, pop, isGuitar ? 2 : 1);
+    setReceptorShape(shape, g, layout, i, pressed, pop, 1);
     if (isDrums) {
       drawDrumBody(ctx, shape, pressed ? 2.2 * u : 0, u);
     } else {
@@ -112,7 +101,7 @@ export function drawJudgmentLine(
     // The drum's wider chrome hoop needs a bolder band of lane colour beside it.
     ctx.lineWidth = isDrums
       ? Math.max(2.4, (pressed ? 4 : 4.6) * u)
-      : Math.max(isGuitar ? 1.6 : 1.1, (pressed ? 2.2 : isGuitar ? 2.6 : 1.7) * u);
+      : Math.max(1.1, (pressed ? 2.2 : 1.7) * u);
     ctx.stroke();
 
     drawReceptorFace(ctx, part, shape, midHalf, pressed, u, laneRgba(i, receptorStrokeBase * 0.85));
@@ -121,6 +110,29 @@ export function drawJudgmentLine(
     if (pressed || glow > 0.08) {
       drawPadHalo(ctx, part, shape, i, pressed ? Math.max(0.7, glow) : glow, u);
       if (pressed) drawPadCore(ctx, part, shape, i, 0.22);
+    }
+  }
+}
+
+/** The guitar's bridge and its four ferrules (guitarBridge.ts). */
+function drawGuitarStrikeZone(
+  ctx: AnyCanvasCtx,
+  g: HighwayGeometry,
+  layout: LaneLayoutCache,
+  pressedMask: number,
+  duckVisual: number,
+  effects: LaneEffects
+): void {
+  const u = g.unitScale;
+  const shape = emptyReceptorShape();
+  drawBridge(ctx, g, duckVisual);
+  for (let i = 0; i < LANE_COUNT; i++) {
+    const pressed = (pressedMask & (1 << i)) !== 0;
+    const glow = effects.laneGlow[i];
+    setReceptorShape(shape, g, layout, i, pressed, effects.receptorPop[i]);
+    drawFerrule(ctx, g, guitarFerrule(shape), i, pressed, glow, duckVisual);
+    if (pressed || glow > 0.08) {
+      drawPadHalo(ctx, 'guitar', shape, i, pressed ? Math.max(0.7, glow) : glow, u);
     }
   }
 }
@@ -144,6 +156,11 @@ export function drawReceptorRims(
   for (let i = 0; i < LANE_COUNT; i++) {
     if ((laneMask & (1 << i)) === 0) continue;
     const pressed = (pressedMask & (1 << i)) !== 0;
+    if (part === 'guitar') {
+      const shape = setReceptorShape(rimShape, g, layout, i, pressed, 0);
+      drawFerruleRing(ctx, guitarFerrule(shape), i, pressed, u);
+      continue;
+    }
     receptorPath(ctx, part, setReceptorShape(rimShape, g, layout, i, pressed, 0));
     // A drum keeps its chrome hoop; a dark band here would paint it out.
     if (part !== 'drums') {
@@ -178,7 +195,7 @@ export function drawKeyLabels(
     part === 'drums'
       ? drumPadDrop(setReceptorShape(rimShape, g, layout, 0, false, 0, 1)) + 15
       : part === 'guitar'
-        ? 48 * Math.max(0.8, g.unitScale)
+        ? 50 * Math.max(0.8, g.unitScale)
         : 34;
   const cy = g.judgeY + Math.max(34, below);
 

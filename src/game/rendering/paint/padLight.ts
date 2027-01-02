@@ -2,7 +2,7 @@
  * The light a pad gives off when it is pressed, struck or held.
  *
  * Both parts of it are built from the pad's own outline, so a drum lights as a
- * disc, the bass as its rounded pad, the guitar as a pick and the piano as a
+ * disc, the bass as its rounded pad, the guitar as a ring and the piano as a
  * key. Nothing here draws a bar or a flare of its own shape.
  *
  * Flat fills and strokes only, so it stays cheap on phones.

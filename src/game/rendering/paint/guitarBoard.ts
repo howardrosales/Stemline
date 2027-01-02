@@ -39,7 +39,7 @@ const ROW_PX_LOW = 6;
 const BINDING_OUT = KERB_IN + 0.034;
 const SIDE_DOT_AT = (BINDING_OUT + KERB_OUT) / 2;
 /** Half width of each lane's string in road half widths, thickest on the left. */
-const GAUGE = [0.0092, 0.0076, 0.0062, 0.005] as const;
+export const STRING_GAUGE = [0.0092, 0.0076, 0.0062, 0.005] as const;
 const SIDES = [-1, 1] as const;
 /** Rows of copies used to hug the road's slanted edges. */
 const BLIT_BANDS = 8;
@@ -213,7 +213,7 @@ export class GuitarBoard {
     this.drawEdges(ctx, g);
     for (let lane = 0; lane < LANE_COUNT; lane++) {
       const mid = laneAt(lane);
-      const gauge = GAUGE[lane];
+      const gauge = STRING_GAUGE[lane];
       this.strip(ctx, g, mid + gauge * 0.6, mid + gauge * 2.6, 'shadow');
       this.strip(ctx, g, mid - gauge, mid + gauge, 'steel');
       this.strip(ctx, g, mid - gauge * 0.55, mid - gauge * 0.05, 'glint');

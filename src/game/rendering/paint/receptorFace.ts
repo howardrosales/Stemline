@@ -5,13 +5,13 @@
  *
  *   drums   a round drum: head, chrome hoop and lugged shell
  *   bass    a thick rounded pad
- *   guitar  an empty pick-shaped socket for the pick that lands in it
+ *   guitar  a nickel ferrule on the bridge, for the fret button that lands in it
  *   piano   a rounded lacquer key with an ivory lip
  */
 import type { StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { bassPadPath } from './bassShape';
-import { PICK_ASPECT, pickPath } from './guitarShape';
+import { GEM_TILT, gemPath } from './guitarShape';
 import { pianoKeyPath } from './pianoShape';
 import type { AnyCanvasCtx } from './canvas';
 import {
@@ -122,25 +122,25 @@ export function drawDrumBody(ctx: AnyCanvasCtx, s: ReceptorShape, sink: number, 
   ctx.stroke();
 }
 
-/** The guitar's pick within a pad footprint. */
-export function guitarPadPick(s: ReceptorShape) {
+/** The guitar's round ferrule within a pad footprint. */
+export function guitarFerrule(s: ReceptorShape) {
   return {
     cx: (s.backCx + s.frontCx) / 2,
     cy: (s.backY + s.frontY) / 2,
-    // A touch wider than the pick that lands in it (0.305 of a lane).
-    halfW: Math.max(1, (s.backHalfW + s.frontHalfW) * 0.44),
+    // Wider than the button that lands in it (0.305 of a lane), so a rim shows.
+    rx: Math.max(1, (s.backHalfW + s.frontHalfW) * 0.49),
   };
 }
 
-/** The highest point of a pad's outline: a pick and a drum reach past `backY`. */
+/** The highest point of a pad's outline: a ferrule and a drum reach past `backY`. */
 export function padTop(part: StemId, s: ReceptorShape): number {
   const cy = (s.backY + s.frontY) / 2;
   if (part === 'drums') return cy - drumPadEllipse(s).ry;
-  if (part === 'guitar') return cy - (guitarPadPick(s).halfW * PICK_ASPECT) / 2;
+  if (part === 'guitar') return cy - guitarFerrule(s).rx * GEM_TILT;
   return s.backY;
 }
 
-/** The pad's outline. Drums are round, bass a soft pad, guitar a pick, piano a key. */
+/** The pad's outline. Drums are round, bass a soft pad, guitar a ring, piano a key. */
 export function receptorPath(ctx: AnyCanvasCtx, part: StemId, s: ReceptorShape): void {
   if (part === 'drums') {
     const { cx, cy, rx, ry } = drumPadEllipse(s);
@@ -148,8 +148,8 @@ export function receptorPath(ctx: AnyCanvasCtx, part: StemId, s: ReceptorShape):
     return;
   }
   if (part === 'guitar') {
-    const { cx, cy, halfW } = guitarPadPick(s);
-    pickPath(ctx, cx, cy, halfW);
+    const { cx, cy, rx } = guitarFerrule(s);
+    gemPath(ctx, cx, cy, rx);
     return;
   }
   if (part !== 'bass') {
@@ -173,7 +173,7 @@ export function drawReceptorFace(
   const cy = (s.backY + s.frontY) / 2;
   const depth = s.frontY - s.backY;
   const ink = pressed ? 'rgba(11,13,16,0.6)' : null;
-  // A guitar's socket is left plain.
+  // A guitar's ferrule is drawn whole (guitarBridge.ts).
   if (part === 'guitar') return;
 
   if (part === 'drums') {

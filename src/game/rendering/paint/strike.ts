@@ -68,7 +68,7 @@ const BASS_MOUNT: Mount = { face: ['#1D1940', '#0B0A18'], lip: 'rgba(139,124,255
 
 /**
  * A pool of light at the line, and what the four pads sit in: the bass's mount,
- * or the piano's key bed. Drum pads and guitar picks are free-standing.
+ * or the piano's key bed. Drum pads are free-standing; the guitar has its own bridge (guitarBridge.ts).
  */
 export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: StemId, glow: Rgb): void {
   const u = g.unitScale;

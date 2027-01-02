@@ -269,7 +269,8 @@ export class LaneEffects {
 
       // Impact: the struck pad flashes, in its own outline.
       setReceptorShape(shape, g, layout, r.lane, false, this.receptorPop[r.lane]);
-      drawPadCore(ctx, part, shape, r.lane, inv);
+      // The guitar's ferrule is small: a full flash would bleach its colour.
+      drawPadCore(ctx, part, shape, r.lane, part === 'guitar' ? inv * 0.35 : inv);
       drawPadHalo(ctx, part, shape, r.lane, inv * inv, u);
     }
   }
@@ -292,7 +293,8 @@ export class LaneEffects {
       const alpha = inv * inv;
       ctx.fillStyle = p.isWhite ? whiteRgba(alpha) : laneRgba(p.lane, alpha);
       const size = p.size * (0.55 + 0.45 * inv);
-      if (p.streak) {
+      // Off a steel string every spark is a streak.
+      if (p.streak || part === 'guitar') {
         ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(p.x - p.vx * 0.045, p.y - p.vy * 0.045);

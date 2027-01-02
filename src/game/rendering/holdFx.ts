@@ -2,7 +2,8 @@
  * What a sustain looks like while it is on the judgement line.
  *
  * Everything follows the lane's own perspective:
- *   - the receptor latches down as a solid lit pad
+ *   - the receptor latches down as a solid lit pad (on the guitar, a button
+ *     seated in its ferrule, with beads of light running down the string)
  *   - a column of light stands up the lane, so it still reads under a thumb
  *   - the pad glows from its middle and edge, in its own outline
  *   - chevrons stream down the tail into the pad
@@ -18,11 +19,14 @@ import { HighwayGeometry, LaneLayoutCache, RECEPTOR_BACK_DEPTH, halfWidthAtDepth
 import {
   drawReceptorFace,
   emptyReceptorShape,
+  guitarFerrule,
   padTop,
   receptorPath,
   setReceptorShape,
 } from './paint/receptorFace';
 import { drawPadCore, drawPadHalo } from './paint/padLight';
+import { drawFerrule } from './paint/guitarBridge';
+import { GEM_TILT, PEARL, gemPath } from './paint/guitarShape';
 import { darkRgba, laneRgba, whiteRgba } from './palette';
 
 type Surface = HTMLCanvasElement | OffscreenCanvas;
@@ -95,24 +99,30 @@ export class HoldFx {
     const { lane } = hold;
     const u = g.unitScale;
     const sprites = this.laneSprites(g, layout, hold.part, lane);
+    const guitar = hold.part === 'guitar';
 
     // 1. Light column (additive, so it glows over the road instead of hiding it)
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.62 + 0.22 * pulse;
+    // The neck stays wood under a held string, so its column is fainter.
+    ctx.globalAlpha = guitar ? 0.34 + 0.14 * pulse : 0.62 + 0.22 * pulse;
     ctx.drawImage(sprites.beam, sprites.beamX, sprites.beamY, sprites.beamW, sprites.beamH);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
 
     // 2. Latched pad: the receptor itself, lit, with its own shape and finish
     const shape = setReceptorShape(this.shape, g, layout, lane, true, hold.pop);
-    receptorPath(ctx, hold.part, shape);
-    ctx.fillStyle = laneRgba(lane, 0.94);
-    ctx.fill();
-    ctx.globalAlpha = 0.1 + 0.14 * pulse;
-    ctx.fillStyle = '#F4F2ED';
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    drawReceptorFace(ctx, hold.part, shape, layout.receptorMidHalf, true, u, laneRgba(lane, 1));
+    if (guitar) {
+      drawFerrule(ctx, g, guitarFerrule(shape), lane, true, 1, 0);
+    } else {
+      receptorPath(ctx, hold.part, shape);
+      ctx.fillStyle = laneRgba(lane, 0.94);
+      ctx.fill();
+      ctx.globalAlpha = 0.1 + 0.14 * pulse;
+      ctx.fillStyle = '#F4F2ED';
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      drawReceptorFace(ctx, hold.part, shape, layout.receptorMidHalf, true, u, laneRgba(lane, 1));
+    }
 
     // 3. Chevrons streaming down the tail into the pad
     if (frame.motion) {
@@ -129,6 +139,18 @@ export class HoldFx {
           const x = g.centerX - half + laneFrac * half * 2;
           const y = g.topY + depth * g.depthSpan;
           const reach = ((half * 2) / LANE_COUNT) * 0.12;
+          if (guitar) {
+            // A bead of light travelling down the string.
+            ctx.globalAlpha = Math.sin(p * Math.PI);
+            gemPath(ctx, x, y, reach * 0.62);
+            ctx.fillStyle = laneRgba(lane, 0.55);
+            ctx.fill();
+            gemPath(ctx, x, y, reach * 0.3);
+            ctx.fillStyle = PEARL;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            continue;
+          }
           ctx.beginPath();
           ctx.moveTo(x - reach, y - reach * 0.7);
           ctx.lineTo(x, y);
@@ -143,12 +165,12 @@ export class HoldFx {
     // 4. The pad's glow, where the tail is being taken in
     setReceptorShape(shape, g, layout, lane, true, hold.pop);
     drawPadHalo(ctx, hold.part, shape, lane, 0.7 + 0.3 * pulse, u);
-    drawPadCore(ctx, hold.part, shape, lane, 0.3 + 0.4 * pulse);
+    drawPadCore(ctx, hold.part, shape, lane, guitar ? 0.06 + 0.14 * pulse : 0.3 + 0.4 * pulse);
 
     // 5. Rim: a track that fills with the carried share, up both sides. A drum's
     // runs outside its chrome hoop, which stays in view.
     const drum = hold.part === 'drums';
-    setReceptorShape(shape, g, layout, lane, true, hold.pop, drum ? DRUM_TRACK : 1);
+    setReceptorShape(shape, g, layout, lane, true, hold.pop, drum ? DRUM_TRACK : guitar ? 2 : 1);
     receptorPath(ctx, hold.part, shape);
     ctx.lineWidth = Math.max(2, 3.4 * u);
     ctx.strokeStyle = darkRgba(0.8);
@@ -157,7 +179,11 @@ export class HoldFx {
     if (share > 0) {
       const reach = Math.max(2, 3 * u);
       const top = padTop(hold.part, shape) - reach;
-      const tall = shape.frontY + (shape.frontY - shape.backY) * 0.2 + reach - top;
+      // A ring reaches as far below its middle as above it.
+      const foot = guitar
+        ? (shape.backY + shape.frontY) / 2 + guitarFerrule(shape).rx * GEM_TILT
+        : shape.frontY + (shape.frontY - shape.backY) * 0.2;
+      const tall = foot + reach - top;
       const halfW = shape.frontHalfW * 1.2 + reach * 2;
       ctx.save();
       ctx.beginPath();
@@ -170,7 +196,7 @@ export class HoldFx {
       ctx.clip();
       receptorPath(ctx, hold.part, shape);
       ctx.lineWidth = Math.max(1.6, 2.8 * u);
-      ctx.strokeStyle = whiteRgba(0.98);
+      ctx.strokeStyle = guitar ? PEARL : whiteRgba(0.98);
       ctx.stroke();
       ctx.restore();
     }

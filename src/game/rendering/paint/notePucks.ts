@@ -1,4 +1,4 @@
-/** Note pass 3: the solid 3D note gems (round drums, rounded bass pads, guitar picks, rounded piano keys), drawn back to front from pooled slots. */
+/** Note pass 3: the solid 3D note gems (round drums, rounded bass pads, guitar fret buttons, rounded piano keys), drawn back to front from pooled slots. */
 import { projectTimeToDepth } from '../../engine';
 import { LANE_COUNT } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
@@ -121,7 +121,7 @@ export class NotePucks {
       return;
     }
 
-    // Guitar notes are picks: like the drums, centred on their timing position.
+    // Guitar notes are fret buttons: like the drums, centred on their timing position.
     if (frame.part === 'guitar') {
       const noteY = depthToY(g, centerDepth);
       const span = halfSpanAtY(g, noteY);

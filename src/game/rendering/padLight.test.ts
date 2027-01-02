@@ -47,7 +47,7 @@ test('pad light is drawn from the pad outline, never as a bar across it', () => 
 test('the top of each pad is where its own outline starts', () => {
   assert.equal(padTop('bass', pad), pad.backY);
   assert.equal(padTop('piano', pad), pad.backY);
-  assert.ok(padTop('guitar', pad) < pad.backY, 'a pick reaches above its footprint');
+  assert.ok(padTop('guitar', pad) < pad.backY, 'a ferrule reaches above its footprint');
   const { ctx, calls } = recorder();
   receptorPath(ctx, 'drums', pad);
   const [, cy, , ry] = calls.find((c) => c.name === 'ellipse')!.args as number[];
