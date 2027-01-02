@@ -12,7 +12,7 @@
  * attack was real less than one time in three; with two fifths or more, nineteen
  * times in twenty. Nothing is invented here: notes are only joined or left out.
  */
-import { FPS, Features } from './dsp';
+import { FPS, Features, SILENCE_RMS } from './dsp';
 import { percentile } from './common';
 import type { SourceEvent } from './common';
 
@@ -21,10 +21,27 @@ export interface AttackShare {
   (t: number): number;
   /** The strongest attack next to `t`: when it is, and its share (without the level check). */
   peak: (t: number) => { at: number; share: number };
+  /**
+   * Is the sound struck at `from` still simply ringing at `t`: nothing picked
+   * there, and no silence in between? Then `t` is not a new note.
+   */
+  rings: (from: number, t: number) => boolean;
 }
 
 /** Under this share there is no pick attack to speak of. */
 export const NO_ATTACK = 0.2;
+/** Under this there is not even a trace of one, whatever the level does (vibrato). */
+const FAINT_ATTACK = 0.05;
+/** A ringing note may swell and dip, but never falls under this share of a moment before. */
+const DIP_FLOOR = 0.45;
+/** ...measured against the loudest of this long before (s). */
+const DIP_LOOK_SEC = 0.12;
+/** ...and is still at least this share of how loud it started. */
+const FADED = 0.12;
+/** A note ringing this long is a hold, not one of a run of re-picks (s). */
+const HELD_SEC = 0.4;
+/** Longest ring followed (s). */
+const RING_SEC = 6;
 /** A level that jumps this much is a stroke, however soft its edge. */
 const LEVEL_JUMP = 1.1;
 /** Strings of one strum are written at most this far apart (s); 16ths are further. */
@@ -54,6 +71,8 @@ const APART_SEC = 0.04;
 const SECOND_ATTACK = 0.25;
 /** Furthest a fretting hand slurs without picking again (semitones). */
 const SLUR_SEMITONES = 5;
+/** A slur starts within this of where the note before was written to end (s). */
+const HANDOVER_SEC = 0.15;
 
 export function attackShare(f: Features, attackMix: number, events: readonly SourceEvent[]): AttackShare {
   const strongest = (t: number): { at: number; v: number } => {
@@ -99,13 +118,27 @@ export function attackShare(f: Features, attackMix: number, events: readonly Sou
     if (level <= 0 || loudness(t + 0.01, t + 0.07) > loudness(t - 0.07, t - 0.01) * LEVEL_JUMP) return 1;
     return strength(t) / level;
   };
-  return Object.assign(share, {
-    peak: (t: number) => {
-      const { at, v } = strongest(t);
-      const level = levelAt(t);
-      return { at, share: level > 0 ? v / level : 1 };
-    },
-  });
+  const peak = (t: number) => {
+    const { at, v } = strongest(t);
+    const level = levelAt(t);
+    return { at, share: level > 0 ? v / level : 1 };
+  };
+  const rings = (from: number, t: number): boolean => {
+    if (t <= from || t - from > RING_SEC) return false;
+    const edge = peak(t).share;
+    if (edge >= NO_ATTACK || (edge >= FAINT_ATTACK && share(t) >= 1)) return false;
+    const look = Math.round(DIP_LOOK_SEC * FPS);
+    // Past the attack of the ringing note itself.
+    const first = Math.max(0, Math.round((from + 0.08) * FPS));
+    const last = Math.min(f.rms.length - 1, Math.round((t + 0.05) * FPS));
+    for (let i = first; i <= last; i++) {
+      let before = 0;
+      for (let j = Math.max(first, i - look); j < i; j++) before = Math.max(before, f.rms[j]);
+      if (f.rms[i] < before * DIP_FLOOR || f.rms[i] <= SILENCE_RMS) return false;
+    }
+    return loudness(t, t + 0.05) >= loudness(from + 0.01, from + 0.09) * FADED;
+  };
+  return Object.assign(share, { peak, rings });
 }
 
 const endOf = (e: SourceEvent) => e.offset ?? e.onset;
@@ -119,6 +152,9 @@ const endOf = (e: SourceEvent) => e.offset ?? e.onset;
  *     stops) is the same note: one longer note, which can be held.
  *  3. Another pitch appearing with no attack over a note that goes on ringing is
  *     a harmonic or a late-heard string: left out.
+ *
+ * "Goes on ringing" is what is written or what is heard (`rings`): a transcriber
+ * often ends a held note early and then writes it, or a harmonic of it, again.
  *
  * A hammer-on or pull-off makes no attack either, but it takes over from the
  * note before it (same string), and is kept.
@@ -143,6 +179,8 @@ export function tidyGuitarEvents(events: readonly SourceEvent[], share: AttackSh
   const kept: SourceEvent[] = [];
   /** The latest kept note of each pitch. */
   const last = new Map<number, SourceEvent>();
+  /** The latest kept note that was picked: what is still ringing now. */
+  let picked: SourceEvent | undefined;
   for (const e of sorted) {
     if (e.pitch === undefined) {
       kept.push(e);
@@ -150,16 +188,47 @@ export function tidyGuitarEvents(events: readonly SourceEvent[], share: AttackSh
     }
     const strength = share(e.onset);
     const same = last.get(e.pitch);
-    if (same && e.onset - endOf(same) <= JOIN_SEC && e.onset > same.onset && strength < NO_ATTACK && (e.agree ?? 0) < 2) {
+    const doubted = (e.agree ?? 0) < 2;
+    // The audio is still ringing from the last pick, whatever was written.
+    const ringsOn = doubted && !e.gesture && picked !== undefined && share.rings(picked.onset, e.onset);
+    const joined = same !== undefined && e.onset - endOf(same) <= JOIN_SEC && strength < NO_ATTACK;
+    // A piece written after a gap, with no pick and no silence, once the note has
+    // rung long enough to be held: still that note. Quicker ones are left to
+    // `isStruck`: weak re-picks in a fast riff look just like this.
+    const resumed =
+      same !== undefined && ringsOn && e.onset - same.onset >= HELD_SEC && same.onset >= picked!.onset - STRUM_SPREAD_SEC;
+    if (same && e.onset > same.onset && doubted && (joined || resumed)) {
       same.offset = Math.max(endOf(same), endOf(e));
       if ((e.agree ?? 0) > (same.agree ?? 0)) same.agree = e.agree;
       continue;
     }
-    if (strength < NO_ATTACK && (e.agree ?? 0) < 2 && !e.gesture && isExtra(e, kept)) continue;
+    if (strength < NO_ATTACK && doubted && !e.gesture && isExtra(e, kept)) continue;
+    // A harmonic written after the transcriber gave up on the note under it.
+    // A slur takes over from the note before, a few frets away: that one stays.
+    if (ringsOn && e.pitch !== picked!.pitch && !same && !isSlur(e, kept)) {
+      picked!.offset = Math.max(endOf(picked!), endOf(e));
+      continue;
+    }
     kept.push(e);
     last.set(e.pitch, e);
+    if (share.peak(e.onset).share >= NO_ATTACK || strength >= 1) picked = e;
   }
   return kept;
+}
+
+/**
+ * A hammer-on or pull-off: a few frets from a string of the stroke before, about
+ * when that string was let go.
+ */
+function isSlur(e: SourceEvent, before: readonly SourceEvent[]): boolean {
+  const last = before[before.length - 1];
+  for (let i = before.length - 1; i >= 0 && last.onset - before[i].onset <= STRUM_SPREAD_SEC; i--) {
+    const p = before[i];
+    if (p.pitch === undefined) continue;
+    const step = Math.abs(e.pitch! - p.pitch);
+    if (step > 0 && step <= SLUR_SEMITONES && Math.abs(e.onset - endOf(p)) <= HANDOVER_SEC) return true;
+  }
+  return false;
 }
 
 /** With no attack of its own: is `e` something other than a slurred note? */
@@ -184,11 +253,14 @@ function isExtra(e: SourceEvent, before: readonly SourceEvent[]): boolean {
  */
 export function isWaver(events: readonly SourceEvent[], t: number, share: AttackShare): boolean {
   let ringing = false;
+  let latest = -Infinity;
   for (const e of events) {
     if (Math.abs(e.onset - t) <= WRITTEN_NEAR_SEC) return false;
     if (e.onset < t && endOf(e) > t + SOUNDING_SEC) ringing = true;
+    if (e.onset < t) latest = Math.max(latest, e.onset);
   }
-  return ringing && share(t) < UNWRITTEN_ATTACK;
+  // Written as ringing, or heard to be although the transcriber let go early.
+  return ringing ? share(t) < UNWRITTEN_ATTACK : share.rings(latest, t);
 }
 
 /**

@@ -36,6 +36,7 @@ import {
   witnessedStroke, WEAK_ATTACK,
 } from './guitar';
 import { attackShare, isOneAttack, isWaver } from './guitarAttacks';
+import { SAME_SOUND, soundComparer } from './repeatSound';
 import type { AttackShare } from './guitarAttacks';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
@@ -505,7 +506,13 @@ function isSlip(m: Slot, usual: number): boolean {
 }
 
 /** Repeated bars must look identical on the highway: apply each cluster's majority. */
-function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: PatternBars): void {
+function unifyRepeats(
+  slots: Slot[],
+  phase: number,
+  profile: Profile,
+  given?: PatternBars,
+  alike?: Alike,
+): void {
   const { consensus } = profile;
   const bars = toBars(slots, phase, given);
   const length = given?.length ?? 16;
@@ -557,7 +564,11 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
         const audible = profile.eventAssist
           ? m.on || (m.level > 0.25 && m.heard)
           // Guitar: a written note this bar already has is not lost for being quiet.
-          : m.level > 0.25 || Boolean(profile.fretted && m.on && m.written);
+          // One it lacks needs a sign here (written, or a peak): level alone is
+          // also what a held note sounds like, and that hold must not be cut.
+          : profile.fretted
+            ? m.on ? m.level > 0.25 || Boolean(m.written) : m.level > 0.25 && Boolean(m.written || m.heard)
+            : m.level > 0.25;
         // A fill or pickup this bar really plays is never voted away.
         const ownNote = Boolean(((profile.mono || profile.keys) && m.backed) || (profile.fretted && m.written));
         m.on = keep ? audible : m.on && ownNote;
@@ -586,8 +597,41 @@ function unifyRepeats(slots: Slot[], phase: number, profile: Profile, given?: Pa
           if (top && top[1] * 2 >= onCount && !sure && !struckKey && (!own || isSlip(m, top[0]))) m.root = top[0];
         }
       }
+      if (alike) sameSoundSameNote(members, alike);
     }
   }
+}
+
+/** How alike two copies of one place in a riff sound (0..1). */
+type Alike = (a: Slot, b: Slot) => number;
+
+/** Most copies one note is compared with: enough to outvote a few slips. */
+const COPIES = 12;
+
+/**
+ * Guitar: a copy of a riff written differently from the copies that sound the
+ * same was misread. It takes their pitch, so they all get the same lanes and the
+ * same chord or single. A copy that sounds different is a fill or variation and
+ * keeps its own. Only copies that sound alike vote, so two versions of a riff
+ * (first and second ending) are each read on their own.
+ */
+function sameSoundSameNote(members: Slot[], alike: Alike): void {
+  const on = members.filter((m) => m.on && m.root >= 0);
+  if (on.length < 3) return;
+  // Decided from what was written, so one correction never feeds the next.
+  const changes = on.map((m) => {
+    const stride = Math.max(1, Math.floor(on.length / COPIES));
+    const peers = on.filter((p, k) => p !== m && k % stride === 0 && alike(m, p) >= SAME_SOUND);
+    const votes = new Map<number, Slot[]>();
+    for (const p of [m, ...peers]) votes.set(p.root, [...(votes.get(p.root) ?? []), p]);
+    const [root, agreeing] = [...votes].sort((a, b) => b[1].length - a[1].length)[0];
+    // A clear majority only: two readings of two copies settle nothing.
+    const clear = agreeing.length >= 2 && agreeing.length * 2 > peers.length + 1;
+    if (!clear || root === m.root) return undefined;
+    const { voicing, classes, chord } = agreeing[0];
+    return { root, voicing, classes, chord };
+  });
+  on.forEach((m, k) => Object.assign(m, changes[k]));
 }
 
 /**
@@ -739,7 +783,10 @@ export function finishPitched(
   witness: readonly SourceEvent[] = [],
 ): Strike[] {
   if (calm) for (const s of slots) s.calm = calm[s.i];
-  unifyRepeats(slots, phase, profile, patterns);
+  // Compared over an 8th at most, so what follows is mostly left out.
+  const same = profile.fretted ? soundComparer(pcm, grid.period / 2) : undefined;
+  const alike: Alike | undefined = same && ((a, b) => same(a.t, b.t));
+  unifyRepeats(slots, phase, profile, patterns, alike);
 
   let last = -99;
   for (const s of slots) {

@@ -18,6 +18,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/bassWitness.ts` | Bass evidence: slides, unwritten thumps, unwritten pitches |
 | `src/game/charter/guitar.ts` | Guitar voicing, chord ladder, legato and sustain rules |
 | `src/game/charter/guitarAttacks.ts` | One pick attack, one note: cleans transcription noise against the stem |
+| `src/game/charter/repeatSound.ts` | Whether two copies of a riff sound the same |
 | `src/game/charter/guitarBends.ts` | Guitar bends, slides and vibrato folded into one note |
 | `src/game/charter/piano.ts` | Piano notes, chords, sustains and limits |
 | `src/game/charter/pianoLanes.ts` | Piano lanes, planned bar by bar |
@@ -353,6 +354,22 @@ the other parts are not affected.
     was also struck hard, at 75% of the usual attack: a soft pick is not a strum.
   - Measured on 16 GuitarSet excerpts (clean and overdriven) transcribed by basic-pitch,
     not yet on Harmonica output: check by ear. Soft fast picking is the likeliest loss.
+- **A held note is not broken off** (revision 36, `guitarAttacks.ts`, `rings`). A note is
+  still ringing when nothing is picked (under 20% of the usual attack) and the level never
+  drops away, whatever the transcription's release says.
+  - The same pitch written again, 0.4 s or more after it started, joins the first: one hold.
+    Quicker repeats are left alone, so weak re-picks in a fast riff still count.
+  - Another pitch written there (a harmonic) is left out. A slur from a string of the stroke
+    before stays.
+  - A peak with nothing written inside that ring is not charted.
+  - Not when both models heard the note.
+- **Riffs look alike** (revision 36, `repeatSound.ts`).
+  - A copy written differently from the copies that *sound* the same takes their pitch, and
+    so the same lanes and the same chord or single. Copies that sound different (a fill, a
+    second ending) keep their own notes.
+  - A repeat gains a note only where its own bar has a written note or a peak. Level alone
+    is also what a held note sounds like.
+  - Measured on synthesized stems only, not on real Harmonica output: check by ear.
 - **Chord or single note** comes from what Harmonica heard in that one stroke (onsets
   within 35 ms). A chord is two or more pitches that are not just octaves or higher harmonics. Each root's
   strokes are judged together, so a dropped or invented string does not flip a chord.
