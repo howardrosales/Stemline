@@ -2,15 +2,22 @@
  * The live lighting over the stage: which zones are lit, where the two
  * spotlights point, and the wash of the part being played.
  *
- * Budget: one full-screen copy, the lit zones copied on top, and a few sprite
- * blits (the room's air is in venueAir.ts). Nothing is allocated per frame, no shadowBlur or filters, no strobing.
+ * Budget: one copy of the stage, the changing zones copied on top, and a few
+ * sprite blits (the room's air is in venueAir.ts). Nothing is allocated per
+ * frame, no shadowBlur or filters, no strobing.
+ *
+ * Two savings that leave the picture as it was:
+ *   - zones whose light is steady and dim are baked into a cached `base`, so
+ *     they are not blended again every frame;
+ *   - nothing under the solid part of the road is copied (stagePieces.ts).
  */
 import { SPATIAL_STEM_ORDER, StemId } from '../types';
 import { STEM_THEMES, rgba } from './atmosphere';
 import type { HighwayGeometry } from './geometry';
 import { AnyCanvas, AnyCanvasCtx, SurfaceFactory, get2dCtx } from './paint/canvas';
 import { GoldZones, paintStage } from './stageArt';
-import { Mood, StageLayout, stageLayout } from './stageModel';
+import { Mood, Rect, StageLayout, stageLayout } from './stageModel';
+import { clipToPieces, stagePieces } from './stagePieces';
 import { VenueAir } from './venueAir';
 
 const TAU = Math.PI * 2;
@@ -20,6 +27,8 @@ const ZONE_EASE = 7;
 const AIM_EASE = 6;
 /** How fast the room follows the run's build, per second. */
 const ENERGY_EASE = 1.6;
+/** At or below this level a zone does not breathe with the beat, so it can be baked. */
+const STEADY_LEVEL = 0.5;
 
 export interface ShowFrame {
   stem: StemId;
@@ -36,6 +45,14 @@ export interface ShowFrame {
 export class StageShow {
   private dark: AnyCanvas | null = null;
   private lit: AnyCanvas | null = null;
+  /** `dark` with the steady zones already laid over it. */
+  private base: AnyCanvas | null = null;
+  /** Light of each zone as baked into `base`; 0 = drawn live. */
+  private baked = new Float32Array(SPATIAL_STEM_ORDER.length);
+  private baseStale = true;
+  /** The visible stage, and each zone's share of it, in device pixels. */
+  private pieces: Rect[] = [];
+  private zonePieces: Rect[][] = [];
   private key = '';
   private layout: StageLayout | null = null;
   private level = new Float32Array(SPATIAL_STEM_ORDER.length);
@@ -68,6 +85,8 @@ export class StageShow {
   dispose(): void {
     this.dark = null;
     this.lit = null;
+    this.base = null;
+    this.baseStale = true;
     this.key = '';
   }
 
@@ -130,6 +149,59 @@ export class StageShow {
     lit.clearRect?.(0, 0, pw, ph);
     lit.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
     paintStage(lit, g, layout, mood, gold, true);
+    this.pieces = stagePieces(g, pw, ph);
+    this.zonePieces = SPATIAL_STEM_ORDER.map((stem) => clipToPieces(layout.zones[stem], this.pieces, g.dpr));
+    this.baseStale = true;
+  }
+
+  /** Copies device-pixel rectangles of a painted layer to the same place. */
+  private copy(ctx: AnyCanvasCtx, layer: AnyCanvas, rects: readonly Rect[], dpr: number): void {
+    for (const r of rects) {
+      ctx.drawImage(layer, r.x, r.y, r.w, r.h, r.x / dpr, r.y / dpr, r.w / dpr, r.h / dpr);
+    }
+  }
+
+  /**
+   * The layer to start the frame from: `dark` alone when every zone is changing,
+   * otherwise `base`, repainted only when a steady zone starts or stops.
+   */
+  private backdrop(dark: AnyCanvas, lit: AnyCanvas): AnyCanvas {
+    let changed = this.baseStale;
+    let any = false;
+    for (let i = 0; i < SPATIAL_STEM_ORDER.length; i++) {
+      const level = this.level[i];
+      const swelling = this.flash > 0 && (this.flashZones >> i) & 1;
+      const steady = level === this.target[i] && level <= STEADY_LEVEL && level > 0.004 && !swelling;
+      const bake = steady ? level : 0;
+      if (this.baked[i] !== bake) {
+        this.baked[i] = bake;
+        changed = true;
+      }
+      any ||= steady;
+    }
+    if (!any) {
+      this.baseStale = changed;
+      return dark;
+    }
+    this.base = this.sized(this.base, dark.width, dark.height);
+    if (!changed) return this.base;
+    const ctx = get2dCtx(this.base, false);
+    if (!ctx) {
+      this.baked.fill(0);
+      return dark;
+    }
+    ctx.globalAlpha = 1;
+    ctx.drawImage(dark, 0, 0);
+    for (let i = 0; i < SPATIAL_STEM_ORDER.length; i++) {
+      if (this.baked[i] === 0) continue;
+      ctx.globalAlpha = this.baked[i];
+      for (const r of this.zonePieces[i]) {
+        ctx.drawImage(lit, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
+      }
+    }
+    ctx.globalAlpha = 1;
+    this.baseStale = false;
+    return this.base;
   }
 
   /** Moves the lights toward `targets` (see zoneTargets). */
@@ -231,30 +303,23 @@ export class StageShow {
   draw(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: ShowFrame): void {
     const { dark, lit, layout } = this;
     if (!dark || !lit || !layout) return;
-    ctx.drawImage(dark, 0, 0, dark.width, dark.height, 0, 0, dark.width / g.dpr, dark.height / g.dpr);
-
-    const { pulse, presence, motion, fullBand, stem, clock } = frame;
     const prevAlpha = ctx.globalAlpha;
+    const { pulse, presence, motion, fullBand, stem, clock } = frame;
+    this.copy(ctx, this.backdrop(dark, lit), this.pieces, g.dpr);
 
-    // 1. Each zone's own light, copied from the lit layer.
+    // 1. Each changing zone's own light, copied from the lit layer.
     for (let i = 0; i < SPATIAL_STEM_ORDER.length; i++) {
+      if (this.baked[i] !== 0) continue;
       const level = this.level[i];
-      const breathe = level > 0.5 ? 0.9 + 0.1 * pulse : 1;
+      const breathe = level > STEADY_LEVEL ? 0.9 + 0.1 * pulse : 1;
       const muted = SPATIAL_STEM_ORDER[i] === stem ? presence : 1;
       const swell = (this.flashZones >> i) & 1 ? this.flash * 0.45 : 0;
       const alpha = Math.min(1, level * breathe * muted + swell);
       if (alpha <= 0.004) continue;
       ctx.globalAlpha = alpha;
-      for (const r of layout.zones[SPATIAL_STEM_ORDER[i]]) {
-        // Rounded edges, so neighbouring zones never overlap or leave a seam.
-        const x0 = Math.max(0, Math.round(r.x * g.dpr));
-        const y0 = Math.max(0, Math.round(r.y * g.dpr));
-        const x1 = Math.min(lit.width, Math.round((r.x + r.w) * g.dpr));
-        const y1 = Math.min(lit.height, Math.round((r.y + r.h) * g.dpr));
-        if (x1 <= x0 || y1 <= y0) continue;
-        ctx.drawImage(lit, x0, y0, x1 - x0, y1 - y0, x0 / g.dpr, y0 / g.dpr, (x1 - x0) / g.dpr, (y1 - y0) / g.dpr);
-      }
+      this.copy(ctx, lit, this.zonePieces[i], g.dpr);
     }
+    ctx.globalAlpha = prevAlpha;
 
     // 2. The air of the room, over the gear and under the spotlights.
     if (this.mood) {

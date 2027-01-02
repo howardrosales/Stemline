@@ -49,7 +49,9 @@ const MAX_CANVAS_PIXELS = 5_000_000;
 function renderScale(w: number, h: number): number {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const budget = Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, w * h));
-  return Math.min(dpr, Math.max(1, budget));
+  // Never below 1: the geometry clamps there, and a scale it cannot hold would
+  // look like a change at every window resize (a zoomed-out browser).
+  return Math.max(1, Math.min(dpr, budget));
 }
 
 /**
