@@ -6,6 +6,7 @@ import { chartDrums } from './drums';
 import { cleanBassEvents } from './bass';
 import { foldBassSlides } from './bassWitness';
 import { guitarReleases } from './guitar';
+import { attackShare, tidyGuitarEvents } from './guitarAttacks';
 import { foldGuitarBends } from './guitarBends';
 import { alignBeats, placeOnAttacks } from './timing';
 import { gridLines, swingOf } from './feel';
@@ -224,7 +225,11 @@ export function chartSongFromAudio(input: SongChartInput, onStem?: (stem: StemId
   const unbent = (list: SourceEvent[]) =>
     guitar ? foldGuitarBends(list, input.pcm.guitar!, (t) => attackAt(guitar, t, hard)) : list;
   if (events.guitar) events.guitar = unbent(events.guitar);
-  const guitarWitness = unbent(input.candidates?.guitar ?? []);
+  let guitarWitness = unbent(input.candidates?.guitar ?? []);
+  // Guitar: one pick attack is one note, however often it was written down.
+  const share = guitar && attackShare(guitar, PROFILES.guitar.attackMix, events.guitar ?? []);
+  if (share && events.guitar) events.guitar = tidyGuitarEvents(events.guitar, share);
+  if (share) guitarWitness = tidyGuitarEvents(guitarWitness, share);
   // Guitar keeps every string the second model heard: that is how it reads a chord.
   const witnessFor = (stem: StemId) =>
     stem === 'bass' ? bassWitness : stem === 'guitar' ? guitarWitness : [];

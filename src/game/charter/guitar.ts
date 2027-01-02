@@ -73,7 +73,7 @@ export const STROKE_SEC = 0.035;
 /** Furthest a transcribed onset may sit from its grid line (s). */
 const REACH_SEC = 0.07;
 /** A lone octave or twelfth over a note is as often an overtone as a string. */
-const OVERTONES = [12, 19, 24];
+const OVERTONES = [12, 19, 24, 28, 31];
 
 /**
  * The notes of the one stroke nearest `t`. A wide window would merge

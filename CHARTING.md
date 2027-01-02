@@ -17,6 +17,7 @@ fallback when a stem has no audio or cannot be decoded.
 | `src/game/charter/bassPositions.ts` | Bass lanes: hand positions planned over the whole song |
 | `src/game/charter/bassWitness.ts` | Bass evidence: slides, unwritten thumps, unwritten pitches |
 | `src/game/charter/guitar.ts` | Guitar voicing, chord ladder, legato and sustain rules |
+| `src/game/charter/guitarAttacks.ts` | One pick attack, one note: cleans transcription noise against the stem |
 | `src/game/charter/guitarBends.ts` | Guitar bends, slides and vibrato folded into one note |
 | `src/game/charter/piano.ts` | Piano notes, chords, sustains and limits |
 | `src/game/charter/pianoLanes.ts` | Piano lanes, planned bar by bar |
@@ -336,8 +337,24 @@ Bass only; the other parts have their own rules.
 The rules a hand charter follows, for two thumbs on 4 lanes. Guitar only;
 the other parts are not affected.
 
+- **One pick attack, one note** (revision 35, `guitarAttacks.ts`). A transcriber writes
+  pitches, not strokes, so the stem's attacks are the check. An attack is measured against
+  the usual written note within 8 s; a level that jumps by a tenth also counts as a stroke.
+  - Strings of one strum written up to 70 ms apart get one onset.
+  - A pitch reported again with under 20% of the usual attack, less than 30 ms after it
+    stopped, is the same note: one longer note, so it can be held. Not when both models heard it.
+  - Another pitch with under 20%, over a note that rings on, is a harmonic or a late string
+    and is left out. A slur (1-5 semitones, taking over from the note before) stays.
+  - A peak with nothing written while a written note rings through needs half the usual attack.
+  - Two notes within 125 ms need two attacks (the second at least 25%). Where only one of the
+    two is written, within 165 ms and 50%: the transcription is often late on the audio.
+    Hammer-ons and pull-offs keep both.
+  - A note heard as single (or not written) becomes a chord by its root's vote only when it
+    was also struck hard, at 75% of the usual attack: a soft pick is not a strum.
+  - Measured on 16 GuitarSet excerpts (clean and overdriven) transcribed by basic-pitch,
+    not yet on Harmonica output: check by ear. Soft fast picking is the likeliest loss.
 - **Chord or single note** comes from what Harmonica heard in that one stroke (onsets
-  within 35 ms). A chord is two or more pitches that are not just octaves. Each root's
+  within 35 ms). A chord is two or more pitches that are not just octaves or higher harmonics. Each root's
   strokes are judged together, so a dropped or invented string does not flip a chord.
   With no transcription, the old "low, spaced stroke = power chord" guess is used.
 - **A heard single note stays single** (revision 33). The "low, spaced stroke" guess is only

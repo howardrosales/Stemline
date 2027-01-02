@@ -35,6 +35,8 @@ import {
   QUIET_GATE, Voicing, chordShapeMap, decideVoicedChords, guitarSustains, isLegato, isStruck, strokeAt, voicingOf,
   witnessedStroke, WEAK_ATTACK,
 } from './guitar';
+import { attackShare, isOneAttack, isWaver } from './guitarAttacks';
+import type { AttackShare } from './guitarAttacks';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
 import { hasSecondOpinion, opinionAt } from './handRules';
@@ -300,6 +302,9 @@ export function detectSlots(
   if (profile.fretted) {
     restoreStruck(slots, sorted, second, novelty, grid, profile);
     muteGestures(slots, sorted, second);
+    const share = attackShare(f, profile.attackMix, sorted);
+    muteWavers(slots, sorted, second, share);
+    joinOneAttack(slots, sorted, grid, share);
   }
   if (profile.mono) {
     applyBassDynamics(slots, sorted);
@@ -404,6 +409,52 @@ function muteGestures(slots: Slot[], sorted: readonly SourceEvent[], second: rea
     // Not "heard" either, so a repeated bar cannot vote it back.
     if (inside && !written(s.t)) s.on = s.heard = false;
   }
+}
+
+/** Guitar: a ringing note that wavers is not played again (`guitarAttacks.ts`). */
+function muteWavers(slots: Slot[], sorted: readonly SourceEvent[], second: readonly SourceEvent[], share: AttackShare): void {
+  if (!sorted.length) return;
+  const written = second.length ? [...sorted, ...second] : sorted;
+  // Not "heard" either, so a repeated bar cannot vote it back.
+  for (const s of slots) if (s.on && !s.legato && isWaver(written, s.t, share)) s.on = s.heard = false;
+}
+
+/**
+ * Guitar: two neighbouring lines with one attack between them are one note. The
+ * one with the clearer attack stays. A hammer-on or pull-off keeps both.
+ */
+function joinOneAttack(slots: Slot[], sorted: readonly SourceEvent[], grid: Grid, share: AttackShare): void {
+  if (!sorted.length) return;
+  let a: Slot | undefined;
+  for (const b of slots) {
+    if (!b.on) continue;
+    if (!a || b.legato || !isOneAttack(a.t, b.t, share, Boolean(a.written) !== Boolean(b.written)) || isLegato(sorted, b.t, Math.min(WRITTEN_SEC, grid.period / 8))) {
+      a = b;
+      continue;
+    }
+    // On a tie the beat, then the earlier line, is where a charter puts it.
+    const gain = share.peak(b.t).share - share.peak(a.t).share;
+    const later = gain > 0.15 || (gain > -0.15 && b.i % 2 === 0 && a.i % 2 === 1);
+    const [keep, drop] = later ? [b, a] : [a, b];
+    // The note the transcription wrote says what was played.
+    if (drop.written && !keep.written) {
+      const { root, voicing, classes, chord } = drop;
+      Object.assign(keep, { root, voicing, classes, chord, written: true });
+    }
+    drop.on = drop.heard = false;
+    a = keep;
+  }
+}
+
+/** A note heard as single needs this share of a usual attack to be charted as a chord. */
+const STRUM_ATTACK = 0.75;
+
+/**
+ * Guitar: the other strokes on a root may say "chord", for a string the
+ * transcriber dropped. A soft pick is not a strum: it stays the one note heard.
+ */
+function strumsOnly(hits: Slot[], share: AttackShare): void {
+  for (const h of hits) if (h.chord && h.voicing !== 'chord' && share.peak(h.t).share < STRUM_ATTACK) h.chord = false;
 }
 
 /** Long stretches of weak peaks with no level drop are one ringing note, not strumming. */
@@ -733,6 +784,7 @@ export function finishPitched(
   // thinned away must not cost the stab after it its chord.
   if (profile.chords === 'power') {
     decideVoicedChords(hits, lowStabs(hits));
+    strumsOnly(hits, attackShare(f, profile.attackMix, events));
   }
   if (profile.keys) decidePianoChords(hits, phase, patterns);
   const lanes = profile.mono
