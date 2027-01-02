@@ -37,6 +37,7 @@ import {
 } from './guitar';
 import { attackShare, isOneAttack, isWaver } from './guitarAttacks';
 import { SAME_SOUND, soundComparer } from './repeatSound';
+import { anchorPassingNotes, chordRoot, copiesAlike, dropLoneCopies, dropStraySixteenths, restrikesAlike } from './guitarHabits';
 import type { AttackShare } from './guitarAttacks';
 import { Grid, PatternBars, SourceEvent, Strike, clusterBars, localThreshold, maxIn, toBars } from './common';
 import { localPeriods } from './feel';
@@ -329,6 +330,8 @@ function voiceSlot(s: Slot, sorted: SourceEvent[], second: readonly SourceEvent[
   // the second model may have heard what was struck.
   const other = pitches.length ? undefined : witnessedStroke(second, s.t);
   if (other) Object.assign(s, other, { chord: other.voicing === 'chord' });
+  // A chord is named by its harmony, not by whichever string was written lowest.
+  if (s.voicing === 'chord' && pitches.length) s.root = chordRoot(pitches, s.root);
 }
 
 /**
@@ -512,8 +515,10 @@ function unifyRepeats(
   profile: Profile,
   given?: PatternBars,
   alike?: Alike,
-): void {
+): Slot[][] {
   const { consensus } = profile;
+  /** Per place in a repeated bar, that line in every copy. */
+  const places: Slot[][] = [];
   const bars = toBars(slots, phase, given);
   const length = given?.length ?? 16;
   const vec = bars.map((bar) => bar.map((s) => (s.on ? 1 : 0)));
@@ -598,8 +603,10 @@ function unifyRepeats(
         }
       }
       if (alike) sameSoundSameNote(members, alike);
+      places.push(members);
     }
   }
+  return places;
 }
 
 /** How alike two copies of one place in a riff sound (0..1). */
@@ -730,6 +737,7 @@ function frettedLanes(
     const shape = shapes.get(h.root % 12) ?? fallback;
     return [...shape];
   });
+  anchorPassingNotes(hits, lanes, shapes);
   breakLaneRuns(hits, lanes, laneCount, limits);
   return lanes;
 }
@@ -786,7 +794,12 @@ export function finishPitched(
   // Compared over an 8th at most, so what follows is mostly left out.
   const same = profile.fretted ? soundComparer(pcm, grid.period / 2) : undefined;
   const alike: Alike | undefined = same && ((a, b) => same(a.t, b.t));
-  unifyRepeats(slots, phase, profile, patterns, alike);
+  // Guitar: jitter is taken off the 16th lines first, so repeats are compared without it.
+  const attacks = profile.fretted ? attackShare(f, profile.attackMix, events) : undefined;
+  const strength = attacks && ((t: number) => attacks.peak(t).share);
+  if (strength && events.length) dropStraySixteenths(slots, strength, hasSecondOpinion(events));
+  const places = unifyRepeats(slots, phase, profile, patterns, alike);
+  if (strength && events.length && hasSecondOpinion(events)) dropLoneCopies(places, strength);
 
   let last = -99;
   for (const s of slots) {
@@ -832,6 +845,10 @@ export function finishPitched(
   if (profile.chords === 'power') {
     decideVoicedChords(hits, lowStabs(hits));
     strumsOnly(hits, attackShare(f, profile.attackMix, events));
+    if (strength) {
+      restrikesAlike(hits, strength);
+      copiesAlike(places, hits);
+    }
   }
   if (profile.keys) decidePianoChords(hits, phase, patterns);
   const lanes = profile.mono

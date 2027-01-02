@@ -290,6 +290,36 @@ export interface SustainContext {
   patterns?: PatternBars;
 }
 
+/** The shortest tail a push note gets (s); under it a thumb cannot tell it from a tap. */
+const PUSH_MIN_SEC = 0.25;
+/** A push lands three 16ths ahead of its chord: between these (beats). */
+const PUSH_BEATS = [0.65, 0.9] as const;
+
+/**
+ * A push: one ringing note struck a dotted 8th ahead of a chord, as in a riff
+ * that leans into its next change. A charter holds it into the chord, short as
+ * the tail is. Straight 8ths, quarters and runs never get one.
+ */
+function pushTail(
+  hits: readonly Slot[],
+  lanes: number[][],
+  k: number,
+  period: number,
+  written: number,
+  ctx: SustainContext,
+): number {
+  const s = hits[k];
+  const next = hits[k + 1];
+  if (!next || lanes[k].length > 1 || lanes[k + 1].length < 2) return 0;
+  const gap = next.t - s.t;
+  if (gap < period * PUSH_BEATS[0] || gap > period * PUSH_BEATS[1]) return 0;
+  if (k && s.t - hits[k - 1].t < period * 0.4) return 0;
+  // Written ringing on, and heard doing so.
+  if (written < gap * 0.6 || ctx.ring(k, gap) < gap * FILLS_GAP) return 0;
+  const len = gap - RELEASE_SEC - (lanes[k + 1].includes(lanes[k][0]) ? BUSY_RELEASE_SEC - RELEASE_SEC : 0);
+  return len >= PUSH_MIN_SEC ? len : 0;
+}
+
 /**
  * Hold lengths, the way a hand charter drags a tail:
  *   - two witnesses: the stem is heard ringing into the next note, or a written
@@ -323,6 +353,10 @@ export function guitarSustains(hits: readonly Slot[], lanes: number[][], ctx: Su
       len = Math.min(len, room);
       if (len < min - 0.005) len = 0;
     }
+    if (!len && !borrowed) {
+      const tail = pushTail(hits, lanes, k, period, written, ctx);
+      if (tail) return { len: tail, heard: tail, room: tail, min: PUSH_MIN_SEC, push: true };
+    }
     return { len: len ? onLine(ctx.lines, s, len, room) : 0, heard, room, min };
   });
 
@@ -332,6 +366,7 @@ export function guitarSustains(hits: readonly Slot[], lanes: number[][], ctx: Su
   return hits.map((s, k) => ({
     t: s.t, lanes: lanes[k], len: plan[k].len, chord: lanes[k].length > 1,
     ...(over[k] ? { over: over[k] } : {}),
+    ...(plan[k].push ? { push: true } : {}),
     // A chord held under others: one of its notes is held, the rest are tapped.
     ...(over[k] && lanes[k].length > 1 ? { tap: lanes[k].filter((l) => l !== held[k]) } : {}),
   }));
@@ -437,6 +472,8 @@ export interface Planned {
   heard: number;
   room: number;
   min: number;
+  /** A short tail into a chord (`pushTail`). */
+  push?: boolean;
 }
 
 /**
@@ -500,6 +537,8 @@ export function guitarReleases(strikes: readonly Strike[], period: number): Stri
     const next = strikes[k + 1 + (s.over ?? 0)];
     const room = next ? next.t - s.t - releaseRoom(s.lanes, next.lanes, period) : s.len;
     const len = Math.min(s.len, room);
-    return { ...s, len: len >= MIN_SUSTAIN_SEC - PLACE_SLACK_SEC ? len : 0 };
+    // A push tail is short on purpose.
+    const least = s.push ? PUSH_MIN_SEC : MIN_SUSTAIN_SEC;
+    return { ...s, len: len >= least - PLACE_SLACK_SEC ? len : 0 };
   });
 }

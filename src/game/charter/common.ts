@@ -28,6 +28,8 @@ export interface Strike {
   over?: number;
   /** Piano and guitar: lanes of this strike that are only tapped while the other is held. */
   tap?: readonly number[];
+  /** Guitar: a push held into its chord, shorter than other sustains. */
+  push?: boolean;
 }
 
 export interface Grid {

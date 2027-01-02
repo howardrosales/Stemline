@@ -113,6 +113,21 @@ function gridFit(flux: Float32Array, { lines, period }: Grid): number {
 
 /** The model's grid may explain this much less of the audio and still be used. */
 const FIT_MARGIN = 0.05;
+/**
+ * ...and this much less when its tempo is clearly the steadier one. A tracker
+ * scores well by wobbling after the peaks, which no hand-made tempo map does:
+ * with a wobbling grid the same riff lands on different lines every time.
+ */
+const STEADY_FIT_MARGIN = 0.08;
+/** "Clearly steadier": at most this share of the other grid's wobble. */
+const STEADIER = 0.6;
+
+/** How much one beat's length differs from the next, typically, as a share of a beat. */
+function wobble({ beats, period }: Grid): number {
+  const changes: number[] = [];
+  for (let i = 2; i < beats.length; i++) changes.push(Math.abs(beats[i] - 2 * beats[i - 1] + beats[i - 2]));
+  return changes.length ? changes.reduce((sum, c) => sum + c, 0) / changes.length / period : 0;
+}
 
 /**
  * One grid for the whole song. The beat model's tempo map is used when it
@@ -140,7 +155,8 @@ function sharedGrid(
   const clean = input.beats?.length ? cleanBeats(input.beats, input.downbeats, n / FPS) : null;
   if (clean) {
     const model = onPeaks(flux, clean, onsets);
-    if (gridFit(flux, model) >= gridFit(flux, tracked) - FIT_MARGIN) return { ...model, fromModel: true };
+    const margin = wobble(model) <= wobble(tracked) * STEADIER ? STEADY_FIT_MARGIN : FIT_MARGIN;
+    if (gridFit(flux, model) >= gridFit(flux, tracked) - margin) return { ...model, fromModel: true };
   }
   return { ...tracked, fromModel: false };
 }
