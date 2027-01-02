@@ -4,9 +4,10 @@
  * The finish is drawn inside the cap,
  * so a note's colour, size, outline and timing position are the same everywhere.
  *
- *   piano   an ivory key face under a glass glint
+ *   piano   a soft shine and an ivory key lip, rounded like the note itself
  */
-import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
+import type { AnyCanvasCtx } from './canvas';
+import { pianoKeyPath } from './pianoShape';
 
 export interface NoteCap {
   backCx: number;
@@ -30,15 +31,7 @@ function capBand(
   const cx1 = cap.backCx + (cap.frontCx - cap.backCx) * t1;
   const half0 = (cap.backHalfW + (cap.frontHalfW - cap.backHalfW) * t0) * wide;
   const half1 = (cap.backHalfW + (cap.frontHalfW - cap.backHalfW) * t1) * wide;
-  trapezoidQuadPath(
-    ctx,
-    cx0 - half0,
-    cx0 + half0,
-    cap.topY + cap.height * t0,
-    cx1 - half1,
-    cx1 + half1,
-    cap.topY + cap.height * t1
-  );
+  pianoKeyPath(ctx, cx0, half0, cap.topY + cap.height * t0, cx1, half1, cap.topY + cap.height * t1);
   ctx.fillStyle = style;
   ctx.fill();
 }
@@ -51,18 +44,6 @@ export function drawNoteFace(ctx: AnyCanvasCtx, cap: NoteCap): void {
     capBand(ctx, cap, 0.14, 0.44, 0.74, 'rgba(255,255,255,0.34)');
     return;
   }
-  const cx = (cap.backCx + cap.frontCx) / 2;
-  const half = (cap.backHalfW + cap.frontHalfW) / 2;
-
-  capBand(ctx, cap, 0.1, 0.46, 0.88, 'rgba(255,255,255,0.3)');
-  capBand(ctx, cap, 0.68, 0.94, 0.9, 'rgba(246,242,228,0.92)');
-  // A slanted glint, as on polished lacquer.
-  ctx.beginPath();
-  ctx.moveTo(cx - half * 0.5, cap.topY + h * 0.08);
-  ctx.lineTo(cx - half * 0.26, cap.topY + h * 0.08);
-  ctx.lineTo(cx - half * 0.52, cap.topY + h * 0.64);
-  ctx.lineTo(cx - half * 0.76, cap.topY + h * 0.64);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.fill();
+  capBand(ctx, cap, 0.1, 0.5, 0.88, 'rgba(255,255,255,0.24)');
+  capBand(ctx, cap, 0.64, 0.92, 0.9, 'rgba(246,242,228,0.94)');
 }

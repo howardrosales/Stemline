@@ -6,13 +6,14 @@
  *   drums   a round drum: head, chrome hoop and lugged shell
  *   bass    a thick rounded pad
  *   guitar  an empty pick-shaped socket for the pick that lands in it
- *   piano   a lacquer key with an ivory lip
+ *   piano   a rounded lacquer key with an ivory lip
  */
 import type { StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { bassPadPath } from './bassShape';
 import { pickPath } from './guitarShape';
-import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
+import { pianoKeyPath } from './pianoShape';
+import type { AnyCanvasCtx } from './canvas';
 import {
   DRUM_CHROME,
   DRUM_CHROME_LIGHT,
@@ -131,7 +132,7 @@ export function guitarPadPick(s: ReceptorShape) {
   };
 }
 
-/** The pad's outline. Drums are round, bass is rounded, guitar a pick, piano square. */
+/** The pad's outline. Drums are round, bass a soft pad, guitar a pick, piano a key. */
 export function receptorPath(ctx: AnyCanvasCtx, part: StemId, s: ReceptorShape): void {
   if (part === 'drums') {
     const { cx, cy, rx, ry } = drumPadEllipse(s);
@@ -144,15 +145,7 @@ export function receptorPath(ctx: AnyCanvasCtx, part: StemId, s: ReceptorShape):
     return;
   }
   if (part !== 'bass') {
-    trapezoidQuadPath(
-      ctx,
-      s.backCx - s.backHalfW,
-      s.backCx + s.backHalfW,
-      s.backY,
-      s.frontCx - s.frontHalfW,
-      s.frontCx + s.frontHalfW,
-      s.frontY
-    );
+    pianoKeyPath(ctx, s.backCx, s.backHalfW, s.backY, s.frontCx, s.frontHalfW, s.frontY);
     return;
   }
   bassPadPath(ctx, s.backCx, s.backHalfW, s.backY, s.frontCx, s.frontHalfW, s.frontY);
@@ -194,25 +187,28 @@ export function drawReceptorFace(
     ctx.stroke();
     ctx.lineCap = prevCap;
   } else {
-    // Ivory lip along the front of the key.
-    trapezoidQuadPath(
+    // A low shine on the lacquer, and the ivory lip along the front of the key.
+    pianoKeyPath(
       ctx,
-      cx - s.frontHalfW * 0.96,
-      cx + s.frontHalfW * 0.96,
-      s.frontY - depth * 0.3,
-      s.frontCx - s.frontHalfW * 0.97,
-      s.frontCx + s.frontHalfW * 0.97,
-      s.frontY - depth * 0.07
+      s.backCx,
+      s.backHalfW * 0.86,
+      s.backY + depth * 0.12,
+      cx,
+      s.frontHalfW * 0.85,
+      s.backY + depth * 0.36
     );
-    ctx.fillStyle = ink ?? 'rgba(230,226,212,0.85)';
+    ctx.fillStyle = 'rgba(220,236,255,0.1)';
     ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(s.backCx - s.backHalfW * 0.6, s.backY + depth * 0.1);
-    ctx.lineTo(s.backCx - s.backHalfW * 0.3, s.backY + depth * 0.1);
-    ctx.lineTo(s.frontCx - s.frontHalfW * 0.54, s.backY + depth * 0.62);
-    ctx.lineTo(s.frontCx - s.frontHalfW * 0.84, s.backY + depth * 0.62);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(220,236,255,0.17)';
+    pianoKeyPath(
+      ctx,
+      cx,
+      s.frontHalfW * 0.9,
+      s.frontY - depth * 0.3,
+      s.frontCx,
+      s.frontHalfW * 0.91,
+      s.frontY - depth * 0.08
+    );
+    ctx.fillStyle = ink ?? 'rgba(230,226,212,0.9)';
     ctx.fill();
   }
 }

@@ -3,6 +3,7 @@ import { LANE_COUNT, LANE_KEYS_4, StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { LANE_PALETTE, darkRgba, laneRgba, whiteRgba } from '../palette';
 import { AnyCanvasCtx, strokeSegment } from './canvas';
+import { KERB_IN } from './edge';
 import type { LaneEffects } from './effects';
 import {
   drawDrumBody,
@@ -36,6 +37,20 @@ export function drawJudgmentLine(
   // saddle the strings cross: a bone bar with its own shadow.
   const isDrums = part === 'drums';
   const isGuitar = part === 'guitar';
+  const isPiano = part === 'piano';
+  // The piano's line stops at the keyboard, so the keys run past it unbroken.
+  const lineHalfW = g.judgeHalfW * (isPiano ? KERB_IN : 1);
+  if (isPiano) {
+    strokeSegment(
+      ctx,
+      g.centerX - lineHalfW,
+      g.judgeY + 2.5 * u,
+      g.centerX + lineHalfW,
+      g.judgeY + 2.5 * u,
+      'rgba(0,0,0,0.6)',
+      Math.max(1.5, 3 * u)
+    );
+  }
   if (isGuitar) {
     strokeSegment(
       ctx,
@@ -49,9 +64,9 @@ export function drawJudgmentLine(
   }
   strokeSegment(
     ctx,
-    g.centerX - g.judgeHalfW,
+    g.centerX - lineHalfW,
     g.judgeY,
-    g.centerX + g.judgeHalfW,
+    g.centerX + lineHalfW,
     g.judgeY,
     isGuitar
       ? `rgba(222,212,188,${(0.85 - duckVisual * 0.45).toFixed(3)})`

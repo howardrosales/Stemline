@@ -6,7 +6,7 @@
  *   drums   a chrome hoop (bed) with one tension lug per beat
  *   bass    a thick rolling wave rail, one cycle every two beats
  *   guitar  ivory neck binding, drawn with its moving board (guitarBoard.ts)
- *   piano   a keyboard: ivory keys (bed) with grouped black keys
+ *   piano   a still keyboard (bed, pianoKeys.ts) with a lit key on each beat
  *
  * Everything that crosses the road stays inside the kerbs, so the only lines
  * across the lanes are still the beat lines.
@@ -14,8 +14,18 @@
 import { projectTimeToDepth } from '../../engine';
 import { SPATIAL_STEM_ORDER, StemId } from '../../types';
 import type { HighwayGeometry } from '../geometry';
+import { SongRenderIndex, lowerBound } from '../sceneBuilder';
 import { AnyCanvasCtx } from './canvas';
 import { KERB_IN, KERB_OUT, addStrip, depthY, edgeX, horizonFade } from './edge';
+import {
+  BLACK_IN,
+  KEY_IN,
+  KEY_REACH,
+  addBothSides,
+  depthOfReach,
+  keyDetailDepth,
+  reachOfDepth,
+} from './pianoKeys';
 
 export interface KerbFrame {
   songTime: number;
@@ -28,6 +38,8 @@ export interface KerbFrame {
   energy: number;
   /** Set on devices that keep missing frames: drops the smallest details. */
   lowDetail: boolean;
+  /** The song's beats, for the piano's lit keys. Null holds the keyboard unlit. */
+  song: Pick<SongRenderIndex, 'beats' | 'beatIsDownbeat' | 'beatCount'> | null;
 }
 
 interface Rail {
@@ -52,21 +64,19 @@ const RAILS: Record<StemId, readonly [Rail, Rail]> = {
     { at: KERB_IN, rgb: '14,8,5', alpha: 0.9, width: 1.4 },
   ],
   piano: [
-    { at: KERB_OUT, rgb: '232,242,255', alpha: 0.9, width: 1.4 },
-    { at: KERB_IN, rgb: '169,203,232', alpha: 0.9, width: 1.6 },
+    { at: KERB_OUT, rgb: '232,242,255', alpha: 0.45, width: 1.2 },
+    { at: KERB_IN, rgb: '169,203,232', alpha: 0.65, width: 1.4 },
   ],
 };
 
 const DUCKED_RGB = '224,90,71';
+/** A piano key lit by the beat: the part's ice blue. */
+const LIT_KEY = '#5FAEFF';
 const SIDES = [-1, 1] as const;
 const KERB_MID = (KERB_IN + KERB_OUT) / 2;
-const KERB_W = KERB_OUT - KERB_IN;
 /** Nearest the horizon anything is drawn. */
 const MIN_DEPTH = 0.03;
 const WAVE_SAMPLES = 160;
-/** White keys after which a black key sits, counting from C. */
-const HAS_BLACK_KEY = [true, true, false, true, true, true, false];
-
 const mod = (v: number, n: number) => ((v % n) + n) % n;
 
 export class Kerbs {
@@ -273,16 +283,28 @@ export class Kerbs {
     ctx.fill();
   }
 
+  /**
+   * The key under each beat line lights as the beat comes down the road. Only
+   * the front of the white key, which no black key covers.
+   */
   private drawKeys(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: KerbFrame, alpha: number): void {
-    const key = frame.beatSec / 2;
-    const blackEnd = KERB_IN + KERB_W * 0.64;
-    this.eachPeriod(frame, key, (start, k) => {
-      // The gap between two white keys.
-      this.band(ctx, g, frame, start + key * 0.95, start + key * 1.03, KERB_IN, KERB_OUT, '#15171C', alpha);
-      if (!HAS_BLACK_KEY[mod(k, 7)]) return;
-      this.band(ctx, g, frame, start + key * 0.66, start + key * 1.34, KERB_IN, blackEnd, '#07080B', alpha);
-      if (frame.lowDetail) return;
-      this.band(ctx, g, frame, start + key * 0.72, start + key * 1.28, KERB_IN + 0.012, KERB_IN + 0.028, '#6E7C8F', alpha);
-    });
+    const song = frame.song;
+    if (!song) return;
+    const detail = Math.max(MIN_DEPTH, keyDetailDepth(g));
+    let i = lowerBound(song.beats, frame.songTime - frame.lookahead * 0.1, song.beatCount);
+    for (; i < song.beatCount; i++) {
+      if (song.beats[i] > frame.songTime + frame.lookahead) break;
+      const depth = this.depthOf(g, frame, song.beats[i]);
+      if (depth < detail || depth > g.bottomDepth) continue;
+      const key = Math.floor(reachOfDepth(g, depth) / KEY_REACH);
+      const far = depthOfReach(g, (key + 0.93) * KEY_REACH);
+      const near = depthOfReach(g, (key + 0.07) * KEY_REACH);
+      ctx.beginPath();
+      addBothSides(ctx, g, KEY_IN, BLACK_IN - 0.007, far, near);
+      ctx.globalAlpha =
+        alpha * (song.beatIsDownbeat[i] === 1 ? 1 : 0.6) * Math.min(1, depth / 0.5);
+      ctx.fillStyle = LIT_KEY;
+      ctx.fill();
+    }
   }
 }

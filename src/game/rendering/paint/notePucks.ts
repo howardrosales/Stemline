@@ -1,14 +1,15 @@
-/** Note pass 3: the solid 3D note gems (round drums, rounded bass pads, guitar picks, piano blocks), drawn back to front from pooled slots. */
+/** Note pass 3: the solid 3D note gems (round drums, rounded bass pads, guitar picks, rounded piano keys), drawn back to front from pooled slots. */
 import { projectTimeToDepth } from '../../engine';
 import { LANE_COUNT } from '../../types';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
 import { LANE_PALETTE, MISSED_PALETTE } from '../palette';
 import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
 import { lowerBound } from '../sceneBuilder';
-import { AnyCanvasCtx, halfSpanAtY, laneCenterX, trapezoidQuadPath } from './canvas';
+import { AnyCanvasCtx, halfSpanAtY, laneCenterX } from './canvas';
 import type { NoteFrame } from './noteFrame';
 import { drawBassNote } from './bassShape';
 import { drawNoteFace } from './noteFace';
+import { pianoKeyPath } from './pianoShape';
 import { DRUM_WALL, drawDrumNote } from './drumShape';
 import { drawGuitarNote } from './guitarShape';
 
@@ -191,28 +192,20 @@ export class NotePucks {
     }
 
     // 1) Deck contact shadow
-    trapezoidQuadPath(
+    pianoKeyPath(
       ctx,
-      backCx - backHalfW * 1.08,
-      backCx + backHalfW * 1.08,
+      backCx,
+      backHalfW * 1.08,
       backY,
-      baseCx - baseHalfW * 1.09,
-      baseCx + baseHalfW * 1.09,
+      baseCx,
+      baseHalfW * 1.09,
       frontY + 2.5 * frontScale * u
     );
     ctx.fillStyle = 'rgba(5, 6, 9, 0.72)';
     ctx.fill();
 
-    // 2) Front vertical 3D bevel wall
-    trapezoidQuadPath(
-      ctx,
-      frontCx - frontHalfW,
-      frontCx + frontHalfW,
-      capBotY,
-      baseCx - baseHalfW,
-      baseCx + baseHalfW,
-      frontY
-    );
+    // 2) The side of the key, from the cap's far edge down to the road
+    pianoKeyPath(ctx, backCx, backHalfW, capTopY, baseCx, baseHalfW, frontY);
     ctx.fillStyle = pal.frontWall;
     ctx.fill();
     ctx.strokeStyle = '#07090C';
@@ -220,15 +213,7 @@ export class NotePucks {
     ctx.stroke();
 
     // 3) Top cap face
-    trapezoidQuadPath(
-      ctx,
-      backCx - backHalfW,
-      backCx + backHalfW,
-      capTopY,
-      frontCx - frontHalfW,
-      frontCx + frontHalfW,
-      capBotY
-    );
+    pianoKeyPath(ctx, backCx, backHalfW, capTopY, frontCx, frontHalfW, capBotY);
     ctx.fillStyle = pal.base;
     ctx.fill();
     ctx.strokeStyle = '#07090C';

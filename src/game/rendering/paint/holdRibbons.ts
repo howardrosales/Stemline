@@ -21,6 +21,7 @@ import { bassPadPath } from './bassShape';
 import { AnyCanvasCtx, laneCenterX, trapezoidQuadPath } from './canvas';
 import { DRUM_TILT, drumHeadPath } from './drumShape';
 import type { NoteFrame } from './noteFrame';
+import { pianoKeyPath } from './pianoShape';
 import type { ActiveHolds } from './sustains';
 
 /** Width of a sustain's bright core, as a share of the ribbon. */
@@ -253,15 +254,8 @@ export class HoldRibbons {
         ctx.beginPath();
         ctx.ellipse(tailX, tailY, tailHalfW * 1.25, tailHalfW * 0.8, 0, 0, Math.PI * 2);
       } else {
-        trapezoidQuadPath(
-          ctx,
-          tailX - tailHalfW * 1.15,
-          tailX + tailHalfW * 1.15,
-          tailY - capH,
-          tailX - tailHalfW * 1.25,
-          tailX + tailHalfW * 1.25,
-          tailY + capH * 0.35
-        );
+        const half = tailHalfW * 1.15;
+        pianoKeyPath(ctx, tailX, half, tailY - capH, tailX, half, tailY + capH * 0.4);
       }
       ctx.globalAlpha = stageAlpha * capFade;
       ctx.fillStyle = isMissed ? MISSED_PALETTE.tailCap : LANE_PALETTE[lane].tailCap;

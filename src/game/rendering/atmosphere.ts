@@ -54,7 +54,7 @@ export const STEM_THEMES: Record<StemId, StemTheme> = {
     glow: [150, 205, 250],
     spark: [232, 242, 255],
     line: [220, 234, 250],
-    deck: ['#0E1522', '#0C121D', '#080C13'],
+    deck: ['#0C111C', '#090D15', '#05070C'],
   },
 };
 

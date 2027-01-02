@@ -12,6 +12,7 @@ import type { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 import { KERB_IN, KERB_OUT, addStrip, horizonFade } from './edge';
+import { paintPianoKeys } from './pianoKeys';
 import { paintRoadLight, paintStrikeBed } from './strike';
 
 const SIDES = [-1, 1] as const;
@@ -87,20 +88,25 @@ function paintBassStrings(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
   }
 }
 
-/** Polished black lacquer: long reflections and thin glass-bright dividers. */
+/**
+ * Black piano lacquer: an even sheen down each lane, fine ivory inlays between
+ * them and the keyboard's faint reflection along both sides. Mirrored left to
+ * right, so nothing on the floor draws the eye away from the notes.
+ */
 function paintLacquer(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
-  const reflections: ReadonlyArray<readonly [number, number, number]> = [
-    [-0.9, -0.72, 0.045],
-    [-0.7, -0.675, 0.11],
-    [-0.36, -0.14, 0.028],
-    [0.16, 0.185, 0.09],
-    [0.22, 0.42, 0.04],
-    [0.77, 0.8, 0.1],
-  ];
-  for (const [from, to, alpha] of reflections) strip(ctx, g, from, to, '196,224,255', alpha);
+  for (let lane = 0; lane < LANE_COUNT; lane++) {
+    const mid = dividerAt(lane + 0.5);
+    strip(ctx, g, mid - 0.18, mid + 0.18, '196,224,255', 0.012);
+    strip(ctx, g, mid - 0.09, mid + 0.09, '196,224,255', 0.014);
+  }
   for (let i = 1; i < LANE_COUNT; i++) {
     const at = dividerAt(i);
-    strip(ctx, g, at - 0.0035, at + 0.0035, '232,242,255', 0.3);
+    strip(ctx, g, at - 0.01, at + 0.01, '0,0,0', 0.6);
+    strip(ctx, g, at - 0.003, at + 0.003, '232,230,220', 0.24);
+  }
+  for (const side of SIDES) {
+    strip(ctx, g, side * 0.925, side * 0.946, '232,230,220', 0.055);
+    strip(ctx, g, side * 0.895, side * 0.925, '232,230,220', 0.022);
   }
 }
 
@@ -112,12 +118,11 @@ const SURFACES: Record<StemId, ((ctx: AnyCanvasCtx, g: HighwayGeometry) => void)
   piano: paintLacquer,
 };
 
-/** What the moving kerb details (kerbs.ts) sit on. */
-const KERB_BEDS: Record<StemId, string> = {
+/** What the moving kerb details (kerbs.ts) sit on. The piano's is its keyboard. */
+const KERB_BEDS: Record<Exclude<StemId, 'piano'>, string> = {
   drums: '58,26,21',
   bass: '6,5,13',
   guitar: '30,18,12',
-  piano: '168,165,154',
 };
 
 export function paintDeck(
@@ -147,10 +152,10 @@ export function paintDeck(
   ctx.fillStyle = deckGrad;
   ctx.fill();
 
-  // 2. Alternating lane depth strips
+  // 2. Alternating lane depth strips. The piano's lacquer is even across.
   const stripGrad = horizonFade(ctx, g, '255,255,255', 0.018);
   ctx.fillStyle = stripGrad;
-  for (let i = 1; i < LANE_COUNT; i += 2) {
+  for (let i = 1; i < LANE_COUNT && stem !== 'piano'; i += 2) {
     trapezoidQuadPath(
       ctx,
       layout.topEdges[i],
@@ -174,6 +179,10 @@ export function paintDeck(
   }
 
   // 4. Kerb beds, just outside the notes
+  if (stem === 'piano') {
+    paintPianoKeys(ctx, g);
+    return;
+  }
   for (const side of SIDES) {
     strip(ctx, g, side * KERB_IN, side * KERB_OUT, KERB_BEDS[stem], 1);
   }

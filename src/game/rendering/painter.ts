@@ -481,6 +481,7 @@ export class HighwayPainter {
       duck: this.duckVisual,
       energy: this.road.energy,
       lowDetail: this.stage.lowDetail,
+      song: snap.motion !== false ? this.songIndex : null,
     });
 
     // Subtle global stage dim when active stem is ducked

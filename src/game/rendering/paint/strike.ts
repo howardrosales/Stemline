@@ -61,16 +61,15 @@ interface Mount {
   face: readonly [string, string];
   /** The far edge, which catches the light. */
   lip: string;
-  hardware: 'slots' | 'felt';
 }
 
-/** Drum pads and guitar picks are free-standing, so those highways have no mount. */
-const MOUNTS: Record<Exclude<StemId, 'drums' | 'guitar'>, Mount> = {
-  bass: { face: ['#1D1940', '#0B0A18'], lip: 'rgba(139,124,255,0.65)', hardware: 'slots' },
-  piano: { face: ['#1A2433', '#05080D'], lip: 'rgba(232,242,255,0.65)', hardware: 'felt' },
-};
+/** The bass's pad mount, with a slot in each gap between the pads. */
+const BASS_MOUNT: Mount = { face: ['#1D1940', '#0B0A18'], lip: 'rgba(139,124,255,0.65)' };
 
-/** A pool of light at the line, and the instrument's mount for its four pads (not drums). */
+/**
+ * A pool of light at the line, and what the four pads sit in: the bass's mount,
+ * or the piano's key bed. Drum pads and guitar picks are free-standing.
+ */
 export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: StemId, glow: Rgb): void {
   const u = g.unitScale;
   fillBand(ctx, g, 0.8, 1.17, [
@@ -79,11 +78,6 @@ export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: Stem
     [1, rgba(glow, 0)],
   ]);
   if (stem === 'drums' || stem === 'guitar') return;
-  const mount = MOUNTS[stem];
-  fillBand(ctx, g, BED_FAR, BED_NEAR, [
-    [0, mount.face[0]],
-    [1, mount.face[1]],
-  ]);
 
   const edge = (depth: number, style: string, width: number) => {
     ctx.beginPath();
@@ -93,24 +87,39 @@ export function paintStrikeBed(ctx: AnyCanvasCtx, g: HighwayGeometry, stem: Stem
     ctx.lineWidth = width;
     ctx.stroke();
   };
-  edge(BED_FAR, mount.lip, Math.max(1, 1.6 * u));
+
+  if (stem === 'piano') {
+    // Black lacquer, a felt strip behind the keys and an ivory slip in front.
+    fillBand(ctx, g, BED_FAR, BED_NEAR, [
+      [0, '#171D29'],
+      [1, '#04060A'],
+    ]);
+    fillBand(ctx, g, BED_FAR, BED_FAR + 0.009, [
+      [0, '#8A2C40'],
+      [1, '#5C1A2A'],
+    ]);
+    edge(BED_FAR, 'rgba(232,242,255,0.4)', Math.max(0.8, 1 * u));
+    edge(BED_NEAR - 0.007, 'rgba(226,223,212,0.6)', Math.max(1.2, 3 * u));
+    edge(BED_NEAR, 'rgba(0,0,0,0.75)', Math.max(1.5, 3 * u));
+    return;
+  }
+
+  fillBand(ctx, g, BED_FAR, BED_NEAR, [
+    [0, BASS_MOUNT.face[0]],
+    [1, BASS_MOUNT.face[1]],
+  ]);
+  edge(BED_FAR, BASS_MOUNT.lip, Math.max(1, 1.6 * u));
   edge(BED_NEAR, 'rgba(0,0,0,0.75)', Math.max(1.5, 3 * u));
-  if (mount.hardware === 'felt') edge(BED_NEAR - 0.012, rgba(glow, 0.5), Math.max(1, 2 * u));
 
   // Hardware sits in the gaps between pads, and just inside the kerbs.
   const y = depthY(g, 1);
+  ctx.fillStyle = rgba(glow, 0.9);
   for (let i = 0; i <= LANE_COUNT; i++) {
     const f = Math.max(-0.915, Math.min(0.915, (i / LANE_COUNT) * 2 - 1));
     const x = edgeX(g, 1, f);
     const r = Math.max(1.4, 3.4 * u);
     ctx.beginPath();
-    if (mount.hardware === 'slots') {
-      ctx.rect(x - r * 0.45, y - r * 2.6, r * 0.9, r * 5.2);
-      ctx.fillStyle = rgba(glow, 0.9);
-    } else {
-      ctx.rect(x - r * 0.25, y - r * 2.6, r * 0.5, r * 5.2);
-      ctx.fillStyle = 'rgba(232,242,255,0.7)';
-    }
+    ctx.rect(x - r * 0.45, y - r * 2.6, r * 0.9, r * 5.2);
     ctx.fill();
   }
 }
