@@ -2,6 +2,7 @@
 import type { StemId } from '../../types';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import type { StemRenderIndex } from '../sceneBuilder';
+import type { AbsorbPool } from './absorb';
 import type { AnyCanvasCtx } from './canvas';
 import { HoldRibbons } from './holdRibbons';
 import type { NoteFrame } from './noteFrame';
@@ -29,13 +30,25 @@ export class NoteLayer {
   readonly holds = new ActiveHolds();
   private ribbons = new HoldRibbons();
   private pucks = new NotePucks();
+  private frame: NoteFrame | null = null;
 
   buildGradients(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
     this.ribbons.buildGradients(ctx, g);
   }
 
+  /**
+   * Struck gems on their way into the pads. Call after `draw` and after the hit
+   * flashes, which would otherwise wash the gem out. `motion` false = fade only.
+   */
+  drawStruck(ctx: AnyCanvasCtx, g: HighwayGeometry, absorbing: AbsorbPool, motion: boolean): void {
+    if (this.frame && !this.frame.isTitle) {
+      this.pucks.drawAbsorbing(ctx, g, this.frame, absorbing, motion);
+    }
+  }
+
   draw(ctx: AnyCanvasCtx, g: HighwayGeometry, request: NoteDrawRequest): void {
     this.holds.mask = 0;
+    this.frame = null;
     if (request.stem.count === 0) return;
 
     const { songTime, lookahead } = request;
@@ -61,5 +74,6 @@ export class NoteLayer {
     // Between the two passes: over the ribbons, under the gems.
     drawReceptorRims(ctx, g, request.layout, request.part, this.ribbons.overPads, request.pressedMask);
     this.pucks.draw(ctx, g, frame);
+    this.frame = frame;
   }
 }

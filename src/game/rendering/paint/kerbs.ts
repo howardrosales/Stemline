@@ -6,7 +6,7 @@
  *   drums   a chrome hoop (bed) with one tension lug per beat
  *   bass    a thick rolling wave rail, one cycle every two beats
  *   guitar  ivory neck binding, drawn with its moving board (guitarBoard.ts)
- *   piano   a still keyboard (bed, pianoKeys.ts) with a lit key on each beat
+ *   piano   a lacquered case rim (bed, pianoRim.ts) with a glint on each beat
  *
  * Everything that crosses the road stays inside the kerbs, so the only lines
  * across the lanes are still the beat lines.
@@ -17,15 +17,7 @@ import type { HighwayGeometry } from '../geometry';
 import { SongRenderIndex, lowerBound } from '../sceneBuilder';
 import { AnyCanvasCtx } from './canvas';
 import { KERB_IN, KERB_OUT, addStrip, depthY, edgeX, horizonFade } from './edge';
-import {
-  BLACK_IN,
-  KEY_IN,
-  KEY_REACH,
-  addBothSides,
-  depthOfReach,
-  keyDetailDepth,
-  reachOfDepth,
-} from './pianoKeys';
+import { addBothSides } from './pianoRim';
 
 export interface KerbFrame {
   songTime: number;
@@ -38,7 +30,7 @@ export interface KerbFrame {
   energy: number;
   /** Set on devices that keep missing frames: drops the smallest details. */
   lowDetail: boolean;
-  /** The song's beats, for the piano's lit keys. Null holds the keyboard unlit. */
+  /** The song's beats, for the piano's glints. Null leaves its rim still. */
   song: Pick<SongRenderIndex, 'beats' | 'beatIsDownbeat' | 'beatCount'> | null;
 }
 
@@ -64,14 +56,23 @@ const RAILS: Record<StemId, readonly [Rail, Rail]> = {
     { at: KERB_IN, rgb: '14,8,5', alpha: 0.9, width: 1.4 },
   ],
   piano: [
-    { at: KERB_OUT, rgb: '232,242,255', alpha: 0.45, width: 1.2 },
-    { at: KERB_IN, rgb: '169,203,232', alpha: 0.65, width: 1.4 },
+    { at: KERB_OUT, rgb: '190,212,244', alpha: 0.32, width: 1.2 },
+    { at: KERB_IN, rgb: '200,214,236', alpha: 0.4, width: 1.2 },
   ],
 };
 
 const DUCKED_RGB = '224,90,71';
-/** A piano key lit by the beat: the part's ice blue. */
-const LIT_KEY = '#5FAEFF';
+/** Stage light catching the piano's lacquer: the part's ice blue. */
+const GLINT = '#8FC4FF';
+/**
+ * A glint's soft falloff, as stacked pieces: [share of its length, from, to,
+ * alpha]. Longest and faintest first, all centred on the beat.
+ */
+const GLINT_LAYERS = [
+  [1, 0.992, 1.05, 0.08],
+  [0.62, 1.002, 1.038, 0.12],
+  [0.3, 1.012, 1.028, 0.24],
+] as const;
 const SIDES = [-1, 1] as const;
 const KERB_MID = (KERB_IN + KERB_OUT) / 2;
 /** Nearest the horizon anything is drawn. */
@@ -121,7 +122,7 @@ export class Kerbs {
       const alpha = weight * (1 - 0.3 * frame.duck);
       if (stem === 'drums') this.drawLugs(ctx, g, frame, alpha);
       else if (stem === 'bass') this.drawWave(ctx, g, frame, alpha);
-      else if (stem === 'piano') this.drawKeys(ctx, g, frame, alpha);
+      else if (stem === 'piano') this.drawGlints(ctx, g, frame, alpha);
       this.drawRails(ctx, g, stem, frame, weight);
     }
     ctx.globalAlpha = prevAlpha;
@@ -287,24 +288,28 @@ export class Kerbs {
    * The key under each beat line lights as the beat comes down the road. Only
    * the front of the white key, which no black key covers.
    */
-  private drawKeys(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: KerbFrame, alpha: number): void {
+  /** A short run of light along the lacquer for each beat, brighter on the bar. */
+  private drawGlints(ctx: AnyCanvasCtx, g: HighwayGeometry, frame: KerbFrame, alpha: number): void {
     const song = frame.song;
     if (!song) return;
-    const detail = Math.max(MIN_DEPTH, keyDetailDepth(g));
-    let i = lowerBound(song.beats, frame.songTime - frame.lookahead * 0.1, song.beatCount);
+    const length = frame.beatSec * 0.6;
+    let i = lowerBound(song.beats, frame.songTime - frame.lookahead * 0.4, song.beatCount);
     for (; i < song.beatCount; i++) {
-      if (song.beats[i] > frame.songTime + frame.lookahead) break;
-      const depth = this.depthOf(g, frame, song.beats[i]);
-      if (depth < detail || depth > g.bottomDepth) continue;
-      const key = Math.floor(reachOfDepth(g, depth) / KEY_REACH);
-      const far = depthOfReach(g, (key + 0.93) * KEY_REACH);
-      const near = depthOfReach(g, (key + 0.07) * KEY_REACH);
-      ctx.beginPath();
-      addBothSides(ctx, g, KEY_IN, BLACK_IN - 0.007, far, near);
-      ctx.globalAlpha =
-        alpha * (song.beatIsDownbeat[i] === 1 ? 1 : 0.6) * Math.min(1, depth / 0.5);
-      ctx.fillStyle = LIT_KEY;
-      ctx.fill();
+      const beat = song.beats[i];
+      if (beat > frame.songTime + frame.lookahead) break;
+      const strength = alpha * (song.beatIsDownbeat[i] === 1 ? 1 : 0.55);
+      for (const [share, f0, f1, layerAlpha] of GLINT_LAYERS) {
+        const half = (length * share) / 2;
+        const near = Math.min(this.depthOf(g, frame, beat - half), g.bottomDepth);
+        const far = Math.max(this.depthOf(g, frame, beat + half), MIN_DEPTH);
+        if (near <= far) continue;
+        ctx.beginPath();
+        addBothSides(ctx, g, f0, f1, far, near);
+        ctx.globalAlpha = strength * layerAlpha * Math.min(1, far / 0.4);
+        ctx.fillStyle = GLINT;
+        ctx.fill();
+        if (frame.lowDetail) break;
+      }
     }
   }
 }

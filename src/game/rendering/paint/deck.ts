@@ -12,7 +12,7 @@ import type { STEM_THEMES } from '../atmosphere';
 import type { HighwayGeometry, LaneLayoutCache } from '../geometry';
 import { AnyCanvasCtx, trapezoidQuadPath } from './canvas';
 import { KERB_IN, KERB_OUT, addStrip, horizonFade } from './edge';
-import { paintPianoKeys } from './pianoKeys';
+import { paintPianoRim } from './pianoRim';
 import { paintRoadLight, paintStrikeBed } from './strike';
 
 const SIDES = [-1, 1] as const;
@@ -90,7 +90,7 @@ function paintBassStrings(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
 
 /**
  * Black piano lacquer: an even sheen down each lane, fine ivory inlays between
- * them and the keyboard's faint reflection along both sides. Mirrored left to
+ * them and a faint reflection of the case along both sides. Mirrored left to
  * right, so nothing on the floor draws the eye away from the notes.
  */
 function paintLacquer(ctx: AnyCanvasCtx, g: HighwayGeometry): void {
@@ -118,7 +118,7 @@ const SURFACES: Record<StemId, ((ctx: AnyCanvasCtx, g: HighwayGeometry) => void)
   piano: paintLacquer,
 };
 
-/** What the moving kerb details (kerbs.ts) sit on. The piano's is its keyboard. */
+/** What the moving kerb details (kerbs.ts) sit on. The piano paints its own rim. */
 const KERB_BEDS: Record<Exclude<StemId, 'piano'>, string> = {
   drums: '58,26,21',
   bass: '6,5,13',
@@ -180,7 +180,7 @@ export function paintDeck(
 
   // 4. Kerb beds, just outside the notes
   if (stem === 'piano') {
-    paintPianoKeys(ctx, g);
+    paintPianoRim(ctx, g);
     return;
   }
   for (const side of SIDES) {

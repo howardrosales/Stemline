@@ -2,30 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeGeometry } from './geometry';
 import { KERB_IN, KERB_OUT } from './paint/edge';
-import {
-  BLACK_IN,
-  KEY_IN,
-  KEY_OUT,
-  depthOfReach,
-  keyDetailDepth,
-  reachOfDepth,
-} from './paint/pianoKeys';
+import { RIM_LAYERS } from './paint/pianoRim';
 import { pianoKeyPath } from './paint/pianoShape';
 
-const screens = [computeGeometry(1280, 720, 1), computeGeometry(390, 844, 2), computeGeometry(844, 390, 2)];
-
-test('the keyboard sits between the lanes and the edge of the road layer', () => {
-  assert.ok(KERB_IN < KEY_IN && KEY_IN < BLACK_IN && BLACK_IN < KEY_OUT && KEY_OUT < KERB_OUT);
-});
-
-test('key positions follow the same projection as the notes', () => {
-  for (const g of screens) {
-    assert.ok(Math.abs(depthOfReach(g, 0) - 1) < 1e-9);
-    for (const depth of [0.1, 0.5, 1, g.bottomDepth]) {
-      assert.ok(Math.abs(depthOfReach(g, reachOfDepth(g, depth)) - depth) < 1e-9);
-    }
-    const detail = keyDetailDepth(g);
-    assert.ok(detail > 0 && detail < 0.6, `keys should resolve up the road, got ${detail}`);
+test('the case rim stays between the lanes and the edge of the road layer', () => {
+  assert.deepEqual([RIM_LAYERS[0][0], RIM_LAYERS[0][1]], [KERB_IN, KERB_OUT]);
+  for (const [f0, f1, , alpha] of RIM_LAYERS) {
+    assert.ok(KERB_IN <= f0 && f0 < f1 && f1 <= KERB_OUT);
+    assert.ok(alpha > 0 && alpha <= 1);
   }
 });
 

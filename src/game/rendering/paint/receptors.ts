@@ -43,7 +43,7 @@ export function drawJudgmentLine(
   // it is a fine line that the four drums sit on.
   const isDrums = part === 'drums';
   const isPiano = part === 'piano';
-  // The piano's line stops at the keyboard, so the keys run past it unbroken.
+  // The piano's line stops at the case rim, which runs past it unbroken.
   const lineHalfW = g.judgeHalfW * (isPiano ? KERB_IN : 1);
   if (isPiano) {
     strokeSegment(

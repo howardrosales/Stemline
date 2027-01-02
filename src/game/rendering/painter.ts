@@ -5,6 +5,7 @@ import { Footlights } from './footlights';
 import { HighwayGeometry, LaneLayoutCache, computeGeometry, computeLaneLayout } from './geometry';
 import { HoldFx } from './holdFx';
 import { stageDimRgba } from './palette';
+import { AbsorbPool, isFreshStrike } from './paint/absorb';
 import {
   AnyCanvas,
   AnyCanvasCtx,
@@ -71,6 +72,7 @@ export class HighwayPainter {
   private board: GuitarBoard;
   private notes = new NoteLayer();
   private effects = new LaneEffects();
+  private absorbing = new AbsorbPool();
   private holdFx: HoldFx;
   private sustains: SustainLights;
   private stemFx: StemMotionFx;
@@ -214,6 +216,7 @@ export class HighwayPainter {
     this.clock.desync();
     this.dirty = true;
     this.statuses.reset(index);
+    this.absorbing.clear();
     // Once, before the first note arrives.
     if (!this.pipelineWarmed) {
       this.pipelineWarmed = true;
@@ -224,7 +227,10 @@ export class HighwayPainter {
   applySnapshot(snapshot: RenderFrameSnapshot): void {
     const last = this.lastSnapshot;
     // A hit flash, spark or judgement belongs to the part it was played on.
-    if (snapshot.activeStem !== last.activeStem) this.effects.clear();
+    if (snapshot.activeStem !== last.activeStem) {
+      this.effects.clear();
+      this.absorbing.clear();
+    }
     // The road is only sent when it changes; keep the one already in hand.
     if (snapshot.road === undefined) snapshot.road = last.road;
     if (
@@ -244,7 +250,22 @@ export class HighwayPainter {
     }
     this.lastSnapshot = snapshot;
     this.clock.follow(snapshot, last);
+    this.takeInStruck(snapshot);
     this.statuses.apply(snapshot.activeStem, snapshot.fullStatus, snapshot.statusDeltas);
+  }
+
+  /** Notes this snapshot reports as struck. Read before the statuses move on. */
+  private takeInStruck(snapshot: RenderFrameSnapshot): void {
+    const deltas = snapshot.statusDeltas;
+    // A full copy is a switch or a fresh start, never a hit.
+    if (!deltas || snapshot.fullStatus || snapshot.phase === 'title') return;
+    const statuses = this.statuses.statusFor(snapshot.activeStem);
+    for (let i = 0; i < deltas.length; i += 2) {
+      const idx = deltas[i];
+      if (idx >= 0 && idx < statuses.length && isFreshStrike(statuses[idx], deltas[i + 1])) {
+        this.absorbing.add(idx);
+      }
+    }
   }
 
   setRoadSong(song: RoadSong | null): void {
@@ -284,6 +305,7 @@ export class HighwayPainter {
   private isAnimating(): boolean {
     return (
       this.effects.busy ||
+      this.absorbing.busy ||
       this.layers.fading ||
       this.stage.busy ||
       this.road.busy
@@ -352,6 +374,7 @@ export class HighwayPainter {
     this.easeDuck(dt, snap);
     this.clock.tick(dt, snap);
     this.effects.decay(dt);
+    this.absorbing.advance(dt);
     const songTime = this.clock.displayTime(elapsed, snap, song, timing?.at);
 
     // The player's speed is the baseline; the song's sections lean on it. Judging
@@ -534,6 +557,7 @@ export class HighwayPainter {
       this.sustains.draw(ctx, g, layout, this.notes.holds, snap, songTime, dt);
     }
     this.effects.draw(ctx, g, layout, activeStem, dt);
+    this.notes.drawStruck(ctx, g, this.absorbing, snap.motion !== false);
 
     // Key labels beneath receptors on desktop
     if (!g.isCompact) drawKeyLabels(ctx, g, layout, activeStem, pressedMask);

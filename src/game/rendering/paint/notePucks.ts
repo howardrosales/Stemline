@@ -1,6 +1,7 @@
 /** Note pass 3: the solid 3D note gems (round drums, rounded bass pads, guitar fret buttons, rounded piano keys), drawn back to front from pooled slots. */
 import { projectTimeToDepth } from '../../engine';
 import { LANE_COUNT } from '../../types';
+import { ABSORB_SEC, AbsorbPool, absorbShape } from './absorb';
 import { HighwayGeometry, depthToY, halfWidthAtDepth } from '../geometry';
 import { LANE_PALETTE, MISSED_PALETTE } from '../palette';
 import { NOTE_HIT, NOTE_HOLDING, NOTE_MISSED } from '../protocol';
@@ -31,6 +32,7 @@ function emptySlot(): VisibleNoteSlot {
 export class NotePucks {
   private pool: VisibleNoteSlot[] = [];
   private count = 0;
+  private leaving: VisibleNoteSlot = emptySlot();
 
   constructor() {
     for (let i = 0; i < INITIAL_SLOTS; i++) this.pool.push(emptySlot());
@@ -41,6 +43,54 @@ export class NotePucks {
     this.collect(g, frame);
     this.sortBackToFront();
     for (let k = 0; k < this.count; k++) this.drawPuck(ctx, g, frame, this.pool[k]);
+    ctx.globalAlpha = 1;
+  }
+
+  /** Draws the gems that have just been struck on their way into the pads. */
+  drawAbsorbing(
+    ctx: AnyCanvasCtx,
+    g: HighwayGeometry,
+    frame: NoteFrame,
+    absorbing: AbsorbPool,
+    motion: boolean
+  ): void {
+    const { stem, songTime, lookahead, halfSpanSec } = frame;
+    const q = g.perspectiveRatio;
+    // The furthest from the line a hit can be judged, with a little to spare.
+    const reach = 0.16 / lookahead;
+    for (const slot of absorbing.slots) {
+      if (!slot.active) continue;
+      const i = slot.noteIdx;
+      const status = frame.statuses[i];
+      // A restart can put the note back on the road mid-way.
+      if (status !== NOTE_HIT && status !== NOTE_HOLDING) {
+        slot.active = false;
+        continue;
+      }
+      if (Number.isNaN(slot.from)) {
+        const rem = (stem.spotTimes[i] - songTime) / lookahead;
+        slot.from = Math.max(-reach, Math.min(reach, rem));
+      }
+      const shape = absorbShape(slot.age / ABSORB_SEC, motion);
+      // Placed in time, like any gem, so it follows the road's perspective.
+      const at = slot.from * (1 - shape.travel) * lookahead;
+      const item = this.leaving;
+      item.noteIdx = i;
+      item.centerDepth = projectTimeToDepth(at, 0, lookahead, q);
+      item.backDepth = projectTimeToDepth(at + halfSpanSec, 0, lookahead, q);
+      item.frontDepth = projectTimeToDepth(at - halfSpanSec, 0, lookahead, q);
+      item.status = status;
+      item.effLane = stem.rawLanes[i];
+
+      const y = depthToY(g, item.centerDepth);
+      const x = laneCenterX(g, halfSpanAtY(g, y), item.effLane);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(shape.scaleX, shape.scaleY);
+      ctx.translate(-x, -y);
+      this.drawPuck(ctx, g, frame, item, shape.alpha);
+      ctx.restore();
+    }
     ctx.globalAlpha = 1;
   }
 
@@ -98,7 +148,8 @@ export class NotePucks {
     ctx: AnyCanvasCtx,
     g: HighwayGeometry,
     frame: NoteFrame,
-    item: VisibleNoteSlot
+    item: VisibleNoteSlot,
+    presence = 1
   ): void {
     const { frontDepth, backDepth, centerDepth, effLane: lane } = item;
     if (frontDepth <= backDepth) return;
@@ -108,7 +159,7 @@ export class NotePucks {
     const fade = centerDepth < 0.606 ? centerDepth * 1.65 : 1;
     const isMissed = item.status === NOTE_MISSED;
     const pal = isMissed ? MISSED_PALETTE : LANE_PALETTE[lane];
-    const alpha = stageAlpha * (isMissed ? 0.44 * fade : fade * (0.66 + 0.34 * dimFactor));
+    const alpha = presence * stageAlpha * (isMissed ? 0.44 * fade : fade * (0.66 + 0.34 * dimFactor));
 
     // Drum notes are round. Same rule as below: the middle of what is seen
     // sits on the note's timing position.
